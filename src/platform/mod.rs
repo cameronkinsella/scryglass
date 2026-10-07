@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+pub mod explorer_sort;
 mod present_probe;
 mod shell;
 

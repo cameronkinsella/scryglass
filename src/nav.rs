@@ -19,6 +19,7 @@ pub enum NavError {
 pub struct Nav {
     files: Vec<PathBuf>,
     cursor: usize,
+    revision: u64,
 }
 
 impl Nav {
@@ -33,7 +34,11 @@ impl Nav {
             .iter()
             .position(|f| f == start)
             .ok_or(NavError::StartFileNotFound)?;
-        Ok(Self { files, cursor })
+        Ok(Self {
+            files,
+            cursor,
+            revision: 0,
+        })
     }
 
     /// Current image path.
@@ -119,6 +124,11 @@ impl Nav {
         &self.files
     }
 
+    /// Changes only when the listing changes, not when the cursor moves.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// The wrapping navigation distance from the cursor to `path` (the fewest
     /// steps in either direction), or `None` when it is not in the listing.
     pub fn distance(&self, path: &Path) -> Option<usize> {
@@ -141,6 +151,7 @@ impl Nav {
         let current = self.current().to_path_buf();
         self.cursor = files.iter().position(|p| *p == current).unwrap_or(0);
         self.files = files;
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Remove a file from the list (it was deleted). The cursor stays at
@@ -149,6 +160,7 @@ impl Nav {
     pub fn remove(&mut self, path: &Path) -> bool {
         if let Some(index) = self.files.iter().position(|p| p == path) {
             self.files.remove(index);
+            self.revision = self.revision.wrapping_add(1);
             if index < self.cursor {
                 self.cursor -= 1;
             }
@@ -163,6 +175,7 @@ impl Nav {
     pub fn rename(&mut self, old: &Path, new: PathBuf) {
         if let Some(index) = self.files.iter().position(|p| p == old) {
             self.files[index] = new;
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 }
@@ -237,14 +250,7 @@ pub fn sort_paths(entries: Vec<FileMeta>, key: SortKey, descending: bool) -> Vec
 
 /// Scan `dir` for files with supported image extensions, returning a sorted list.
 pub fn scan_directory(dir: &Path) -> Result<Vec<PathBuf>, NavError> {
-    let mut files: Vec<(NameKey, PathBuf)> = std::fs::read_dir(dir)?
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(AppConfig::is_supported_extension)
-        })
+    let mut files: Vec<(NameKey, PathBuf)> = directory_entries(dir)?
         .map(|path| (name_key(path.file_name().unwrap_or_default()), path))
         .collect();
 
@@ -252,6 +258,22 @@ pub fn scan_directory(dir: &Path) -> Result<Vec<PathBuf>, NavError> {
     files.sort_by(|(a, _), (b, _)| name_key_cmp(a, b));
 
     Ok(files.into_iter().map(|(_, path)| path).collect())
+}
+
+/// List supported entries without sorting when the caller will resolve the order.
+pub fn scan_directory_unsorted(dir: &Path) -> Result<Vec<PathBuf>, NavError> {
+    Ok(directory_entries(dir)?.collect())
+}
+
+fn directory_entries(dir: &Path) -> Result<impl Iterator<Item = PathBuf>, NavError> {
+    Ok(std::fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(AppConfig::is_supported_extension)
+        }))
 }
 
 #[cfg(test)]

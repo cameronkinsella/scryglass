@@ -24,60 +24,196 @@ use super::video_flow::start_video;
 /// (date/size) is fetched only when the key needs it, archives use their
 /// index and never touch the filesystem.
 pub(crate) fn fire_resort(win: &Window, shared: &Shared) -> Task<Message> {
+    fire_refresh(win, shared, false)
+}
+
+/// Shared settings also reach archives, but Explorer-only changes cannot
+/// affect their order. Manual key/direction changes still apply to every source.
+pub(crate) fn fire_resort_if_changed(
+    win: &Window,
+    shared: &Shared,
+    before: &crate::config::DisplayConfig,
+) -> Task<Message> {
+    let Some(_viewer) = win.viewer() else {
+        return Task::none();
+    };
+    let after = &shared.config.standard.display;
+    let changed = before.sort_key != after.sort_key || before.sort_desc != after.sort_desc;
+    #[cfg(windows)]
+    let changed = changed
+        || (before.explorer_sort != after.explorer_sort && matches!(_viewer.source, Source::Fs));
+    if changed {
+        fire_resort(win, shared)
+    } else {
+        Task::none()
+    }
+}
+
+pub(super) fn fire_refresh(win: &Window, shared: &Shared, rescan_only: bool) -> Task<Message> {
     let Some(viewer) = win.viewer() else {
         return Task::none();
     };
-    let key = shared.config.standard.display.sort_key;
-    let desc = shared.config.standard.display.sort_desc;
-    let files = viewer.nav.files().to_vec();
+    let display = shared.config.standard.display.clone();
+    if viewer.sort_in_flight.get() {
+        let changed = viewer
+            .sort_settings
+            .borrow()
+            .as_ref()
+            .is_some_and(|old| super::sorting_changed(old, &display));
+        if !changed {
+            viewer.sort_again.set(true);
+            viewer
+                .rescan_only
+                .set(viewer.rescan_only.get() && rescan_only);
+            return Task::none();
+        }
+        if let Some(cancel) = viewer.sort_cancel.borrow_mut().take() {
+            let _ = cancel.send(());
+        }
+    }
+    viewer.rescan_only.set(rescan_only);
+    viewer.sort_in_flight.set(true);
+    viewer.sort_again.set(false);
+    *viewer.sort_settings.borrow_mut() = Some(display.clone());
+    let (cancel, cancelled) = tokio::sync::oneshot::channel();
+    *viewer.sort_cancel.borrow_mut() = Some(cancel);
+    static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let request = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    viewer.sort_request.set(request);
+    let revision = viewer.nav.revision();
+    let dir = viewer
+        .nav
+        .current()
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let files = if viewer.scan_needed.get() {
+        None
+    } else {
+        Some(viewer.nav.files().to_vec())
+    };
     let source = viewer.source.clone();
-
+    let gate = viewer.sort_gate.clone();
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || {
-                let needs_meta = matches!(
-                    key,
-                    crate::config::SortKey::DateModified | crate::config::SortKey::Size
-                );
-                let entries: Vec<nav::FileMeta> = files
-                    .into_iter()
-                    .map(|path| {
-                        let (modified, size) = match (&source, needs_meta) {
-                            (Source::Fs, true) => {
-                                let meta = std::fs::metadata(&path).ok();
-                                (
-                                    meta.as_ref().and_then(|m| m.modified().ok()),
-                                    meta.map(|m| m.len()).unwrap_or(0),
-                                )
-                            }
-                            (Source::Archive(index), true) => {
-                                (None, index.entry_size(&path).unwrap_or(0))
-                            }
-                            _ => (None, 0),
-                        };
-                        nav::FileMeta {
-                            path,
-                            modified,
-                            size,
-                        }
-                    })
-                    .collect();
-                nav::sort_paths(entries, key, desc)
-            })
-            .await
-            .unwrap_or_default()
+            let work = async move {
+                let files = refresh_listing(files, dir, gate.clone()).await?;
+                resolve_sort(files, source, display, Some(gate)).await.ok()
+            };
+            tokio::select! {
+                result = work => result,
+                _ = cancelled => None,
+            }
         },
-        |files| Message::Media(MediaMessage::Resorted(files)),
+        move |result| {
+            let (files, explorer_active) = match result {
+                Some((files, active)) => (Some(files), active),
+                None => (None, false),
+            };
+            Message::Media(MediaMessage::SortCompleted {
+                files,
+                request,
+                revision,
+                explorer_active,
+            })
+        },
     )
 }
 
+/// Sorting reuses navigation's list. Only a filesystem notification needs I/O.
+async fn refresh_listing(
+    known: Option<Vec<PathBuf>>,
+    dir: PathBuf,
+    gate: Arc<tokio::sync::Semaphore>,
+) -> Option<Vec<PathBuf>> {
+    if let Some(files) = known {
+        return Some(files);
+    }
+    let permit = gate.acquire_owned().await.ok()?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        nav::scan_directory_unsorted(&dir).ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Shell calls have their own bounded worker; manual sorts never wait for them.
+pub(super) async fn resolve_sort(
+    files: Vec<PathBuf>,
+    source: Source,
+    display: crate::config::DisplayConfig,
+    gate: Option<Arc<tokio::sync::Semaphore>>,
+) -> Result<(Vec<PathBuf>, bool), String> {
+    let files = Arc::new(files);
+    #[cfg(windows)]
+    if display.explorer_sort
+        && matches!(source, Source::Fs)
+        && let Some(ordered) = crate::platform::explorer_sort::order(files.clone()).await
+    {
+        return Ok((ordered, true));
+    }
+    let permit = match gate {
+        Some(gate) => gate.acquire_owned().await.ok(),
+        None => None,
+    };
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        // A timed-out shell call may retain the snapshot. Any copy happens
+        // under the worker permit, never while editing navigation on the UI.
+        sort_files(Arc::unwrap_or_clone(files), &source, &display)
+    })
+    .await
+    .map_err(|error| error.to_string())
+}
+
+/// Resolve an order before publishing a file list. Called only on blocking workers.
+pub(super) fn sort_files(
+    files: Vec<PathBuf>,
+    source: &Source,
+    display: &crate::config::DisplayConfig,
+) -> (Vec<PathBuf>, bool) {
+    let key = display.sort_key;
+    let desc = display.sort_desc;
+    let needs_meta = matches!(
+        key,
+        crate::config::SortKey::DateModified | crate::config::SortKey::Size
+    );
+    let entries: Vec<nav::FileMeta> = files
+        .into_iter()
+        .map(|path| {
+            let (modified, size) = match (source, needs_meta) {
+                (Source::Fs, true) => {
+                    let meta = std::fs::metadata(&path).ok();
+                    (
+                        meta.as_ref().and_then(|m| m.modified().ok()),
+                        meta.map(|m| m.len()).unwrap_or(0),
+                    )
+                }
+                (Source::Archive(index), true) => (None, index.entry_size(&path).unwrap_or(0)),
+                _ => (None, 0),
+            };
+            nav::FileMeta {
+                path,
+                modified,
+                size,
+            }
+        })
+        .collect();
+    (nav::sort_paths(entries, key, desc), false)
+}
+
 /// Build a fresh viewer over `nav` and fire the initial loads.
+/// `initial_sort` records a prepared order and whether Explorer supplied it;
+/// when present, the first filmstrip and prefetch use it without a second sort.
 pub(crate) fn open_viewer(
     win: &mut Window,
     shared: &mut Shared,
     nav: Nav,
     source: Source,
     opened_container: bool,
+    initial_sort: Option<bool>,
 ) -> Task<Message> {
     let window_id = win.id;
     let depth = shared.config.standard.browsing.prefetch_depth;
@@ -88,6 +224,7 @@ pub(crate) fn open_viewer(
     let pipeline = shared.pipeline.clone();
 
     let mut viewer = Viewer::new(nav, source, AnimPlayer::new());
+    viewer.explorer_sort_active = initial_sort.unwrap_or(false);
     let current = viewer.nav.current().to_path_buf();
     let mut tasks = vec![probe_size(&mut viewer, current.clone())];
 
@@ -176,14 +313,17 @@ pub(crate) fn open_viewer(
         prefetch_vram,
     ));
 
-    viewer.resort_to_first = opened_container;
+    let custom_sort = shared.config.standard.display.sort_key != crate::config::SortKey::Name
+        || shared.config.standard.display.sort_desc;
+    #[cfg(windows)]
+    let custom_sort = custom_sort
+        || (shared.config.standard.display.explorer_sort && matches!(viewer.source, Source::Fs));
+    viewer.resort_to_first = opened_container && initial_sort.is_none() && custom_sort;
     win.session = Session::Viewing(Box::new(viewer));
 
-    // Folders open in name order instantly. A configured custom sort
-    // applies as soon as its metadata is gathered.
-    if shared.config.standard.display.sort_key != crate::config::SortKey::Name
-        || shared.config.standard.display.sort_desc
-    {
+    // Explorer-enabled opens arrive sorted. Other opens retain the existing
+    // fast name-order path, followed by a custom sort when configured.
+    if custom_sort && initial_sort.is_none() {
         tasks.push(fire_resort(win, shared));
     }
     if shared.config.standard.chrome.info {
@@ -213,8 +353,28 @@ fn unsupported_file_message(path: &Path) -> Option<String> {
 /// image entry.
 pub(crate) fn open_path(
     path: PathBuf,
+    display: &crate::config::DisplayConfig,
+    opening_since: Instant,
     disk: Option<crate::media::disk_thumbs::DiskThumbs>,
 ) -> Task<Message> {
+    open_path_task(path, display, disk).map(move |message| match message {
+        Message::Open(result) => Message::Open(OpenMessage::OpenCompleted {
+            opening_since,
+            result: Box::new(result),
+        }),
+        other => other,
+    })
+}
+
+fn open_path_task(
+    path: PathBuf,
+    _display: &crate::config::DisplayConfig,
+    disk: Option<crate::media::disk_thumbs::DiskThumbs>,
+) -> Task<Message> {
+    #[cfg(windows)]
+    let prepare_sort = _display.explorer_sort;
+    #[cfg(not(windows))]
+    let prepare_sort = false;
     if archive::is_archive(&path) {
         return Task::perform(
             async move {
@@ -260,14 +420,28 @@ pub(crate) fn open_path(
                 };
 
                 let opened_dir = start.is_none();
-                let result = nav::scan_directory(&dir);
+                let watch = crate::app::folder_watch::FolderWatch::new(dir.clone());
+                let result = if prepare_sort {
+                    nav::scan_directory_unsorted(&dir)
+                } else {
+                    nav::scan_directory(&dir)
+                };
+                let name_sorted = !prepare_sort;
                 match result {
                     Ok(files) => {
                         if let Some(disk) = disk {
                             reconcile_listing(disk, &Source::Fs, &files);
                         }
                         match start.or_else(|| files.first().cloned()) {
-                            Some(start) => (start, opened_dir, Ok(files)),
+                            Some(start) => (
+                                start,
+                                opened_dir,
+                                Ok(super::open::DirectoryListing {
+                                    files,
+                                    name_sorted,
+                                    watch,
+                                }),
+                            ),
                             None => (
                                 dir,
                                 opened_dir,
@@ -703,6 +877,94 @@ mod tests {
     use super::*;
     use crate::app::test_support::viewing_app;
 
+    #[tokio::test]
+    async fn sorting_a_large_known_listing_does_not_read_the_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let missing = temp.path().join("does-not-exist");
+        let files: Vec<_> = (0..10_000)
+            .rev()
+            .map(|i| missing.join(format!("{i}.png")))
+            .collect();
+        let listed = refresh_listing(
+            Some(files.clone()),
+            missing.clone(),
+            Arc::new(tokio::sync::Semaphore::new(1)),
+        )
+        .await
+        .unwrap();
+        assert_eq!(listed, files);
+        let (ordered, active) = resolve_sort(listed, Source::Fs, Default::default(), None)
+            .await
+            .unwrap();
+        assert_eq!(ordered.len(), 10_000);
+        assert_eq!(ordered[0], missing.join("0.png"));
+        assert!(!active);
+    }
+
+    #[tokio::test]
+    async fn filesystem_refresh_reads_changes_and_distinguishes_failure_from_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let gate = Arc::new(tokio::sync::Semaphore::new(1));
+        let file = temp.path().join("added.png");
+        std::fs::write(&file, []).unwrap();
+        assert_eq!(
+            refresh_listing(None, temp.path().into(), gate.clone())
+                .await
+                .unwrap(),
+            vec![file.clone()]
+        );
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(
+            refresh_listing(None, temp.path().into(), gate.clone()).await,
+            Some(vec![])
+        );
+        assert!(
+            refresh_listing(None, temp.path().join("absent"), gate)
+                .await
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn settings_changes_do_not_drop_a_pending_filesystem_scan() {
+        let mut app = viewing_app(&["folder/a.png"], 0);
+        let _ = fire_resort(&app.window, &app.shared);
+        let _ = super::super::open::update(
+            &mut app.window,
+            &mut app.shared,
+            OpenMessage::DirectoryChanged("folder".into()),
+        );
+        app.shared.config.standard.display.sort_desc = true;
+        let _ = fire_resort(&app.window, &app.shared);
+        assert!(app.viewer().unwrap().scan_needed.get());
+        assert!(!app.viewer().unwrap().rescan_only.get());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn disabling_explorer_cancels_the_old_wait_and_starts_manual_sort() {
+        let mut app = viewing_app(&["a.png"], 0);
+        app.shared.config.standard.display.explorer_sort = true;
+        let _ = fire_resort(&app.window, &app.shared);
+        let old_request = app.viewer().unwrap().sort_request.get();
+        let (cancel, cancelled) = tokio::sync::oneshot::channel();
+        *app.viewer().unwrap().sort_cancel.borrow_mut() = Some(cancel);
+        app.shared.config.standard.display.explorer_sort = false;
+        let _ = fire_resort(&app.window, &app.shared);
+        assert!(cancelled.await.is_ok());
+        let viewer = app.viewer().unwrap();
+        assert_ne!(viewer.sort_request.get(), old_request);
+        assert!(!viewer.sort_again.get());
+        assert!(
+            !viewer
+                .sort_settings
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .explorer_sort
+        );
+    }
+
     #[test]
     fn supported_files_have_no_unsupported_message() {
         assert!(unsupported_file_message(Path::new("a.png")).is_none());
@@ -769,6 +1031,7 @@ mod tests {
             nav,
             crate::media::pipeline::Source::Fs,
             false,
+            None,
         );
         let v = app.viewer().unwrap();
         // Queued thumbnails cluster on the cursor (100), never stranded at 0.
@@ -817,7 +1080,14 @@ mod tests {
         );
 
         let nav = crate::nav::Nav::new(vec![path.to_path_buf()], path).unwrap();
-        let _ = open_viewer(&mut app.window, &mut app.shared, nav, Source::Fs, false);
+        let _ = open_viewer(
+            &mut app.window,
+            &mut app.shared,
+            nav,
+            Source::Fs,
+            false,
+            None,
+        );
 
         // The fresh window plays the shared frames instead of re-decoding
         // the file through the still store.

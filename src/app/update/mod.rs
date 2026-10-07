@@ -35,7 +35,8 @@ pub(crate) use media_tasks::{
 };
 pub(crate) use navigation::open_path;
 pub(crate) use navigation::{
-    complete_navigation, fire_resort, navigate, open_viewer, resolve_pending_nav, scrub_to,
+    complete_navigation, fire_resort, fire_resort_if_changed, navigate, open_viewer,
+    resolve_pending_nav, scrub_to,
 };
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
@@ -89,6 +90,10 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
                 Message::Media(media::Message::TextureReady { key, .. }) => Some(key.clone()),
                 _ => None,
             };
+            // Only toolbar interactions can change sorting in a window message.
+            // Config reloads are handled separately by apply_config.
+            let sort_before = matches!(&message, Message::Toolbar(_))
+                .then(|| app.shared.config.standard.display.clone());
             let task = dispatch(win, &mut app.shared, message);
             // Remeasure the image area when an image lands on screen or a chrome toggle
             // moves the viewport without a resize. Not during a resize: the calibrated
@@ -101,6 +106,22 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
                 task
             };
             let wrapped = Envelope::wrap(id, task);
+            let wrapped = if let Some(before) = sort_before
+                .filter(|before| sorting_changed(before, &app.shared.config.standard.display))
+            {
+                let mut tasks = vec![wrapped];
+                for (&other_id, other) in &app.windows {
+                    if other_id != id {
+                        tasks.push(Envelope::wrap(
+                            other_id,
+                            fire_resort_if_changed(other, &app.shared, &before),
+                        ));
+                    }
+                }
+                Task::batch(tasks)
+            } else {
+                wrapped
+            };
             if let Some(key) = texture_landed {
                 for (&wid, win) in app.windows.iter_mut() {
                     if wid != id {
@@ -158,15 +179,31 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     }
 }
 
+fn sorting_changed(a: &crate::config::DisplayConfig, b: &crate::config::DisplayConfig) -> bool {
+    #[cfg(windows)]
+    if a.explorer_sort != b.explorer_sort {
+        return true;
+    }
+    a.sort_key != b.sort_key || a.sort_desc != b.sort_desc
+}
+
 /// Adopt a hand-edited config across the whole app: re-theme (read live from the
 /// config at render), recompute every viewport (chrome/zoom-mode changes shift
 /// it), and let the decay tiers pick up the new values on their next pass. Window
 /// geometry only takes effect on the next window.
 fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
+    let sort_before = app.shared.config.standard.display.clone();
+    let sort_changed = sorting_changed(&sort_before, &config.standard.display);
     adopt_runtime_config(&app.shared.pipeline, &config);
     app.shared.config = config;
     let mut tasks = Vec::new();
     for (id, win) in app.windows.iter_mut() {
+        if sort_changed {
+            tasks.push(Envelope::wrap(
+                *id,
+                fire_resort_if_changed(win, &app.shared, &sort_before),
+            ));
+        }
         super::recalc_viewport(win, &app.shared);
         // A chrome or zoom-mode change moves the placement, like a resize.
         tasks.push(Envelope::wrap(*id, settle_tiles(win)));
@@ -378,8 +415,17 @@ fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
     super::recalc_viewport(&mut win, &app.shared);
     let open = match path {
         Some(path) => {
-            win.opening_since = Some(iced::time::Instant::now());
-            Envelope::wrap(id, open_path(path, app.shared.pipeline.disk()))
+            let opening_since = iced::time::Instant::now();
+            win.opening_since = Some(opening_since);
+            Envelope::wrap(
+                id,
+                open_path(
+                    path,
+                    &app.shared.config.standard.display,
+                    opening_since,
+                    app.shared.pipeline.disk(),
+                ),
+            )
         }
         None => Task::none(),
     };
@@ -868,5 +914,120 @@ mod tests {
             app.windows[&new_id].window_size,
             iced::Size::new(800.0, 600.0)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_only_changes_skip_archives_but_manual_changes_still_sort_them() {
+        use crate::app::test_support::viewing_app;
+        use crate::media::pipeline::Source;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("images.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("a.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.finish().unwrap();
+        let index = std::sync::Arc::new(crate::media::archive::ArchiveIndex::open(&path).unwrap());
+        let mut archive = viewing_app(&["a.png"], 0);
+        archive.viewer_mut().unwrap().source = Source::Archive(index);
+        let (mut app, archive_id) = into_app(archive);
+        let fs = viewing_app(&["folder/a.png"], 0).window;
+        let fs_id = fs.id;
+        app.windows.insert(fs_id, fs);
+
+        // Exercise both the initiating archive and the broadcast recipient.
+        for origin in [archive_id, fs_id] {
+            let _ = route(
+                &mut app,
+                Envelope::Win(
+                    origin,
+                    Message::Toolbar(crate::app::ToolbarMessage::ToggleExplorerSort),
+                ),
+            );
+            assert_eq!(
+                app.windows[&archive_id]
+                    .viewer()
+                    .unwrap()
+                    .sort_request
+                    .get(),
+                0
+            );
+            assert_ne!(app.windows[&fs_id].viewer().unwrap().sort_request.get(), 0);
+        }
+        let mut config = app.shared.config.clone();
+        config.standard.display.explorer_sort = true;
+        let _ = apply_config(&mut app, config);
+        assert_eq!(
+            app.windows[&archive_id]
+                .viewer()
+                .unwrap()
+                .sort_request
+                .get(),
+            0
+        );
+
+        let mut config = app.shared.config.clone();
+        config.standard.display.explorer_sort = false;
+        config.standard.display.sort_desc = true;
+        let _ = apply_config(&mut app, config);
+        let manual_request = app.windows[&archive_id]
+            .viewer()
+            .unwrap()
+            .sort_request
+            .get();
+        assert_ne!(manual_request, 0);
+        let _ = route(
+            &mut app,
+            Envelope::Win(
+                fs_id,
+                Message::Toolbar(crate::app::ToolbarMessage::ToggleExplorerSort),
+            ),
+        );
+        assert_eq!(
+            app.windows[&archive_id]
+                .viewer()
+                .unwrap()
+                .sort_request
+                .get(),
+            manual_request
+        );
+        assert!(!app.windows[&archive_id].viewer().unwrap().sort_again.get());
+    }
+
+    #[test]
+    fn sort_changes_schedule_every_window() {
+        use crate::app::test_support::viewing_app;
+        let (mut app, id) = into_app(viewing_app(&["a.png", "b.png"], 0));
+        let other = viewing_app(&["c.png", "d.png"], 0).window;
+        let other_id = other.id;
+        app.windows.insert(other_id, other);
+        let _ = route(
+            &mut app,
+            Envelope::Win(
+                id,
+                Message::Toolbar(crate::app::ToolbarMessage::ToggleSortDirection),
+            ),
+        );
+        assert!(app.shared.config.standard.display.sort_desc);
+        for win in app.windows.values() {
+            assert_ne!(win.viewer().unwrap().sort_request.get(), 0);
+        }
+        #[cfg(windows)]
+        {
+            let before = app.windows[&other_id].viewer().unwrap().sort_request.get();
+            let _ = route(
+                &mut app,
+                Envelope::Win(
+                    id,
+                    Message::Toolbar(crate::app::ToolbarMessage::ToggleExplorerSort),
+                ),
+            );
+            assert!(app.shared.config.standard.display.explorer_sort);
+            assert_ne!(
+                app.windows[&other_id].viewer().unwrap().sort_request.get(),
+                before
+            );
+            assert!(!app.windows[&other_id].viewer().unwrap().sort_again.get());
+        }
     }
 }

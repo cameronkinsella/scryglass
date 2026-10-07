@@ -100,25 +100,40 @@ pub fn boot(initial_path: Option<PathBuf>) -> (App, Task<Envelope>) {
         Task::none()
     };
 
-    let open = match initial_open_path(initial_path) {
-        Some(Ok(path)) => {
-            win.opening_since = Some(iced::time::Instant::now());
-            Envelope::wrap(id, update::open_path(path, shared.pipeline.disk()))
-        }
-        // A CLI path that doesn't exist (a typo, or an "Open with" handoff for
-        // a just-deleted file): open the empty window but say why it is empty.
-        Some(Err(path)) => {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string());
+    // Even checking whether a CLI path exists can wake a slow/network drive.
+    // Let the window open with its spinner while that check runs off-thread.
+    let open = match initial_path {
+        Some(path) => {
+            let opening_since = iced::time::Instant::now();
+            win.opening_since = Some(opening_since);
             Envelope::wrap(
                 id,
-                update::push_toast(
-                    &mut win,
-                    &mut shared,
-                    ToastKind::Error,
-                    format!("Couldn't open {name}: no such file or folder"),
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            initial_open_path(Some(path))
+                                .expect("a path was supplied")
+                                .map_err(|path| {
+                                    format!("{}: no such file or folder", path.display())
+                                })
+                        })
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|result| result)
+                    },
+                    move |result| {
+                        super::Message::Open(super::OpenMessage::OpenCompleted {
+                            opening_since,
+                            result: Box::new(match result {
+                                Ok(path) => super::OpenMessage::FileDialogResult(Some(path)),
+                                Err(error) => super::OpenMessage::DirectoryScanned(
+                                    PathBuf::new(),
+                                    false,
+                                    Err(error),
+                                ),
+                            }),
+                        })
+                    },
                 ),
             )
         }

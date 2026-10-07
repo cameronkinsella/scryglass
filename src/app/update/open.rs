@@ -4,10 +4,32 @@ use std::sync::Arc;
 use crate::media::archive::ArchiveIndex;
 
 #[derive(Debug, Clone)]
+pub struct DirectoryListing {
+    pub files: Vec<PathBuf>,
+    pub name_sorted: bool,
+    pub watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
+}
+
+#[derive(Debug, Clone)]
 pub enum Message {
     FileDropped(PathBuf),
-    DirectoryScanned(PathBuf, bool, Result<Vec<PathBuf>, String>),
+    /// Drop delayed scan/startup completions after closing or starting another open.
+    OpenCompleted {
+        opening_since: Instant,
+        result: Box<Message>,
+    },
+    DirectoryScanned(PathBuf, bool, Result<DirectoryListing, String>),
     ArchiveScanned(PathBuf, Result<Arc<ArchiveIndex>, String>),
+    /// Initial folder order resolved off-thread, ready to publish to the viewer.
+    DirectorySorted {
+        start: PathBuf,
+        opened_dir: bool,
+        files: Vec<PathBuf>,
+        watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
+        explorer_active: bool,
+        display: crate::config::DisplayConfig,
+        opening_since: Instant,
+    },
     OpenFile,
     FileDialogResult(Option<PathBuf>),
     CloseFile,
@@ -30,15 +52,103 @@ use crate::media::pipeline::Source;
 use crate::nav::Nav;
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     match message {
+        Message::OpenCompleted {
+            opening_since,
+            result,
+        } => {
+            if win.opening_since != Some(opening_since) {
+                return Task::none();
+            }
+            update(win, shared, *result)
+        }
         Message::FileDropped(path) => {
-            win.opening_since = Some(Instant::now());
-            open_path(path, shared.pipeline.disk())
+            let opening_since = Instant::now();
+            win.opening_since = Some(opening_since);
+            open_path(
+                path,
+                &shared.config.standard.display,
+                opening_since,
+                shared.pipeline.disk(),
+            )
         }
 
-        Message::DirectoryScanned(start_file, opened_dir, Ok(files)) => {
+        Message::DirectoryScanned(
+            start_file,
+            opened_dir,
+            Ok(DirectoryListing {
+                files,
+                name_sorted,
+                watch,
+            }),
+        ) => {
+            #[cfg(windows)]
+            let needs_sort = shared.config.standard.display.explorer_sort;
+            #[cfg(not(windows))]
+            let needs_sort = false;
+            if needs_sort || !name_sorted {
+                let opening_since = *win.opening_since.get_or_insert_with(Instant::now);
+                return sort_before_open(
+                    start_file,
+                    opened_dir,
+                    files,
+                    watch,
+                    shared.config.standard.display.clone(),
+                    opening_since,
+                );
+            }
             win.opening_since = None;
             match Nav::new(files, &start_file) {
-                Ok(nav) => open_viewer(win, shared, nav, Source::Fs, opened_dir),
+                Ok(nav) => {
+                    let task = open_viewer(win, shared, nav, Source::Fs, opened_dir, None);
+                    win.viewer_mut().unwrap().folder_watch = watch;
+                    task
+                }
+                Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
+            }
+        }
+
+        Message::DirectorySorted {
+            start,
+            opened_dir,
+            files,
+            watch,
+            explorer_active,
+            display,
+            opening_since,
+        } => {
+            if win.opening_since != Some(opening_since) {
+                return Task::none();
+            }
+            // Another window may have changed the shared preference during detection.
+            if super::sorting_changed(&display, &shared.config.standard.display) {
+                return sort_before_open(
+                    start,
+                    opened_dir,
+                    files,
+                    watch,
+                    shared.config.standard.display.clone(),
+                    opening_since,
+                );
+            }
+            win.opening_since = None;
+            let start = if opened_dir {
+                files.first().cloned().unwrap_or(start)
+            } else {
+                start
+            };
+            match Nav::new(files, &start) {
+                Ok(nav) => {
+                    let task = open_viewer(
+                        win,
+                        shared,
+                        nav,
+                        Source::Fs,
+                        opened_dir,
+                        Some(explorer_active),
+                    );
+                    win.viewer_mut().unwrap().folder_watch = watch;
+                    task
+                }
                 Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
             }
         }
@@ -58,7 +168,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let entries = index.image_entries();
             let start = entries.first().cloned();
             match start.and_then(|s| Nav::new(entries, &s).ok()) {
-                Some(nav) => open_viewer(win, shared, nav, Source::Archive(index), true),
+                Some(nav) => open_viewer(win, shared, nav, Source::Archive(index), true, None),
                 None => push_toast(
                     win,
                     shared,
@@ -110,13 +220,20 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::FileDialogResult(Some(path)) => {
-            win.opening_since = Some(Instant::now());
-            open_path(path, shared.pipeline.disk())
+            let opening_since = Instant::now();
+            win.opening_since = Some(opening_since);
+            open_path(
+                path,
+                &shared.config.standard.display,
+                opening_since,
+                shared.pipeline.disk(),
+            )
         }
         Message::FileDialogResult(None) => Task::none(),
 
         Message::CloseFile => {
             win.open_menu = None;
+            win.opening_since = None;
             win.session = Session::Empty;
             Task::none()
         }
@@ -129,15 +246,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             crate::app::update::window::persist_geometry_and_close(win, shared, id)
         }
 
-        Message::DirectoryChanged(dir) => Task::perform(
-            async move {
-                let files = crate::nav::scan_directory(&dir).ok();
-                (dir, files)
-            },
-            |(dir, files)| AppMessage::Open(OpenMessage::DirectoryRescanned(dir, files)),
-        ),
+        Message::DirectoryChanged(dir) => {
+            let Some(viewer) = win.viewer_mut() else {
+                return Task::none();
+            };
+            if !matches!(viewer.source, Source::Fs)
+                || viewer.nav.current().parent() != Some(dir.as_path())
+            {
+                return Task::none();
+            }
+            viewer.scan_needed.set(true);
+            super::navigation::fire_refresh(win, shared, true)
+        }
 
         Message::DirectoryRescanned(dir, files) => {
+            let window_w = win.window_size.width;
             let Some(files) = files else {
                 return Task::none();
             };
@@ -155,11 +278,18 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 win.session = Session::Empty;
                 return Task::none();
             }
+            let select_first = std::mem::take(&mut viewer.resort_to_first);
+            // A file may have been fixed on disk; allow the next visit to retry.
+            viewer.failed_loads.clear();
+            if viewer.nav.files() == files && (!select_first || viewer.nav.cursor() == 0) {
+                return Task::none();
+            }
             let previous = viewer.nav.current().to_path_buf();
             replace_files_keeping_pending(viewer, files);
-            // A file may have been fixed on disk, so drop remembered errors and
-            // let the next visit decode afresh.
-            viewer.failed_loads.clear();
+            if select_first {
+                viewer.nav.set_cursor(0);
+            }
+
             if viewer.nav.current() != previous {
                 // The on-screen file was deleted externally and the cursor fell
                 // back to the start of the new listing. Move the display onto
@@ -168,9 +298,57 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 let cursor = viewer.nav.cursor();
                 return complete_navigation(win, shared, cursor, true);
             }
-            Task::none()
+            Task::batch(super::fire_thumbnailer(
+                &shared.pipeline,
+                &shared.thumbs,
+                viewer,
+                3,
+                window_w,
+                shared.config.standard.chrome.filmstrip,
+            ))
         }
     }
+}
+
+/// Keep the previous/empty session visible until the initial order is resolved.
+fn sort_before_open(
+    start: PathBuf,
+    opened_dir: bool,
+    files: Vec<PathBuf>,
+    watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
+    display: crate::config::DisplayConfig,
+    opening_since: Instant,
+) -> Task<AppMessage> {
+    Task::perform(
+        async move {
+            let (files, explorer_active) =
+                match super::navigation::resolve_sort(files, Source::Fs, display.clone(), None)
+                    .await
+                {
+                    Ok(sorted) => sorted,
+                    Err(error) => {
+                        return Message::OpenCompleted {
+                            opening_since,
+                            result: Box::new(Message::DirectoryScanned(
+                                start,
+                                opened_dir,
+                                Err(error),
+                            )),
+                        };
+                    }
+                };
+            Message::DirectorySorted {
+                start,
+                opened_dir,
+                files,
+                watch,
+                explorer_active,
+                display,
+                opening_since,
+            }
+        },
+        AppMessage::Open,
+    )
 }
 
 #[cfg(test)]
@@ -339,10 +517,195 @@ mod tests {
         let _ = update(
             &mut app.window,
             &mut app.shared,
-            Message::DirectoryScanned("a.png".into(), true, Ok(files)),
+            Message::DirectoryScanned(
+                "a.png".into(),
+                true,
+                Ok(DirectoryListing {
+                    files,
+                    name_sorted: true,
+                    watch: None,
+                }),
+            ),
         );
         assert!(app.window.opening_since.is_none());
         assert!(app.viewer().is_some());
+        assert!(!app.viewer().unwrap().resort_to_first);
+    }
+
+    #[tokio::test]
+    async fn delayed_open_results_cannot_reopen_or_replace_a_newer_open() {
+        let mut app = empty_app();
+        let old = Instant::now();
+        let newer = old + std::time::Duration::from_millis(1);
+        let results = [
+            Message::FileDialogResult(Some("old.png".into())),
+            Message::DirectoryScanned(
+                "old.png".into(),
+                false,
+                Ok(DirectoryListing {
+                    files: vec!["old.png".into()],
+                    name_sorted: true,
+                    watch: None,
+                }),
+            ),
+            Message::ArchiveScanned("old.zip".into(), Err("stale failure".into())),
+        ];
+        for opening_since in [None, Some(newer)] {
+            app.window.opening_since = opening_since;
+            for result in &results {
+                let _ = update(
+                    &mut app.window,
+                    &mut app.shared,
+                    Message::OpenCompleted {
+                        opening_since: old,
+                        result: Box::new(result.clone()),
+                    },
+                );
+                assert!(app.viewer().is_none());
+                assert_eq!(app.window.opening_since, opening_since);
+                assert!(app.window.toasts.is_empty());
+            }
+        }
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::OpenCompleted {
+                opening_since: newer,
+                result: Box::new(Message::DirectoryScanned(
+                    "new.png".into(),
+                    false,
+                    Ok(DirectoryListing {
+                        files: vec!["new.png".into()],
+                        name_sorted: true,
+                        watch: None,
+                    }),
+                )),
+            },
+        );
+        assert_eq!(
+            app.viewer().unwrap().nav.current(),
+            std::path::Path::new("new.png")
+        );
+    }
+
+    #[test]
+    fn directory_events_share_the_sort_queue() {
+        let mut app = viewing_app(&["folder/a.png"], 0);
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        for _ in 0..10 {
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::DirectoryChanged("folder".into()),
+            );
+        }
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.sort_request.get(), request);
+        assert!(viewer.sort_again.get());
+    }
+
+    #[test]
+    fn manual_open_displays_before_custom_sort_finishes_without_rescanning() {
+        let mut app = empty_app();
+        app.shared.config.standard.display.sort_desc = true;
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::DirectoryScanned(
+                "a.png".into(),
+                true,
+                Ok(DirectoryListing {
+                    files: vec!["a.png".into(), "b.png".into()],
+                    name_sorted: true,
+                    watch: None,
+                }),
+            ),
+        );
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.current(), std::path::Path::new("a.png"));
+        assert_ne!(viewer.sort_request.get(), 0);
+        assert!(!viewer.scan_needed.get());
+        assert!(app.window.opening_since.is_none());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn explorer_open_waits_for_order_before_creating_the_viewer() {
+        for opened_dir in [false, true] {
+            let mut app = empty_app();
+            app.shared.config.standard.display.explorer_sort = true;
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::DirectoryScanned(
+                    "a.png".into(),
+                    opened_dir,
+                    Ok(DirectoryListing {
+                        files: vec!["a.png".into(), "b.png".into()],
+                        name_sorted: true,
+                        watch: None,
+                    }),
+                ),
+            );
+            assert!(app.viewer().is_none());
+            let opening_since = app.window.opening_since.unwrap();
+            let display = app.shared.config.standard.display.clone();
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::DirectorySorted {
+                    start: "a.png".into(),
+                    opened_dir,
+                    files: vec!["b.png".into(), "a.png".into()],
+                    watch: None,
+                    explorer_active: true,
+                    display,
+                    opening_since,
+                },
+            );
+            let viewer = app.viewer().unwrap();
+            assert_eq!(
+                viewer.nav.files(),
+                &[PathBuf::from("b.png"), PathBuf::from("a.png")]
+            );
+            assert_eq!(
+                viewer.nav.current(),
+                std::path::Path::new(if opened_dir { "b.png" } else { "a.png" })
+            );
+            assert!(viewer.explorer_sort_active);
+            assert!(!viewer.resort_to_first);
+            assert_eq!(viewer.sort_request.get(), 0, "no second sort on open");
+            assert!(app.window.opening_since.is_none());
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn initial_sort_rechecks_shared_settings_and_ignores_closed_sessions() {
+        let mut app = empty_app();
+        let opening_since = Instant::now();
+        app.window.opening_since = Some(opening_since);
+        let mut display = app.shared.config.standard.display.clone();
+        display.explorer_sort = true;
+        let completed = Message::DirectorySorted {
+            start: "a.png".into(),
+            opened_dir: false,
+            files: vec!["b.png".into(), "a.png".into()],
+            watch: None,
+            explorer_active: true,
+            display,
+            opening_since,
+        };
+        let _ = update(&mut app.window, &mut app.shared, completed.clone());
+        assert!(
+            app.viewer().is_none(),
+            "stale shared settings must be sorted again"
+        );
+        let _ = update(&mut app.window, &mut app.shared, Message::CloseFile);
+        let _ = update(&mut app.window, &mut app.shared, completed);
+        assert!(app.viewer().is_none());
+        assert!(app.window.opening_since.is_none());
     }
 
     #[tokio::test]

@@ -101,6 +101,13 @@ pub enum Message {
     /// lease to a full-res texture so zoom is crisp, unless navigation moved on.
     PromoteCurrent(PathBuf),
     Resorted(Vec<PathBuf>),
+    /// A sort result tagged with its request so superseded work is ignored.
+    SortCompleted {
+        files: Option<Vec<PathBuf>>,
+        request: u64,
+        revision: u64,
+        explorer_active: bool,
+    },
     SpinnerTick,
 }
 use iced::Task;
@@ -449,6 +456,65 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
         Message::SpinnerTick => Task::none(),
 
+        Message::SortCompleted {
+            files,
+            request,
+            revision,
+            explorer_active,
+        } => {
+            let Some(viewer) = win.viewer_mut() else {
+                return Task::none();
+            };
+            if viewer.sort_request.get() != request {
+                return Task::none();
+            }
+            viewer.sort_in_flight.set(false);
+            let again = viewer.sort_again.replace(false);
+            let rescan_only = viewer.rescan_only.get();
+            if viewer.nav.revision() != revision {
+                return super::navigation::fire_refresh(win, shared, rescan_only);
+            }
+            viewer.sort_cancel.borrow_mut().take();
+            let Some(files) = files else {
+                return if again {
+                    super::navigation::fire_refresh(win, shared, rescan_only)
+                } else {
+                    Task::none()
+                };
+            };
+            // A request that arrived mid-run may stand for a newer change, so
+            // its scan stays due.
+            if !again && viewer.scan_needed.replace(false) {
+                // A filesystem refresh may include repaired files. Merely
+                // reordering the same files must preserve cached decode errors.
+                viewer.failed_loads.clear();
+            }
+            viewer.explorer_sort_active = explorer_active;
+            let applied = if rescan_only {
+                let dir = viewer
+                    .nav
+                    .current()
+                    .parent()
+                    .unwrap_or(std::path::Path::new("."))
+                    .to_path_buf();
+                super::open::update(
+                    win,
+                    shared,
+                    crate::app::OpenMessage::DirectoryRescanned(dir, Some(files)),
+                )
+            } else {
+                update(win, shared, Message::Resorted(files))
+            };
+            if !again {
+                return applied;
+            }
+            // Show this result before running the trailing refresh. Discarding
+            // it would leave a folder that keeps changing stuck on an old list.
+            Task::batch([
+                applied,
+                super::navigation::fire_refresh(win, shared, rescan_only),
+            ])
+        }
         Message::Resorted(files) => {
             let window_id = win.id;
             let window_w = win.window_size.width;
@@ -457,6 +523,19 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
+            // Focus/menu refreshes often detect the order we already have.
+            // Keep the user's scroll position and thumbnail work in that case.
+            // A container's initial sort must still select its first file.
+            if files.is_empty() {
+                if matches!(viewer.source, crate::media::pipeline::Source::Fs) {
+                    win.session = crate::app::state::Session::Empty;
+                }
+                return Task::none();
+            }
+            if files == viewer.nav.files() && !viewer.resort_to_first {
+                return Task::none();
+            }
+            let previous = viewer.nav.current().to_path_buf();
             replace_files_keeping_pending(viewer, files);
 
             if viewer.resort_to_first {
@@ -466,6 +545,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 }
             }
 
+            if viewer.nav.current() != previous {
+                let cursor = viewer.nav.cursor();
+                return complete_navigation(win, shared, cursor, true);
+            }
             let mut tasks = Vec::new();
             if show_filmstrip {
                 // A resort reshuffles the whole strip, so recenter the cursor
@@ -918,6 +1001,146 @@ mod tests {
     }
 
     #[test]
+    fn refresh_failure_keeps_the_viewer_but_an_empty_folder_closes_it() {
+        for files in [None, Some(Vec::new())] {
+            let mut app = viewing_app(&["a.png"], 0);
+            let _ = super::super::fire_resort(&app.window, &app.shared);
+            let request = app.viewer().unwrap().sort_request.get();
+            let failed = files.is_none();
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::SortCompleted {
+                    files,
+                    request,
+                    revision: 0,
+                    explorer_active: false,
+                },
+            );
+            assert_eq!(app.viewer().is_some(), failed);
+        }
+    }
+
+    #[test]
+    fn sort_only_refreshes_preserve_decode_failures_including_unchanged_orders() {
+        for scan_needed in [false, true] {
+            for reversed in [false, true] {
+                let mut app = viewing_app(&["a.png", "b.png"], 0);
+                app.viewer_mut()
+                    .unwrap()
+                    .failed_loads
+                    .insert("b.png".into(), "broken".into());
+                app.viewer().unwrap().scan_needed.set(scan_needed);
+                let _ = super::super::fire_resort(&app.window, &app.shared);
+                let request = app.viewer().unwrap().sort_request.get();
+                let files = if reversed {
+                    vec!["b.png".into(), "a.png".into()]
+                } else {
+                    vec!["a.png".into(), "b.png".into()]
+                };
+                let _ = update(
+                    &mut app.window,
+                    &mut app.shared,
+                    Message::SortCompleted {
+                        files: Some(files),
+                        request,
+                        revision: 0,
+                        explorer_active: false,
+                    },
+                );
+                assert_eq!(
+                    app.viewer()
+                        .unwrap()
+                        .failed_loads
+                        .contains_key(Path::new("b.png")),
+                    !scan_needed
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn failed_filesystem_refresh_keeps_decode_errors_and_the_pending_scan() {
+        let mut app = viewing_app(&["a.png"], 0);
+        app.viewer_mut()
+            .unwrap()
+            .failed_loads
+            .insert("a.png".into(), "broken".into());
+        app.viewer().unwrap().scan_needed.set(true);
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                files: None,
+                request,
+                revision: 0,
+                explorer_active: false,
+            },
+        );
+        assert!(
+            app.viewer()
+                .unwrap()
+                .failed_loads
+                .contains_key(Path::new("a.png"))
+        );
+        assert!(app.viewer().unwrap().scan_needed.get());
+    }
+
+    #[test]
+    fn external_changes_keep_scroll_and_clear_failed_loads_through_the_shared_queue() {
+        let mut app = viewing_app(&["folder/a.png"], 0);
+        app.viewer_mut().unwrap().filmstrip_scroll_x = 240.0;
+        app.viewer_mut()
+            .unwrap()
+            .failed_loads
+            .insert("folder/a.png".into(), "failed".into());
+        let _ = super::super::open::update(
+            &mut app.window,
+            &mut app.shared,
+            crate::app::OpenMessage::DirectoryChanged("folder".into()),
+        );
+        let request = app.viewer().unwrap().sort_request.get();
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                files: Some(vec!["folder/a.png".into(), "folder/b.png".into()]),
+                request,
+                revision: 0,
+                explorer_active: false,
+            },
+        );
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.len(), 2);
+        assert_eq!(viewer.filmstrip_scroll_x, 240.0);
+        assert!(viewer.failed_loads.is_empty());
+        assert!(!viewer.sort_in_flight.get());
+    }
+
+    #[test]
+    fn deleting_the_current_file_during_a_sort_moves_the_display() {
+        let mut app = viewing_app(&["a.png", "b.png"], 1);
+        app.viewer_mut().unwrap().displayed_path = Some("b.png".into());
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                files: Some(vec!["a.png".into()]),
+                request,
+                revision: 0,
+                explorer_active: false,
+            },
+        );
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.current(), Path::new("a.png"));
+        assert_ne!(viewer.displayed_path.as_deref(), Some(Path::new("b.png")));
+    }
+
+    #[test]
     fn resort_replaces_the_file_order() {
         let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
         let _ = update(
@@ -933,6 +1156,212 @@ mod tests {
         let mut app = viewing_app(&["a.png"], 0);
         let _ = update(&mut app.window, &mut app.shared, Message::SpinnerTick);
         assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn focus_sort_refresh_preserves_scrolled_filmstrip_when_order_is_unchanged() {
+        let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
+        app.shared.config.standard.display.explorer_sort = true;
+        app.shared.config.standard.chrome.filmstrip = true;
+        app.viewer_mut().unwrap().filmstrip_scroll_x = 240.0;
+        for explorer_active in [true, false] {
+            for focused in [false, true] {
+                let _ = super::super::window::update(
+                    &mut app.window,
+                    &mut app.shared,
+                    super::super::window::Message::Focused(focused),
+                );
+            }
+            let viewer = app.viewer().unwrap();
+            let request = viewer.sort_request.get();
+            assert_ne!(request, 0);
+            let files = viewer.nav.files().to_vec();
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::SortCompleted {
+                    revision: 0,
+                    files: Some(files),
+                    request,
+                    explorer_active,
+                },
+            );
+            let viewer = app.viewer().unwrap();
+            assert_eq!(viewer.filmstrip_scroll_x, 240.0);
+            assert_eq!(viewer.nav.cursor(), 0);
+            assert_eq!(viewer.explorer_sort_active, explorer_active);
+        }
+    }
+
+    #[test]
+    fn unchanged_initial_container_sort_still_selects_the_first_file() {
+        let mut app = viewing_app(&["a.png", "b.png"], 1);
+        app.viewer_mut().unwrap().resort_to_first = true;
+        let files = app.viewer().unwrap().nav.files().to_vec();
+        let _ = update(&mut app.window, &mut app.shared, Message::Resorted(files));
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+        assert!(!app.viewer().unwrap().resort_to_first);
+    }
+
+    #[test]
+    fn stale_sort_cannot_replace_the_current_order_or_detection_state() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.viewer().unwrap().sort_request.set(2);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                revision: 0,
+                files: Some(vec!["b.png".into(), "a.png".into()]),
+                request: 1,
+                explorer_active: true,
+            },
+        );
+        assert_eq!(app.viewer().unwrap().nav.files()[0], PathBuf::from("a.png"));
+        assert!(!app.viewer().unwrap().explorer_sort_active);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                revision: 0,
+                files: Some(vec!["b.png".into(), "a.png".into()]),
+                request: 2,
+                explorer_active: true,
+            },
+        );
+        assert_eq!(app.viewer().unwrap().nav.files()[0], PathBuf::from("b.png"));
+        assert_eq!(
+            app.viewer().unwrap().nav.current(),
+            std::path::Path::new("a.png")
+        );
+        assert!(app.viewer().unwrap().explorer_sort_active);
+    }
+
+    #[test]
+    fn overlapping_sort_requests_schedule_only_one_trailing_refresh() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        for _ in 0..20 {
+            let _ = super::super::fire_resort(&app.window, &app.shared);
+        }
+        assert_eq!(app.viewer().unwrap().sort_request.get(), request);
+        assert!(app.viewer().unwrap().sort_again.get());
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                revision: 0,
+                files: Some(vec!["b.png".into(), "a.png".into()]),
+                request,
+                explorer_active: false,
+            },
+        );
+        // The finished order shows at once, with the trailing refresh behind it.
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.files()[0], PathBuf::from("b.png"));
+        assert_ne!(viewer.sort_request.get(), request);
+        assert!(viewer.sort_in_flight.get());
+        assert!(!viewer.sort_again.get());
+        let request = viewer.sort_request.get();
+        let revision = viewer.nav.revision();
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                revision,
+                files: Some(vec!["a.png".into(), "b.png".into()]),
+                request,
+                explorer_active: false,
+            },
+        );
+        assert!(!app.viewer().unwrap().sort_in_flight.get());
+        assert_eq!(app.viewer().unwrap().nav.files()[0], PathBuf::from("a.png"));
+    }
+
+    #[test]
+    fn a_folder_that_never_goes_quiet_still_updates_the_list() {
+        let mut app = viewing_app(&["folder/0.png"], 0);
+        let changed = |app: &mut crate::app::test_support::TestApp| {
+            let _ = super::super::open::update(
+                &mut app.window,
+                &mut app.shared,
+                crate::app::OpenMessage::DirectoryChanged("folder".into()),
+            );
+        };
+        changed(&mut app);
+        let mut files = vec![PathBuf::from("folder/0.png")];
+        for i in 1..=5 {
+            // Another change lands before each refresh finishes.
+            changed(&mut app);
+            files.push(format!("folder/{i}.png").into());
+            let viewer = app.viewer().unwrap();
+            let (request, revision) = (viewer.sort_request.get(), viewer.nav.revision());
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::SortCompleted {
+                    files: Some(files.clone()),
+                    request,
+                    revision,
+                    explorer_active: false,
+                },
+            );
+            let viewer = app.viewer().unwrap();
+            assert_eq!(viewer.nav.files(), files);
+            // The change that landed mid-refresh still gets its own scan.
+            assert!(viewer.sort_in_flight.get());
+            assert!(viewer.scan_needed.get());
+        }
+    }
+
+    #[test]
+    fn sort_result_cannot_restore_a_removed_file() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        app.viewer_mut()
+            .unwrap()
+            .nav
+            .remove(std::path::Path::new("b.png"));
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                revision: 0,
+                files: Some(vec!["b.png".into(), "a.png".into()]),
+                request,
+                explorer_active: true,
+            },
+        );
+        assert_eq!(app.viewer().unwrap().nav.files(), &[PathBuf::from("a.png")]);
+    }
+
+    #[test]
+    fn sort_result_cannot_undo_a_rename() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let _ = super::super::fire_resort(&app.window, &app.shared);
+        let request = app.viewer().unwrap().sort_request.get();
+        app.viewer_mut()
+            .unwrap()
+            .nav
+            .rename(std::path::Path::new("b.png"), "c.png".into());
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SortCompleted {
+                files: Some(vec!["b.png".into(), "a.png".into()]),
+                request,
+                revision: 0,
+                explorer_active: true,
+            },
+        );
+        assert_eq!(
+            app.viewer().unwrap().nav.files(),
+            &[PathBuf::from("a.png"), PathBuf::from("c.png")]
+        );
+        assert_ne!(app.viewer().unwrap().sort_request.get(), request);
     }
 
     #[test]

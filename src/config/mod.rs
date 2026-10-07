@@ -119,6 +119,9 @@ pub struct DisplayConfig {
     pub sort_key: SortKey,
     /// Reverse the sort order.
     pub sort_desc: bool,
+    /// Follow an open Windows Explorer view when its complete order is available.
+    #[cfg(windows)]
+    pub explorer_sort: bool,
     /// Nearest-neighbor sampling past 100% zoom: crisp pixels for pixel art.
     pub nearest_neighbor_zoom: bool,
     /// Draw a checkerboard behind images to reveal transparency.
@@ -527,6 +530,8 @@ mod tests {
                     zoom_mode: ZoomMode::ScaleToFit,
                     sort_key: SortKey::DateModified,
                     sort_desc: true,
+                    #[cfg(windows)]
+                    explorer_sort: true,
                     nearest_neighbor_zoom: true,
                     checkerboard: true,
                 },

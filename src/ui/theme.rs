@@ -265,7 +265,11 @@ pub fn menu_item(theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background,
-        text_color: t.text_primary,
+        text_color: if status == button::Status::Disabled {
+            with_alpha(t.text_primary, 0.35)
+        } else {
+            t.text_primary
+        },
         border: Border {
             radius: 4.0.into(),
             ..Border::default()
@@ -443,6 +447,10 @@ mod tests {
         assert!(menu_item(&t, button::Status::Active).background.is_none());
         assert!(menu_item(&t, button::Status::Hovered).background.is_some());
         assert!(menu_item(&t, button::Status::Pressed).background.is_some());
+        assert!(
+            menu_item(&t, button::Status::Disabled).text_color.a
+                < menu_item(&t, button::Status::Active).text_color.a
+        );
     }
 
     #[test]

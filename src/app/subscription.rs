@@ -2,7 +2,6 @@
 //! window) into messages, and drive the timers for spinners, animation,
 //! and video frame pacing.
 
-use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -12,8 +11,9 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::{Event, Subscription, event, keyboard, mouse, window};
 
+use super::folder_watch::FolderWatch;
 use crate::anim::AnimMessage;
-use crate::media::pipeline::Source;
+use std::sync::Arc;
 
 use super::shortcuts;
 use super::{
@@ -89,7 +89,7 @@ fn forward_stream() -> impl Stream<Item = Envelope> {
 /// wraps each with the window's id. `minimized_video_pause` is the configured
 /// pause-on-minimize policy: opting out keeps a minimized video ticking.
 fn window_subscriptions(
-    id: window::Id,
+    _id: window::Id,
     win: &Window,
     minimized_video_pause: bool,
 ) -> Vec<Subscription<Message>> {
@@ -171,10 +171,8 @@ fn window_subscriptions(
         }
 
         // Keep the file list in sync with the folder on disk.
-        if matches!(viewer.source, Source::Fs)
-            && let Some(dir) = viewer.nav.current().parent()
-        {
-            subs.push(watch_dir(id, dir.to_path_buf()));
+        if let Some(watch) = &viewer.folder_watch {
+            subs.push(Subscription::run_with(watch.clone(), watch_stream));
         }
     }
 
@@ -259,35 +257,16 @@ fn config_watch_stream() -> impl Stream<Item = Envelope> {
     )
 }
 
-/// Subscribe to filesystem changes in `dir`, keyed by the window and the
-/// directory so each window watches independently and reopening a different
-/// folder restarts its watch.
-fn watch_dir(id: window::Id, dir: PathBuf) -> Subscription<Message> {
-    Subscription::run_with((id, dir), watch_stream)
-}
-
-/// The watcher runs on its own thread. Events coalesce over a quiet window so a
-/// bulk change triggers a single refresh.
-fn watch_stream(key: &(window::Id, PathBuf)) -> impl Stream<Item = Message> + use<> {
-    use notify::{RecursiveMode, Watcher};
-
-    let dir = key.1.clone();
+/// Buffered changes from the scan and later filesystem events share one stream.
+fn watch_stream(watch: &Arc<FolderWatch>) -> impl Stream<Item = Message> + use<> {
+    let watch = watch.clone();
     iced::stream::channel(
         4,
         move |mut output: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<()>();
-            let mut watcher =
-                match notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-                    if res.is_ok() {
-                        let _ = tx.send(());
-                    }
-                }) {
-                    Ok(watcher) => watcher,
-                    Err(_) => return,
-                };
-            if watcher.watch(&dir, RecursiveMode::NonRecursive).is_err() {
+            let Some(mut rx) = watch.take_receiver() else {
                 return;
-            }
+            };
+            let dir = watch.dir.clone();
             while rx.recv().await.is_some() {
                 // Drain the burst until the folder goes quiet, then refresh once.
                 while let Ok(again) =
@@ -448,6 +427,50 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn unchanged_folder_does_not_trigger_an_attachment_rescan() {
+        use iced::futures::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.png"), []).unwrap();
+        // macOS can report a write from just before the watch began.
+        #[cfg(target_os = "macos")]
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        let _ = crate::nav::scan_directory(dir.path()).unwrap();
+        let stream = watch_stream(&watch);
+        tokio::pin!(stream);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(450), stream.next())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn folder_watch_buffers_opening_changes_and_reports_external_changes() {
+        use iced::futures::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        std::fs::write(dir.path().join("during_open.png"), []).unwrap();
+        let stream = watch_stream(&watch);
+        tokio::pin!(stream);
+        for step in 0..3 {
+            if step == 1 {
+                std::fs::write(dir.path().join("added.png"), []).unwrap();
+            }
+            if step == 2 {
+                std::fs::remove_file(dir.path().join("added.png")).unwrap();
+            }
+            let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .expect("watcher should notify without polling")
+                .unwrap();
+            assert!(
+                matches!(event, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
+            );
+        }
+    }
 
     fn id() -> window::Id {
         window::Id::unique()

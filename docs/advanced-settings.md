@@ -37,8 +37,18 @@ same values.
 | `zoom_mode` | enum | `"Auto"` | How zoom is chosen on open/navigate (`Auto`, `LockZoomRatio`, `ScaleToWidth`, `ScaleToHeight`, `ScaleToFit`, `ScaleToFill`). |
 | `sort_key` | `"Name"` \| `"DateModified"` \| `"Size"` | `"Name"` | File ordering. |
 | `sort_desc` | bool | `false` | Reverse the sort order. |
+| `explorer_sort` | bool | `false` | Windows only: use the displayed order of a matching open File Explorer view; disable manual sort controls while that order is active. |
 | `nearest_neighbor_zoom` | bool | `false` | Nearest-neighbor sampling above 100% zoom, so pixel art stays crisp. |
 | `checkerboard` | bool | `false` | Draw a checkerboard behind images to reveal transparency. |
+
+Explorer sorting uses the first matching open view containing every supported file
+in the folder. If several views show the same folder with different orders, the
+chosen order may differ from the view that launched the file. Views missing
+supported files, or unavailable views, fall back to the manual sort. Detection runs on opening,
+folder changes, refocus, and sort-setting changes; there is no Explorer polling.
+Shell queries share one worker slot and have a two-second deadline including
+queueing. A timeout uses the manual sort; an unfinished native call retains
+the slot until it returns.
 
 ### File operations (`[standard.files]`)
 

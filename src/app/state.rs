@@ -227,6 +227,23 @@ pub struct Viewer {
     /// new order. Set when a folder or archive was opened rather than a
     /// specific file.
     pub resort_to_first: bool,
+    /// Latest scheduled sort; older completions cannot replace this file list.
+    pub sort_request: std::cell::Cell<u64>,
+    /// Installed before the opening scan; buffers changes until subscription.
+    pub folder_watch: Option<std::sync::Arc<super::folder_watch::FolderWatch>>,
+    /// Settings changes cancel the async wait; routine events coalesce.
+    pub sort_settings: std::cell::RefCell<Option<crate::config::DisplayConfig>>,
+    pub sort_cancel: std::cell::RefCell<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// A cancelled blocking scan retains its permit until it really finishes.
+    pub sort_gate: std::sync::Arc<tokio::sync::Semaphore>,
+    /// At most one worker and one trailing refresh per viewer.
+    pub sort_in_flight: std::cell::Cell<bool>,
+    pub sort_again: std::cell::Cell<bool>,
+    pub rescan_only: std::cell::Cell<bool>,
+    /// Keep filesystem changes pending across superseded sort requests.
+    pub scan_needed: std::cell::Cell<bool>,
+    /// Whether Explorer supplied the current order, distinct from the shared toggle.
+    pub explorer_sort_active: bool,
     /// Resume point for the background thumbnail scan, so each completion
     /// continues where the walk left off instead of rescanning from the
     /// center (quadratic over the directory).
@@ -283,6 +300,16 @@ impl Viewer {
             displayed_rotation: 0,
             video: VideoState::default(),
             resort_to_first: false,
+            sort_request: std::cell::Cell::new(0),
+            folder_watch: None,
+            sort_settings: std::cell::RefCell::new(None),
+            sort_cancel: std::cell::RefCell::new(None),
+            sort_gate: std::sync::Arc::new(tokio::sync::Semaphore::new(1)),
+            sort_in_flight: std::cell::Cell::new(false),
+            sort_again: std::cell::Cell::new(false),
+            rescan_only: std::cell::Cell::new(false),
+            scan_needed: std::cell::Cell::new(false),
+            explorer_sort_active: false,
             thumb_scan: None,
         }
     }

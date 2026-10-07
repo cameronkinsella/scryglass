@@ -161,7 +161,23 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             // A focus change brackets a minimize/restore, so confirm the minimize
             // state on it instead of polling, and restart the decay pipeline.
-            Task::batch([decay::restart_decay(win, shared), check_minimize(win.id)])
+            #[cfg(windows)]
+            let sort = if focused
+                && shared.config.standard.display.explorer_sort
+                && win.viewer().is_some_and(|viewer| {
+                    matches!(viewer.source, crate::media::pipeline::Source::Fs)
+                }) {
+                super::fire_resort(win, shared)
+            } else {
+                Task::none()
+            };
+            #[cfg(not(windows))]
+            let sort = Task::none();
+            Task::batch([
+                decay::restart_decay(win, shared),
+                check_minimize(win.id),
+                sort,
+            ])
         }
 
         Message::Decay { generation, stage } => {

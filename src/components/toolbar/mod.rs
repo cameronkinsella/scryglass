@@ -8,6 +8,8 @@ pub enum Message {
     ToggleSortMenu,
     SetSortKey(SortKey),
     ToggleSortDirection,
+    #[cfg(windows)]
+    ToggleExplorerSort,
     DismissOverlay,
     SetZoomMode(ZoomMode),
     ToggleFilmstrip,
@@ -47,8 +49,13 @@ pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, A
         layout_vis,
         shared.config.standard.display.theme == ThemeChoice::Light,
         shared.config.standard.display.nearest_neighbor_zoom,
-        shared.config.standard.display.sort_key,
-        shared.config.standard.display.sort_desc,
+        widget::SortState {
+            key: shared.config.standard.display.sort_key,
+            descending: shared.config.standard.display.sort_desc,
+            #[cfg(windows)]
+            explorer_enabled: shared.config.standard.display.explorer_sort,
+            explorer_active: win.viewer().is_some_and(|v| v.explorer_sort_active),
+        },
     ) {
         column![dropdown]
             .width(Length::Fill)
@@ -93,11 +100,33 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             };
             Task::none()
         }
+        #[cfg(windows)]
+        Message::ToggleExplorerSort => {
+            let before = shared.config.standard.display.clone();
+            shared.config.standard.display.explorer_sort =
+                !shared.config.standard.display.explorer_sort;
+            Task::batch([
+                save_config(win, shared),
+                crate::app::update::fire_resort_if_changed(win, shared, &before),
+            ])
+        }
         Message::SetSortKey(key) => {
+            #[cfg(windows)]
+            if shared.config.standard.display.explorer_sort
+                && win.viewer().is_some_and(|v| v.explorer_sort_active)
+            {
+                return Task::none();
+            }
             shared.config.standard.display.sort_key = key;
             Task::batch([save_config(win, shared), fire_resort(win, shared)])
         }
         Message::ToggleSortDirection => {
+            #[cfg(windows)]
+            if shared.config.standard.display.explorer_sort
+                && win.viewer().is_some_and(|v| v.explorer_sort_active)
+            {
+                return Task::none();
+            }
             shared.config.standard.display.sort_desc = !shared.config.standard.display.sort_desc;
             Task::batch([save_config(win, shared), fire_resort(win, shared)])
         }
@@ -323,5 +352,53 @@ mod tests {
             Message::ToggleSortDirection,
         );
         assert_eq!(app.shared.config.standard.display.sort_desc, !before);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn opening_the_sort_menu_does_not_repeat_explorer_detection() {
+        let mut app = viewing_app(&["a.png"], 0);
+        app.shared.config.standard.display.explorer_sort = true;
+        let _ = update(&mut app.window, &mut app.shared, Message::ToggleSortMenu);
+        assert_eq!(app.viewer().unwrap().sort_request.get(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn explorer_detection_locks_manual_sort_only_while_enabled() {
+        let mut app = viewing_app(&["a.png"], 0);
+        app.shared.config.standard.display.explorer_sort = true;
+        app.viewer_mut().unwrap().explorer_sort_active = true;
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SetSortKey(SortKey::Size),
+        );
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleSortDirection,
+        );
+        assert_eq!(app.shared.config.standard.display.sort_key, SortKey::Name);
+        assert!(!app.shared.config.standard.display.sort_desc);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleExplorerSort,
+        );
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SetSortKey(SortKey::Size),
+        );
+        assert_eq!(app.shared.config.standard.display.sort_key, SortKey::Size);
+        app.shared.config.standard.display.explorer_sort = true;
+        app.viewer_mut().unwrap().explorer_sort_active = false;
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleSortDirection,
+        );
+        assert!(app.shared.config.standard.display.sort_desc);
     }
 }

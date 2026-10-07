@@ -17,6 +17,7 @@
 //! driven by OS key-repeat events.
 
 mod boot;
+mod folder_watch;
 pub(crate) mod measure;
 mod message;
 mod shortcuts;

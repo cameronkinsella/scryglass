@@ -136,6 +136,8 @@ fn is_passive_message(msg: &Message) -> bool {
         msg,
         Message::Open(
             open::Message::DirectoryScanned(_, _, _)
+                | open::Message::DirectorySorted { .. }
+                | open::Message::OpenCompleted { .. }
                 | open::Message::DirectoryChanged(_)
                 | open::Message::DirectoryRescanned(_, _)
                 | open::Message::ArchiveScanned(_, _)
@@ -152,6 +154,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::ThumbLoaded { .. }
                 | media::Message::FileSizeProbed(_, _)
                 | media::Message::Resorted(_)
+                | media::Message::SortCompleted { .. }
                 | media::Message::ExifLoaded(_, _)
                 | media::Message::ViewRotated { .. }
                 | media::Message::PromoteCurrent(_)

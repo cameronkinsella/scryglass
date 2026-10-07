@@ -18,6 +18,16 @@ pub struct LayoutVisibility {
     pub show_checkerboard: bool,
 }
 
+/// Shared sort preferences and this folder's detected Explorer state.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SortState {
+    pub key: SortKey,
+    pub descending: bool,
+    #[cfg(windows)]
+    pub explorer_enabled: bool,
+    pub explorer_active: bool,
+}
+
 /// Which toolbar dropdown is currently open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenMenu {
@@ -80,10 +90,13 @@ pub fn dropdown<'a>(
     layout_vis: LayoutVisibility,
     light_theme: bool,
     nearest_neighbor: bool,
-    sort_key: SortKey,
-    sort_desc: bool,
+    sort: SortState,
 ) -> Option<Element<'a, Message>> {
     let open = open_menu?;
+    #[cfg(windows)]
+    let explorer_active = sort.explorer_enabled && sort.explorer_active;
+    #[cfg(not(windows))]
+    let explorer_active = sort.explorer_active;
 
     let keep_open = |panel: Element<'a, Message>| -> Element<'a, Message> {
         mouse_area(panel)
@@ -183,8 +196,12 @@ pub fn dropdown<'a>(
                 items.push(
                     checkable(
                         key.label(),
-                        key == sort_key,
+                        key == sort.key,
                         Message::Toolbar(ToolbarMessage::SetSortKey(key)),
+                    )
+                    .on_press_maybe(
+                        (!explorer_active)
+                            .then_some(Message::Toolbar(ToolbarMessage::SetSortKey(key))),
                     )
                     .into(),
                 );
@@ -193,13 +210,31 @@ pub fn dropdown<'a>(
             items.push(
                 checkable(
                     "Descending",
-                    sort_desc,
+                    sort.descending,
                     Message::Toolbar(ToolbarMessage::ToggleSortDirection),
+                )
+                .on_press_maybe(
+                    (!explorer_active)
+                        .then_some(Message::Toolbar(ToolbarMessage::ToggleSortDirection)),
                 )
                 .into(),
             );
 
-            let panel = container(column(items).spacing(1).width(180))
+            #[cfg(windows)]
+            {
+                items.push(rule::horizontal(1).into());
+                items.push(
+                    checkable(
+                        "File Explorer sort order",
+                        sort.explorer_enabled,
+                        Message::Toolbar(ToolbarMessage::ToggleExplorerSort),
+                    )
+                    .into(),
+                );
+            }
+
+            let width = if cfg!(windows) { 210 } else { 180 };
+            let panel = container(column(items).spacing(1).width(width))
                 .padding(Padding::from(4))
                 .style(theme::panel);
 
@@ -264,7 +299,7 @@ pub fn dropdown<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{SortKey, ZoomMode};
+    use crate::config::ZoomMode;
     use iced_test::simulator;
 
     fn vis() -> LayoutVisibility {
@@ -284,8 +319,10 @@ mod tests {
             vis(),
             false,
             false,
-            SortKey::Name,
-            true,
+            SortState {
+                descending: true,
+                ..Default::default()
+            },
         )
         .unwrap()
     }
@@ -307,8 +344,7 @@ mod tests {
                 vis(),
                 false,
                 false,
-                SortKey::Name,
-                false
+                SortState::default()
             )
             .is_none()
         );
@@ -334,6 +370,49 @@ mod tests {
         assert!(ui.find("Descending").is_ok());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn detected_explorer_order_disables_manual_items_but_not_the_toggle() {
+        for detected in [false, true] {
+            let mut ui = simulator(
+                dropdown(
+                    Some(OpenMenu::Sort),
+                    ZoomMode::Auto,
+                    vis(),
+                    false,
+                    false,
+                    SortState {
+                        explorer_enabled: true,
+                        explorer_active: detected,
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+            ui.click("Size").unwrap();
+            ui.click("Descending").unwrap();
+            ui.click("File Explorer sort order").unwrap();
+            let messages: Vec<_> = ui.into_messages().collect();
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::Toolbar(ToolbarMessage::SetSortKey(_)))),
+                !detected
+            );
+            assert_eq!(
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::Toolbar(ToolbarMessage::ToggleSortDirection))),
+                !detected
+            );
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::Toolbar(ToolbarMessage::ToggleExplorerSort)))
+            );
+        }
+    }
+
     #[test]
     fn layout_dropdown_builds() {
         assert!(
@@ -343,8 +422,7 @@ mod tests {
                 vis(),
                 true,
                 false,
-                SortKey::Name,
-                false
+                SortState::default()
             )
             .is_some()
         );
