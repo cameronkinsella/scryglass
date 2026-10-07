@@ -104,11 +104,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             win.opening_since = None;
             match Nav::new(files, &start_file) {
-                Ok(nav) => {
-                    let task = open_viewer(win, shared, nav, Source::Fs, opened_dir, None);
-                    win.viewer_mut().unwrap().folder_watch = watch;
-                    task
-                }
+                Ok(nav) => open_viewer(win, shared, nav, Source::Fs, opened_dir, None, watch),
                 Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
             }
         }
@@ -145,18 +141,15 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 start
             };
             match Nav::new(files, &start) {
-                Ok(nav) => {
-                    let task = open_viewer(
-                        win,
-                        shared,
-                        nav,
-                        Source::Fs,
-                        opened_dir,
-                        Some(explorer_active),
-                    );
-                    win.viewer_mut().unwrap().folder_watch = watch;
-                    task
-                }
+                Ok(nav) => open_viewer(
+                    win,
+                    shared,
+                    nav,
+                    Source::Fs,
+                    opened_dir,
+                    Some(explorer_active),
+                    watch,
+                ),
                 Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
             }
         }
@@ -176,7 +169,9 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let entries = index.image_entries();
             let start = entries.first().cloned();
             match start.and_then(|s| Nav::new(entries, &s).ok()) {
-                Some(nav) => open_viewer(win, shared, nav, Source::Archive(index), true, None),
+                Some(nav) => {
+                    open_viewer(win, shared, nav, Source::Archive(index), true, None, None)
+                }
                 None => push_toast(
                     win,
                     shared,
@@ -340,6 +335,7 @@ fn sort_before_open(
                 Source::Fs,
                 display.clone(),
                 None,
+                watch.as_ref().map(|watch| (watch.metadata.clone(), true)),
                 #[cfg(windows)]
                 super::navigation::ExplorerQuery {
                     source: explorer_source,

@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::config::{AppConfig, SortKey};
 
+pub(crate) mod metadata;
+
 #[derive(Debug, thiserror::Error)]
 pub enum NavError {
     #[error("directory contains no supported images")]

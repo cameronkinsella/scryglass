@@ -472,6 +472,46 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn external_edits_and_replacements_refresh_cached_sort_metadata() {
+        use iced::futures::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("a.png");
+        let renamed = dir.path().join("b.png");
+        std::fs::write(&original, [0]).unwrap();
+        let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            watch.metadata.read(vec![original.clone()], false)[0].size,
+            1
+        );
+        let stream = watch_stream(&watch);
+        tokio::pin!(stream);
+        for step in 0..4 {
+            match step {
+                0 => std::fs::write(&original, [0; 2]).unwrap(),
+                1 => std::fs::rename(&original, &renamed).unwrap(),
+                2 => std::fs::remove_file(&renamed).unwrap(),
+                _ => std::fs::write(&original, [0; 3]).unwrap(),
+            }
+            tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap()
+                .unwrap();
+            let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
+            let values = watch.metadata.read(files, false);
+            if step == 2 {
+                assert!(values.is_empty());
+            } else {
+                assert_eq!(values.len(), 1);
+                assert_eq!(values[0].size, if step == 3 { 3 } else { 2 });
+                assert_eq!(
+                    values[0].path,
+                    if step == 1 { &renamed } else { &original }.clone()
+                );
+            }
+        }
+    }
+
     fn id() -> window::Id {
         window::Id::unique()
     }

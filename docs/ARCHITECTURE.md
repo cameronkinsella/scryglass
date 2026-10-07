@@ -7,6 +7,7 @@ file only says what lives where.
       main.rs           process entry: single-instance handshake, then iced
       ipc.rs            single-instance socket, forwards opens to the primary
       nav.rs            directory listing, sort, wrap-around cursor
+      nav/metadata.rs   watcher-invalidated date/size cache for filesystem sorts
       anim.rs           per-window animation playback over shared frames
       config/           persisted settings: ui, resource decay tree, startup
       platform/         OS glue: shell integration, present-mode probe

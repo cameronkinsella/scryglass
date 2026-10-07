@@ -55,6 +55,17 @@ Shell queries share one worker slot and have a two-second deadline including
 queueing. A timeout uses the manual sort; an unfinished native call retains
 the slot until it returns.
 
+Date/size sorts retain metadata per watched folder. Ordinary change notifications
+invalidate affected filenames before the refresh is queued. Ambiguous notifications
+clear the cache; watcher errors disable reuse for that viewer. Initial and explicit
+sorts read fresh metadata, and symlink targets are never cached. The directory list
+is still rescanned on changes, so additions and removals remain visible. Refreshes
+still scan and sort the list; this avoids repeating filesystem metadata reads for
+unchanged entries, not all work proportional to folder size.
+
+As with any notification-based cache, an unreported change can remain cached through
+unrelated automatic refreshes. Manually changing the sort rereads all metadata.
+
 ### File operations (`[standard.files]`)
 
 | Key | Type | Default | Effect |

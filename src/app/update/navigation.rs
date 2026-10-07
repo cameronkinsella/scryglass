@@ -97,6 +97,10 @@ pub(super) fn fire_refresh(win: &Window, shared: &Shared, rescan_only: bool) -> 
         source: win.explorer_source,
         retry: viewer.explorer_sort_active,
     };
+    let metadata = viewer
+        .folder_watch
+        .as_ref()
+        .map(|watch| (watch.metadata.clone(), !rescan_only));
     let source = viewer.source.clone();
     let gate = viewer.sort_gate.clone();
     Task::perform(
@@ -108,6 +112,7 @@ pub(super) fn fire_refresh(win: &Window, shared: &Shared, rescan_only: bool) -> 
                     source,
                     display,
                     Some(gate),
+                    metadata,
                     #[cfg(windows)]
                     explorer,
                 )
@@ -169,6 +174,7 @@ pub(super) async fn resolve_sort(
     source: Source,
     display: crate::config::DisplayConfig,
     gate: Option<Arc<tokio::sync::Semaphore>>,
+    metadata: Option<(Arc<nav::metadata::MetadataCache>, bool)>,
     #[cfg(windows)] explorer: ExplorerQuery,
 ) -> Result<(Vec<PathBuf>, bool), String> {
     let files = Arc::new(files);
@@ -189,7 +195,14 @@ pub(super) async fn resolve_sort(
         let _permit = permit;
         // A timed-out shell call may retain the snapshot. Any copy happens
         // under the worker permit, never while editing navigation on the UI.
-        sort_files(Arc::unwrap_or_clone(files), &source, &display)
+        sort_files(
+            Arc::unwrap_or_clone(files),
+            &source,
+            &display,
+            metadata
+                .as_ref()
+                .map(|(cache, fresh)| (cache.as_ref(), *fresh)),
+        )
     })
     .await
     .map_err(|error| error.to_string())
@@ -200,6 +213,7 @@ pub(super) fn sort_files(
     files: Vec<PathBuf>,
     source: &Source,
     display: &crate::config::DisplayConfig,
+    metadata: Option<(&nav::metadata::MetadataCache, bool)>,
 ) -> (Vec<PathBuf>, bool) {
     let key = display.sort_key;
     let desc = display.sort_desc;
@@ -207,6 +221,15 @@ pub(super) fn sort_files(
         key,
         crate::config::SortKey::DateModified | crate::config::SortKey::Size
     );
+    if needs_meta
+        && matches!(source, Source::Fs)
+        && let Some((metadata, fresh)) = metadata
+    {
+        return (
+            nav::sort_paths(metadata.read(files, fresh), key, desc),
+            false,
+        );
+    }
     let entries: Vec<nav::FileMeta> = files
         .into_iter()
         .map(|path| {
@@ -241,6 +264,7 @@ pub(crate) fn open_viewer(
     source: Source,
     opened_container: bool,
     initial_sort: Option<bool>,
+    watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
 ) -> Task<Message> {
     let window_id = win.id;
     let depth = shared.config.standard.browsing.prefetch_depth;
@@ -252,6 +276,7 @@ pub(crate) fn open_viewer(
 
     let mut viewer = Viewer::new(nav, source, AnimPlayer::new());
     viewer.explorer_sort_active = initial_sort.unwrap_or(false);
+    viewer.folder_watch = watch;
     let current = viewer.nav.current().to_path_buf();
     let mut tasks = vec![probe_size(&mut viewer, current.clone())];
 
@@ -905,6 +930,54 @@ mod tests {
     use crate::app::test_support::viewing_app;
 
     #[tokio::test]
+    async fn explicit_sort_reads_fresh_metadata_even_with_a_pending_scan() {
+        use iced::futures::StreamExt;
+        let dir = tempfile::tempdir().unwrap();
+        let old = tempfile::tempdir().unwrap();
+        let files = [dir.path().join("a.png"), dir.path().join("b.png")];
+        let old_files = [old.path().join("a.png"), old.path().join("b.png")];
+        for (path, size) in [
+            (&files[0], 3),
+            (&files[1], 2),
+            (&old_files[0], 1),
+            (&old_files[1], 2),
+        ] {
+            std::fs::write(path, vec![0; size]).unwrap();
+        }
+        // Watch an empty folder, so no notification can clear the seeded values.
+        // macOS can report writes from just before a watch began.
+        let quiet = tempfile::tempdir().unwrap();
+        let watch = crate::app::folder_watch::FolderWatch::new(quiet.path().to_path_buf()).unwrap();
+        for rescan_only in [true, false] {
+            // Seed older values, which only a fresh read replaces.
+            watch.metadata.read(old_files.to_vec(), true);
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            app.shared.config.standard.display.sort_key = crate::config::SortKey::Size;
+            let viewer = app.viewer_mut().unwrap();
+            viewer.nav = Nav::new(files.to_vec(), &files[0]).unwrap();
+            viewer.folder_watch = Some(watch.clone());
+            viewer.scan_needed.set(true);
+            let task = fire_refresh(&app.window, &app.shared, rescan_only);
+            let mut stream = iced_runtime::task::into_stream(task).unwrap();
+            let Some(iced_runtime::Action::Output(Message::Media(MediaMessage::SortCompleted {
+                files: Some(ordered),
+                ..
+            }))) = stream.next().await
+            else {
+                panic!("expected sorted files")
+            };
+            assert_eq!(
+                ordered,
+                if rescan_only {
+                    files.to_vec()
+                } else {
+                    vec![files[1].clone(), files[0].clone()]
+                }
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn sorting_a_large_known_listing_does_not_read_the_directory() {
         let temp = tempfile::tempdir().unwrap();
         let missing = temp.path().join("does-not-exist");
@@ -924,6 +997,7 @@ mod tests {
             listed,
             Source::Fs,
             Default::default(),
+            None,
             None,
             #[cfg(windows)]
             ExplorerQuery::default(),
@@ -1066,6 +1140,7 @@ mod tests {
             crate::media::pipeline::Source::Fs,
             false,
             None,
+            None,
         );
         let v = app.viewer().unwrap();
         // Queued thumbnails cluster on the cursor (100), never stranded at 0.
@@ -1120,6 +1195,7 @@ mod tests {
             nav,
             Source::Fs,
             false,
+            None,
             None,
         );
 
