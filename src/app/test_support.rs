@@ -77,6 +77,8 @@ pub(crate) fn empty_app() -> TestApp {
             help_open: false,
             modal: None,
             opening_since: None,
+            #[cfg(windows)]
+            explorer_source: None,
             toasts: Vec::new(),
             next_toast_id: 0,
         },

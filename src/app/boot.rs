@@ -18,7 +18,10 @@ use super::{App, Envelope, Shared, Window, recalc_viewport, update};
 ///
 /// If a file or directory path was passed on the command line (e.g. via
 /// "Open with…" in a file manager), opening it starts immediately.
-pub fn boot(initial_path: Option<PathBuf>) -> (App, Task<Envelope>) {
+pub fn boot(
+    initial_path: Option<PathBuf>,
+    #[cfg(windows)] explorer_source: Option<isize>,
+) -> (App, Task<Envelope>) {
     let (config, config_load) = AppConfig::load_reporting();
     let disk_thumbs = DiskThumbs::create(config.standard.browsing.disk_thumbs);
 
@@ -57,6 +60,10 @@ pub fn boot(initial_path: Option<PathBuf>) -> (App, Task<Envelope>) {
 
     let (id, opened) = window::open(window_settings(&shared.config));
     let mut win = new_window(id, &shared.config);
+    #[cfg(windows)]
+    {
+        win.explorer_source = explorer_source;
+    }
     recalc_viewport(&mut win, &shared);
 
     // A malformed config is kept aside and the app runs on defaults, with a
@@ -192,6 +199,8 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         help_open: false,
         modal: None,
         opening_since: None,
+        #[cfg(windows)]
+        explorer_source: None,
         toasts: Vec::new(),
         next_toast_id: 0,
     }

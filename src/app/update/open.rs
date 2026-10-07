@@ -62,6 +62,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             update(win, shared, *result)
         }
         Message::FileDropped(path) => {
+            #[cfg(windows)]
+            {
+                win.explorer_source = crate::platform::explorer_sort::foreground_window();
+            }
             let opening_since = Instant::now();
             win.opening_since = Some(opening_since);
             open_path(
@@ -94,6 +98,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     watch,
                     shared.config.standard.display.clone(),
                     opening_since,
+                    #[cfg(windows)]
+                    win.explorer_source,
                 );
             }
             win.opening_since = None;
@@ -128,6 +134,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     watch,
                     shared.config.standard.display.clone(),
                     opening_since,
+                    #[cfg(windows)]
+                    win.explorer_source,
                 );
             }
             win.opening_since = None;
@@ -215,7 +223,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                         .await;
                     handle.map(|h| h.path().to_path_buf())
                 },
-                |path| AppMessage::Open(OpenMessage::FileDialogResult(path)),
+                |path| {
+                    AppMessage::Open(match path {
+                        Some(path) => OpenMessage::FileDropped(path),
+                        None => OpenMessage::FileDialogResult(None),
+                    })
+                },
             )
         }
 
@@ -318,25 +331,31 @@ fn sort_before_open(
     watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
     display: crate::config::DisplayConfig,
     opening_since: Instant,
+    #[cfg(windows)] explorer_source: Option<isize>,
 ) -> Task<AppMessage> {
     Task::perform(
         async move {
-            let (files, explorer_active) =
-                match super::navigation::resolve_sort(files, Source::Fs, display.clone(), None)
-                    .await
-                {
-                    Ok(sorted) => sorted,
-                    Err(error) => {
-                        return Message::OpenCompleted {
-                            opening_since,
-                            result: Box::new(Message::DirectoryScanned(
-                                start,
-                                opened_dir,
-                                Err(error),
-                            )),
-                        };
-                    }
-                };
+            let (files, explorer_active) = match super::navigation::resolve_sort(
+                files,
+                Source::Fs,
+                display.clone(),
+                None,
+                #[cfg(windows)]
+                super::navigation::ExplorerQuery {
+                    source: explorer_source,
+                    retry: false,
+                },
+            )
+            .await
+            {
+                Ok(sorted) => sorted,
+                Err(error) => {
+                    return Message::OpenCompleted {
+                        opening_since,
+                        result: Box::new(Message::DirectoryScanned(start, opened_dir, Err(error))),
+                    };
+                }
+            };
             Message::DirectorySorted {
                 start,
                 opened_dir,
@@ -378,6 +397,20 @@ mod tests {
         assert_eq!(app.shared.config.managed.window.x, Some(120.0));
         assert_eq!(app.shared.config.managed.window.y, Some(80.0));
         assert!(app.shared.config.managed.window.maximized);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn cancelling_a_dialog_preserves_the_existing_source_hint() {
+        let mut app = empty_app();
+        app.window.explorer_source = Some(123);
+        let _ = update(&mut app.window, &mut app.shared, Message::OpenFile);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::FileDialogResult(None),
+        );
+        assert_eq!(app.window.explorer_source, Some(123));
     }
 
     #[test]

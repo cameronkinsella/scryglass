@@ -24,6 +24,9 @@ mod video;
 use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
+    #[cfg(windows)]
+    let explorer_source = platform::explorer_sort::foreground_window();
+
     // A file passed by the OS (file association, "Open with", or the shell).
     let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
 
@@ -43,7 +46,13 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     apply_present_mode();
 
-    let boot = move || app::boot(initial_path.clone());
+    let boot = move || {
+        app::boot(
+            initial_path.clone(),
+            #[cfg(windows)]
+            explorer_source,
+        )
+    };
 
     // A daemon owns its windows: boot opens the first, and the app keeps
     // running until the last one closes (see update's Closed handler).

@@ -412,6 +412,10 @@ fn run_shared_jobs(app: &mut App, outcome: crate::media::store::StoreOutcome) ->
 fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
     let (id, opened) = iced::window::open(super::boot::window_settings(&app.shared.config));
     let mut win = super::boot::new_window(id, &app.shared.config);
+    #[cfg(windows)]
+    {
+        win.explorer_source = crate::platform::explorer_sort::foreground_window();
+    }
     super::recalc_viewport(&mut win, &app.shared);
     let open = match path {
         Some(path) => {

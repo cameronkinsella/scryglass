@@ -209,6 +209,9 @@ pub struct Window {
     /// A blocking dialog over the viewer, if one is open. Keyboard-driven
     /// viewer interactions are inert while this is `Some`.
     pub(crate) modal: Option<Modal>,
+    /// Source hint retained across refreshes; never stores a fallback selection.
+    #[cfg(windows)]
+    pub(crate) explorer_source: Option<isize>,
     /// When an open started (directory scan or archive indexing), until
     /// its listing arrives. Drives the spinner for slow archives.
     pub(crate) opening_since: Option<iced::time::Instant>,
