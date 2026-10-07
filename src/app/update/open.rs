@@ -32,7 +32,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
     match message {
         Message::FileDropped(path) => {
             win.opening_since = Some(Instant::now());
-            open_path(path)
+            open_path(path, shared.pipeline.disk())
         }
 
         Message::DirectoryScanned(start_file, opened_dir, Ok(files)) => {
@@ -111,7 +111,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
         Message::FileDialogResult(Some(path)) => {
             win.opening_since = Some(Instant::now());
-            open_path(path)
+            open_path(path, shared.pipeline.disk())
         }
         Message::FileDialogResult(None) => Task::none(),
 

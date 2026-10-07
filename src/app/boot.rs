@@ -103,7 +103,7 @@ pub fn boot(initial_path: Option<PathBuf>) -> (App, Task<Envelope>) {
     let open = match initial_open_path(initial_path) {
         Some(Ok(path)) => {
             win.opening_since = Some(iced::time::Instant::now());
-            Envelope::wrap(id, update::open_path(path))
+            Envelope::wrap(id, update::open_path(path, shared.pipeline.disk()))
         }
         // A CLI path that doesn't exist (a typo, or an "Open with" handoff for
         // a just-deleted file): open the empty window but say why it is empty.

@@ -379,7 +379,7 @@ fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
     let open = match path {
         Some(path) => {
             win.opening_since = Some(iced::time::Instant::now());
-            Envelope::wrap(id, open_path(path))
+            Envelope::wrap(id, open_path(path, app.shared.pipeline.disk()))
         }
         None => Task::none(),
     };

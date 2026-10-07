@@ -118,6 +118,11 @@ impl ArchiveIndex {
         paths
     }
 
+    /// Borrow entry names for cleanup without allocating or sorting a listing.
+    pub fn image_names(&self) -> impl Iterator<Item = &Path> {
+        self.entries.keys().map(PathBuf::as_path)
+    }
+
     /// Uncompressed size of an entry.
     pub fn entry_size(&self, entry: &Path) -> Option<u64> {
         self.entries.get(entry).map(|e| e.size)

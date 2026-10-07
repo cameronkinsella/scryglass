@@ -87,37 +87,9 @@ pub(crate) fn open_viewer(
     let show_filmstrip = shared.config.standard.chrome.filmstrip;
     let pipeline = shared.pipeline.clone();
 
-    // Privacy hygiene: purge persisted thumbnails of files that were
-    // deleted from this folder/archive since the last visit. Uses the
-    // listing already in hand, with no extra source I/O.
-    let reconcile = match pipeline.disk() {
-        Some(disk) => {
-            let (container, _) = crate::media::pipeline::cache_key(
-                &source,
-                nav.files()
-                    .first()
-                    .map_or_else(|| std::path::Path::new(""), |p| p.as_path()),
-            );
-            let live: Vec<std::ffi::OsString> = nav
-                .files()
-                .iter()
-                .map(|p| match &source {
-                    Source::Fs => p.file_name().unwrap_or_default().to_owned(),
-                    Source::Archive(_) => p.as_os_str().to_owned(),
-                })
-                .collect();
-            Task::future(async move {
-                let _ =
-                    tokio::task::spawn_blocking(move || disk.reconcile(&container, &live)).await;
-            })
-            .discard()
-        }
-        None => Task::none(),
-    };
-
     let mut viewer = Viewer::new(nav, source, AnimPlayer::new());
     let current = viewer.nav.current().to_path_buf();
-    let mut tasks = vec![reconcile, probe_size(&mut viewer, current.clone())];
+    let mut tasks = vec![probe_size(&mut viewer, current.clone())];
 
     if crate::video::is_video(&current) {
         tasks.push(start_video(
@@ -239,13 +211,28 @@ fn unsupported_file_message(path: &Path) -> Option<String> {
 /// A file opens at that file within its parent directory. A directory
 /// opens at its first supported image. An archive opens at its first
 /// image entry.
-pub(crate) fn open_path(path: PathBuf) -> Task<Message> {
+pub(crate) fn open_path(
+    path: PathBuf,
+    disk: Option<crate::media::disk_thumbs::DiskThumbs>,
+) -> Task<Message> {
     if archive::is_archive(&path) {
         return Task::perform(
             async move {
                 let result = tokio::task::spawn_blocking({
                     let p = path.clone();
-                    move || ArchiveIndex::open(&p).map(Arc::new)
+                    move || {
+                        let index = Arc::new(ArchiveIndex::open(&p)?);
+                        if let Some(disk) = disk {
+                            let cleanup_index = index.clone();
+                            tokio::task::spawn_blocking(move || {
+                                disk.reconcile(
+                                    &cleanup_index.archive_path,
+                                    cleanup_index.image_names().map(Path::as_os_str),
+                                );
+                            });
+                        }
+                        Ok::<_, anyhow::Error>(index)
+                    }
                 })
                 .await
                 .map_err(|e| e.to_string())
@@ -258,36 +245,69 @@ pub(crate) fn open_path(path: PathBuf) -> Task<Message> {
 
     Task::perform(
         async move {
-            let (dir, start) = if path.is_dir() {
-                (path, None)
-            } else {
-                if let Some(reason) = unsupported_file_message(&path) {
-                    return (path, false, Err(reason));
-                }
-                let dir = path
-                    .parent()
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_else(|| PathBuf::from("."));
-                (dir, Some(path))
-            };
+            tokio::task::spawn_blocking(move || {
+                let (dir, start) = if path.is_dir() {
+                    (path, None)
+                } else {
+                    if let Some(reason) = unsupported_file_message(&path) {
+                        return (path, false, Err(reason));
+                    }
+                    let dir = path
+                        .parent()
+                        .map(|p| p.to_path_buf())
+                        .unwrap_or_else(|| PathBuf::from("."));
+                    (dir, Some(path))
+                };
 
-            let opened_dir = start.is_none();
-            match nav::scan_directory(&dir) {
-                Ok(files) => match start.or_else(|| files.first().cloned()) {
-                    Some(start) => (start, opened_dir, Ok(files)),
-                    None => (
-                        dir,
-                        opened_dir,
-                        Err(String::from("directory contains no supported images")),
-                    ),
-                },
-                Err(e) => (start.unwrap_or(dir), opened_dir, Err(e.to_string())),
-            }
+                let opened_dir = start.is_none();
+                let result = nav::scan_directory(&dir);
+                match result {
+                    Ok(files) => {
+                        if let Some(disk) = disk {
+                            reconcile_listing(disk, &Source::Fs, &files);
+                        }
+                        match start.or_else(|| files.first().cloned()) {
+                            Some(start) => (start, opened_dir, Ok(files)),
+                            None => (
+                                dir,
+                                opened_dir,
+                                Err(String::from("directory contains no supported images")),
+                            ),
+                        }
+                    }
+                    Err(e) => (start.unwrap_or(dir), opened_dir, Err(e.to_string())),
+                }
+            })
+            .await
+            .unwrap_or_else(|e| (PathBuf::new(), false, Err(e.to_string())))
         },
         |(path, opened_dir, result)| {
             Message::Open(OpenMessage::DirectoryScanned(path, opened_dir, result))
         },
     )
+}
+
+/// Reuse the opening scan for cache cleanup. Both the snapshot copy and cleanup
+/// run on workers, so navigation keeps sole ownership of its mutable list.
+fn reconcile_listing(
+    disk: crate::media::disk_thumbs::DiskThumbs,
+    source: &Source,
+    files: &[PathBuf],
+) {
+    let Some(first) = files.first() else {
+        return;
+    };
+    let (container, _) = crate::media::pipeline::cache_key(source, first);
+    let live: Vec<_> = files
+        .iter()
+        .map(|path| match source {
+            Source::Fs => path.file_name().unwrap_or_default().to_os_string(),
+            Source::Archive(_) => path.as_os_str().to_os_string(),
+        })
+        .collect();
+    tokio::task::spawn_blocking(move || {
+        disk.reconcile(&container, live.iter().map(|name| name.as_os_str()))
+    });
 }
 
 /// The per-move viewer reset shared by `scrub_to` and `complete_navigation`:

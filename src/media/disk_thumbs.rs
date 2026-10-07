@@ -125,13 +125,13 @@ impl DiskThumbs {
     /// Delete cached entries for `container` whose source file is no
     /// longer in `live_names`. Called with the listing the viewer already
     /// fetched when opening the folder, so no source I/O happens here.
-    pub fn reconcile(&self, container: &Path, live_names: &[std::ffi::OsString]) {
+    pub fn reconcile<'a>(&self, container: &Path, live_names: impl IntoIterator<Item = &'a OsStr>) {
         let bucket = self.bucket_dir(container);
         let Ok(entries) = fs::read_dir(&bucket) else {
             return;
         };
         let live: std::collections::HashSet<String> = live_names
-            .iter()
+            .into_iter()
             .map(|n| format!("{:016x}.sgt", fnv1a(n)))
             .collect();
 
@@ -338,7 +338,7 @@ mod tests {
         cache.store(folder, OsStr::new("keep.jpg"), &thumb(4, 4), None, 1);
         cache.store(folder, OsStr::new("ghost.jpg"), &thumb(4, 4), None, 1);
 
-        cache.reconcile(folder, &[OsStr::new("keep.jpg").to_owned()]);
+        cache.reconcile(folder, [OsStr::new("keep.jpg")]);
 
         assert!(cache.load(folder, OsStr::new("keep.jpg")).is_some());
         assert!(cache.load(folder, OsStr::new("ghost.jpg")).is_none());

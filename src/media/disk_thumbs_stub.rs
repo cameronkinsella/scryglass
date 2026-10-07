@@ -2,7 +2,7 @@
 //! cargo feature is disabled. Same API, does nothing, so call sites stay
 //! free of cfg noise.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -30,7 +30,12 @@ impl DiskThumbs {
     ) {
     }
 
-    pub fn reconcile(&self, _container: &Path, _live_names: &[OsString]) {}
+    pub fn reconcile<'a>(
+        &self,
+        _container: &Path,
+        _live_names: impl IntoIterator<Item = &'a OsStr>,
+    ) {
+    }
 
     pub fn remove(&self, _container: &Path, _name: &OsStr) {}
 
