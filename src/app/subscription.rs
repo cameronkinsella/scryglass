@@ -39,26 +39,24 @@ pub fn subscription(app: &App) -> Subscription<Envelope> {
         config_watch(),
     ];
 
-    // One 120Hz tick, above any common video frame rate, paces every
-    // playing window. Per-window timers stack the message rate and
-    // starve the rearmost window's paints.
-    // TODO: pace on each window's measured vsync once a redraw can scope to one window.
-    if app
-        .windows
-        .values()
-        .any(crate::app::update::video_flow::drives_shared_tick)
-    {
-        // 8_333us is 1/120s.
-        subs.push(iced::time::every(Duration::from_micros(8_333)).map(|_| Envelope::VideoTick));
-    }
-
+    let mut drives_video = false;
     let minimized_video_pause = app.shared.config.advanced.resource.minimized.video.pause;
     for (&id, win) in &app.windows {
+        drives_video = drives_video || crate::app::update::video_flow::drives_shared_tick(win);
         for sub in window_subscriptions(id, win, minimized_video_pause) {
             // Subscription::map requires a non-capturing closure, so carry the
             // window id through `with` instead of capturing it.
             subs.push(sub.with(id).map(|(id, message)| Envelope::Win(id, message)));
         }
+    }
+
+    // One 120Hz tick, above any common video frame rate, paces every
+    // playing window. Per-window timers stack the message rate and
+    // starve the rearmost window's paints.
+    // TODO: pace on each window's measured vsync once a redraw can scope to one window.
+    if drives_video {
+        // 8_333us is 1/120s.
+        subs.push(iced::time::every(Duration::from_micros(8_333)).map(|_| Envelope::VideoTick));
     }
 
     Subscription::batch(subs)
