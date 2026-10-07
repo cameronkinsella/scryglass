@@ -27,6 +27,7 @@ struct State {
 pub(crate) struct MetadataCache(Mutex<State>);
 
 impl MetadataCache {
+    // TODO: Handle changes through hard links outside the watched directory.
     /// Invalidate before coalescing notifications, so a full wakeup channel
     /// cannot lose a changed filename. None means the notification was ambiguous.
     pub fn invalidate<'a>(&self, names: Option<impl Iterator<Item = &'a OsStr>>) {
