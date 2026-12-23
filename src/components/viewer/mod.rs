@@ -54,6 +54,7 @@ use crate::app::{
 use crate::components::toasts::ToastKind;
 use crate::config::ZoomMode;
 use crate::media::store::ImageKey;
+use crate::ui::geometry::turned_size;
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     let fingerprint = |win: &Window| {
@@ -358,9 +359,19 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
             update(win, shared, repeat)
         }
         Message::Rotate(turns) => {
-            let Some(viewer) = win.viewer() else {
+            let zoom_mode = shared.config.standard.display.zoom_mode;
+            let viewport = win.viewport_size;
+            let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
+            // The video surface turns each frame as it draws, so no pixels
+            // need baking.
+            if let DisplayedImage::Video { original_size } = &mut viewer.displayed {
+                *original_size = turned_size(*original_size, turns);
+                viewer.rotation = (viewer.rotation + turns) % 4;
+                viewer.fit_after_turn(zoom_mode, viewport);
+                return Task::none();
+            }
             if !matches!(viewer.displayed, DisplayedImage::Full { .. }) {
                 return Task::none();
             }
@@ -465,6 +476,18 @@ impl Viewer {
             self.pan = clamp_pan(self.pan, img_w, img_h, viewport);
         }
         true
+    }
+
+    /// Center the freshly turned view and refit it, keeping only a locked zoom.
+    /// A refit view is no longer zoomed by hand, so it follows the window again.
+    pub(crate) fn fit_after_turn(&mut self, zoom_mode: ZoomMode, viewport: Size) {
+        self.pan = (0.0, 0.0);
+        if let Some((w, h)) = self.displayed.original_size()
+            && (!self.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio)
+        {
+            self.zoom = compute_zoom(zoom_mode, w, h, viewport);
+            self.manual_zoom = false;
+        }
     }
 
     /// Recompute the fit zoom for `zoom_mode` unless a manual zoom is set, then
@@ -848,6 +871,67 @@ mod tests {
     fn rotate_is_a_no_op_without_a_decoded_image() {
         let mut app = viewing_app(&["a.png"], 0);
         let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        assert_eq!(viewer(&app).rotation, 0);
+    }
+
+    fn app_showing_video(size: (u32, u32)) -> crate::app::test_support::TestApp {
+        let mut app = viewing_app(&["a.mp4", "b.mp4"], 0);
+        app.window.viewport_size = Size::new(800.0, 800.0);
+        app.shared.config.standard.display.zoom_mode = ZoomMode::ScaleToFit;
+        let v = app.viewer_mut().unwrap();
+        v.displayed = DisplayedImage::Video {
+            original_size: size,
+        };
+        v.zoom = 0.5;
+        app
+    }
+
+    #[test]
+    fn rotating_a_video_turns_recenters_and_refits_it() {
+        let mut app = app_showing_video((1600, 400));
+        app.viewer_mut().unwrap().pan = (30.0, 10.0);
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        let v = viewer(&app);
+        assert_eq!(v.rotation, 1);
+        assert_eq!(v.displayed.original_size(), Some((400, 1600)));
+        assert_eq!(v.pan, (0.0, 0.0));
+        assert_eq!(v.zoom, 0.5);
+
+        // A counterclockwise turn undoes it, and wraps below zero.
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(3));
+        assert_eq!(viewer(&app).rotation, 0);
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(3));
+        assert_eq!(viewer(&app).rotation, 3);
+        assert_eq!(viewer(&app).displayed.original_size(), Some((400, 1600)));
+    }
+
+    #[test]
+    fn rotating_a_video_keeps_only_a_locked_manual_zoom() {
+        let mut app = app_showing_video((1600, 400));
+        app.viewer_mut().unwrap().zoom = 2.0;
+        app.viewer_mut().unwrap().manual_zoom = true;
+        app.shared.config.standard.display.zoom_mode = ZoomMode::LockZoomRatio;
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        assert_eq!(viewer(&app).zoom, 2.0);
+        assert!(viewer(&app).manual_zoom);
+
+        app.shared.config.standard.display.zoom_mode = ZoomMode::ScaleToFit;
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        assert_eq!(viewer(&app).zoom, 0.5);
+
+        // The refitted view follows the window again.
+        let viewport = app.window.viewport_size;
+        let doubled = Size::new(viewport.width * 2.0, viewport.height * 2.0);
+        let v = app.viewer_mut().unwrap();
+        v.refit(ZoomMode::ScaleToFit, doubled);
+        assert_eq!(v.zoom, 1.0);
+    }
+
+    #[test]
+    fn navigating_away_drops_a_video_rotation() {
+        let mut app = app_showing_video((1600, 400));
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        let _ = scrub_to(&mut app.window, &mut app.shared, 1, false);
         assert_eq!(viewer(&app).rotation, 0);
     }
 

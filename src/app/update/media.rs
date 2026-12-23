@@ -592,16 +592,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 return Task::none();
             }
 
-            let (w, h) = original_size;
             viewer.displayed = DisplayedImage::Full {
                 original_size,
                 rotated: Some(texture),
             };
             viewer.displayed_rotation = baked;
-            viewer.pan = (0.0, 0.0);
-            if !viewer.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio {
-                viewer.zoom = compute_zoom(zoom_mode, w, h, viewport);
-            }
+            viewer.fit_after_turn(zoom_mode, viewport);
 
             fire_rotate(viewer, &shared.store)
         }

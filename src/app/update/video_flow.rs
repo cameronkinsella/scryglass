@@ -166,8 +166,20 @@ fn tick_frame(win: &mut Window, shared: &mut Shared) -> Task<Message> {
         return Task::none();
     };
 
+    show_frame(viewer, frame, zoom_mode, viewport);
+    Task::none()
+}
+
+/// Put a decoded frame on screen, turned by its own rotation and the view's.
+fn show_frame(
+    viewer: &mut Viewer,
+    frame: crate::video::VideoFrame,
+    zoom_mode: ZoomMode,
+    viewport: iced::Size,
+) {
     let path = viewer.nav.current().to_path_buf();
-    let (w, h) = turned_size((frame.width, frame.height), frame.rotation);
+    let turns = frame.rotation + viewer.rotation;
+    let (w, h) = turned_size((frame.width, frame.height), turns);
     // First visible frame of this video: set the fit zoom like the
     // still-image path does, then hand later frames straight through.
     let first = !matches!(viewer.displayed, DisplayedImage::Video { .. });
@@ -181,7 +193,6 @@ fn tick_frame(win: &mut Window, shared: &mut Shared) -> Task<Message> {
     };
     viewer.displayed_path = Some(path);
     viewer.pending_since = None;
-    Task::none()
 }
 
 pub(crate) fn extracted(
@@ -482,6 +493,37 @@ mod tests {
         assert_eq!(app.shared.config.standard.video.volume, 1.0);
         let _ = set_volume(&mut app.window, &mut app.shared, -0.5);
         assert_eq!(app.shared.config.standard.video.volume, 0.0);
+    }
+
+    #[test]
+    fn later_frames_keep_the_view_rotation() {
+        let mut app = viewing_app(&["a.mp4"], 0);
+        let viewport = iced::Size::new(800.0, 800.0);
+        let frame = |rotation| crate::video::VideoFrame {
+            id: 0,
+            width: 1600,
+            height: 400,
+            chroma_width: 800,
+            chroma_height: 200,
+            format: crate::video::YuvFormat::I420,
+            y: vec![],
+            u: vec![],
+            v: vec![],
+            matrix: crate::video::YuvMatrix::Bt709,
+            range: crate::video::YuvRange::Limited,
+            rotation,
+            timestamp: std::time::Duration::ZERO,
+        };
+        let viewer = app.viewer_mut().unwrap();
+        show_frame(viewer, frame(0), ZoomMode::ScaleToFit, viewport);
+        assert_eq!(viewer.displayed.original_size(), Some((1600, 400)));
+
+        viewer.rotation = 1;
+        show_frame(viewer, frame(0), ZoomMode::ScaleToFit, viewport);
+        assert_eq!(viewer.displayed.original_size(), Some((400, 1600)));
+        // The container's turn and the view's add up.
+        show_frame(viewer, frame(3), ZoomMode::ScaleToFit, viewport);
+        assert_eq!(viewer.displayed.original_size(), Some((1600, 400)));
     }
 
     // Stub sessions report finished with zero frames shown, standing in for

@@ -236,6 +236,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
             Some(frame) => ui::video_surface::view(
                 frame,
                 viewer.video.session.as_ref().map_or(0, |s| s.id()),
+                viewer.rotation,
                 viewer.zoom,
                 viewer.pan,
                 shared.config.standard.display.nearest_neighbor_zoom,
@@ -245,7 +246,12 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
             ),
             // No frame yet, or one dropped on release: the thumbnail blur
             // stands in, exactly like a still or animation without a texture.
-            _ => blur_fallback(viewer, shared, win, viewer.displayed_path.as_deref()),
+            _ if viewer.rotation == 0 => {
+                blur_fallback(viewer, shared, win, viewer.displayed_path.as_deref())
+            }
+            // The thumbnail does not follow the view rotation, so it would
+            // flash the wrong way up.
+            _ => ui::image_display::empty_viewport(),
         },
         DisplayedImage::Error { message } => ui::image_display::error_viewport(message),
     };

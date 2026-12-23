@@ -16,12 +16,14 @@ use crate::ui::geometry::{self, SurfacePlacement, snap_footprint_to_unit, turned
 use crate::video::VideoFrame;
 
 /// Build the video surface element for the current frame at the given zoom/pan.
+/// `rotation` is the view's quarter turns clockwise, on top of the frame's own.
 /// `high_quality` selects the factor-aware downscale for a minified frame.
 /// Fills the image area like the still-image widget does.
 #[allow(clippy::too_many_arguments)]
 pub fn view(
     frame: Arc<VideoFrame>,
     session: u64,
+    rotation: u8,
     zoom: f32,
     pan: (f32, f32),
     pixelated: bool,
@@ -30,6 +32,7 @@ pub fn view(
     manual_zoom: bool,
 ) -> Element<'static, Message> {
     shader::Shader::new(VideoSurface {
+        turns: (frame.rotation + rotation) % 4,
         frame,
         session,
         zoom,
@@ -53,6 +56,8 @@ struct VideoSurface {
     /// The session the frame belongs to, keying its plane textures so two
     /// windows playing at once never fight over one texture slot.
     session: u64,
+    /// Quarter turns clockwise from the encoded frame to the displayed one.
+    turns: u8,
     zoom: f32,
     pan: (f32, f32),
     pixelated: bool,
@@ -74,6 +79,7 @@ impl<T> shader::Program<T> for VideoSurface {
         VideoPrimitive {
             frame: self.frame.clone(),
             session: self.session,
+            turns: self.turns,
             zoom: self.zoom,
             pan: self.pan,
             zoom_mode: self.zoom_mode,
@@ -88,6 +94,7 @@ impl<T> shader::Program<T> for VideoSurface {
 pub struct VideoPrimitive {
     frame: Arc<VideoFrame>,
     session: u64,
+    turns: u8,
     zoom: f32,
     pan: (f32, f32),
     zoom_mode: ZoomMode,
@@ -97,9 +104,9 @@ pub struct VideoPrimitive {
 }
 
 impl VideoPrimitive {
-    /// The frame's size as displayed, after its rotation.
+    /// The frame's size as displayed, after its turns.
     fn displayed_size(&self) -> (u32, u32) {
-        turned_size((self.frame.width, self.frame.height), self.frame.rotation)
+        turned_size((self.frame.width, self.frame.height), self.turns)
     }
 
     /// The zoom the frame actually draws at in `viewport`: the manual zoom,
@@ -147,11 +154,7 @@ impl VideoPrimitive {
         let scale = scale_factor.max(1.0);
         let [x, y] = raw.map(|ratio| snap_footprint_to_unit(ratio / scale));
         // The shader steps its taps along the texture's axes.
-        if self.frame.rotation % 2 == 1 {
-            [y, x]
-        } else {
-            [x, y]
-        }
+        if self.turns % 2 == 1 { [y, x] } else { [x, y] }
     }
 }
 
@@ -195,7 +198,7 @@ impl shader::Primitive for VideoPrimitive {
                 placement.dst,
                 placement.src,
                 footprint,
-                self.frame.rotation,
+                self.turns,
                 nearest,
             );
         }
@@ -216,7 +219,7 @@ mod tests {
     use super::*;
     use crate::video::{YuvFormat, YuvMatrix, YuvRange};
 
-    fn primitive(rotation: u8) -> VideoPrimitive {
+    fn primitive(turns: u8) -> VideoPrimitive {
         VideoPrimitive {
             frame: Arc::new(VideoFrame {
                 id: 0,
@@ -230,10 +233,11 @@ mod tests {
                 v: vec![],
                 matrix: YuvMatrix::Bt709,
                 range: YuvRange::Limited,
-                rotation,
+                rotation: 0,
                 timestamp: Duration::ZERO,
             }),
             session: 1,
+            turns,
             zoom: 1.0,
             pan: (0.0, 0.0),
             zoom_mode: ZoomMode::ScaleToFit,
