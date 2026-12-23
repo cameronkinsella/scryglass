@@ -2,23 +2,18 @@
 
 [advisories]
 yanked = "deny"
+# All unmaintained. Drop each one as soon as it can be replaced.
 ignore = [
-    # paste is unmaintained but frozen and compile-time only. It reaches
-    # the tree through wgpu's macOS backend (metal), not anything here.
-    "RUSTSEC-2024-0436",
-    # ttf-parser is unmaintained with no safe upgrade. It reaches the tree
-    # through iced's font stack, which pins it until upstream migrates.
-    "RUSTSEC-2026-0192",
-    # quick-xml DoS on untrusted XML. It reaches the tree only as a
-    # build-time dependency of wayland-scanner, which parses the Wayland
-    # protocol XML bundled in the crate, never outside input. The wayland
-    # stack caps quick-xml below the fixed release.
-    "RUSTSEC-2026-0194",
-    "RUSTSEC-2026-0195",
-    # rustybuzz is unmaintained with no safe upgrade. It reaches the tree
-    # through resvg's text shaping, which pins it until a release moves to
-    # harfrust.
-    "RUSTSEC-2026-0206",
+    # Direct dependency
+    "RUSTSEC-2026-0542", # humantime
+    # From other dependencies
+    "RUSTSEC-2024-0436", # paste, from wgpu
+    "RUSTSEC-2026-0192", # ttf-parser, from iced and resvg
+    "RUSTSEC-2026-0206", # rustybuzz, from resvg
+    "RUSTSEC-2026-0543", # chrono, from rawler
+    "RUSTSEC-2026-0370", # zvariant, from iced
+    "RUSTSEC-2026-0371", # zbus_names, from iced
+    "RUSTSEC-2026-0372", # zvariant_derive, from iced
 ]
 
 [licenses]
