@@ -79,8 +79,9 @@ async fn trash_with_retry(path: PathBuf) -> Result<(), String> {
     Err(err)
 }
 
-/// Put the displayed image on the clipboard as bitmap data.
-pub(crate) fn copy_bitmap(handle: &Handle) -> Result<(), String> {
+/// Put the displayed image on the clipboard as bitmap data, turned by `turns`
+/// quarter turns clockwise.
+pub(crate) fn copy_bitmap(handle: &Handle, turns: u8) -> Result<(), String> {
     let Handle::Rgba {
         width,
         height,
@@ -90,6 +91,9 @@ pub(crate) fn copy_bitmap(handle: &Handle) -> Result<(), String> {
     else {
         return Err("no pixel data available".into());
     };
+    if !turns.is_multiple_of(4) {
+        return copy_rgba_bitmap(*width, *height, pixels.as_ref().into(), turns);
+    }
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     clipboard
         .set_image(arboard::ImageData {
@@ -101,8 +105,15 @@ pub(crate) fn copy_bitmap(handle: &Handle) -> Result<(), String> {
 }
 
 /// Put raw RGBA pixels on the clipboard as bitmap data. Used for video,
-/// whose current frame is converted from YUV on demand.
-pub(crate) fn copy_rgba_bitmap(width: u32, height: u32, pixels: Vec<u8>) -> Result<(), String> {
+/// whose current frame is converted from YUV on demand, and for turned stills.
+pub(crate) fn copy_rgba_bitmap(
+    width: u32,
+    height: u32,
+    pixels: std::borrow::Cow<'_, [u8]>,
+    turns: u8,
+) -> Result<(), String> {
+    let (width, height, pixels) = crate::media::turn_rgba(width, height, pixels, turns)
+        .ok_or("pixel data does not match its size")?;
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     clipboard
         .set_image(arboard::ImageData {

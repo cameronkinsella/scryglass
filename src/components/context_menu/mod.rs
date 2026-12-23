@@ -61,26 +61,26 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let Some(viewer) = win.viewer() else {
                 return Task::none();
             };
+            let turns = viewer.rotation;
             // Copy the displayed pixels as a real bitmap (works for any
-            // source). Video grabs its current frame off the UI thread.
+            // source), turned as the view is. Video grabs its current frame off the UI thread.
             let task = match &viewer.displayed {
                 // The still owns no pixels. Copy the store's full-res source.
                 DisplayedImage::Full { .. } => {
                     let key =
                         crate::media::store::ImageKey::new(&viewer.source, viewer.nav.current());
-                    shared
-                        .store
-                        .ram(&key)
-                        .map(|ram| tokio::task::spawn_blocking(move || copy_bitmap(&ram.handle)))
+                    shared.store.ram(&key).map(|ram| {
+                        tokio::task::spawn_blocking(move || copy_bitmap(&ram.handle, turns))
+                    })
                 }
                 DisplayedImage::Animated { .. } => viewer
                     .anim_player
                     .current_handle()
-                    .map(|handle| tokio::task::spawn_blocking(move || copy_bitmap(&handle))),
+                    .map(|handle| tokio::task::spawn_blocking(move || copy_bitmap(&handle, 0))),
                 DisplayedImage::Video { .. } => viewer.video.frame.clone().map(|frame| {
                     tokio::task::spawn_blocking(move || {
                         let (w, h, rgba) = frame.to_rgba();
-                        copy_rgba_bitmap(w, h, rgba)
+                        copy_rgba_bitmap(w, h, rgba.into(), frame.rotation + turns)
                     })
                 }),
                 _ => None,

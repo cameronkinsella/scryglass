@@ -8,6 +8,7 @@ Notable changes to scryglass, newest first. The format follows
 ### Fixed
 
 - The rotate shortcuts turn videos, playing or paused.
+- "Copy image" follows the rotation on screen for images and videos.
 - Videos and their thumbnails display upright when the file stores a rotation,
   as portrait phone recordings do. AVIF images follow their stored rotation too.
   Cached thumbnails are rebuilt once after updating.
