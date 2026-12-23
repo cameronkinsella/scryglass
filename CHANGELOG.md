@@ -11,6 +11,8 @@ Notable changes to scryglass, newest first. The format follows
 
 ### Fixed
 
+- A zoomed-in photo no longer shifts by part of a pixel when its window goes to the
+  background.
 - The rotate shortcuts turn videos, playing or paused, and animated images.
 - "Copy image" follows the rotation on screen for images,
   animations, and videos.

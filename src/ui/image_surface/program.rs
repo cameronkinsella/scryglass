@@ -10,8 +10,10 @@ use iced::{Element, Length, Rectangle, Size, mouse, wgpu};
 
 use super::pipeline::{ImagePipeline, Keepalive, ResidentImage};
 use crate::app::Message;
+use crate::app::update::view_target;
 use crate::app::viewer_math::compute_zoom;
 use crate::config::{DownscaleKernel, ZoomMode};
+use crate::media::registry::MAX_TEXTURE_DIM;
 use crate::ui::geometry::{
     self, SurfacePlacement, near_one_to_one, snap_footprint_to_unit, snap_placement_to_pixels,
     texture_axes, turned_size,
@@ -198,9 +200,10 @@ pub struct ImagePrimitive {
 }
 
 impl ImagePrimitive {
-    /// Resolve the placement for the render-time image-area size (`bounds`).
-    fn placement(&self, viewport: (f32, f32)) -> SurfacePlacement {
-        let zoom = if self.manual_zoom {
+    /// The zoom drawn at in `viewport`: the manual zoom, or the fit recomputed
+    /// from the render-time size.
+    fn resolved_zoom(&self, viewport: (f32, f32)) -> f32 {
+        if self.manual_zoom {
             self.zoom
         } else {
             compute_zoom(
@@ -209,8 +212,26 @@ impl ImagePrimitive {
                 self.original.1,
                 Size::new(viewport.0, viewport.1),
             )
-        };
-        SurfacePlacement::new(zoom, self.pan, viewport, self.original)
+        }
+    }
+
+    /// Resolve the placement for the render-time image-area size (`bounds`).
+    fn placement(&self, viewport: (f32, f32)) -> SurfacePlacement {
+        SurfacePlacement::new(
+            self.resolved_zoom(viewport),
+            self.pan,
+            viewport,
+            self.original,
+        )
+    }
+
+    /// The displayed size of the view-res copy a demote would bake at this zoom.
+    /// `None` when the view is not shrunk, or past the texture limit, where the
+    /// tile pyramid keeps its own grid.
+    fn view_res_size(&self, viewport: (f32, f32), scale: f32) -> Option<(u32, u32)> {
+        let zoom = self.resolved_zoom(viewport);
+        let fits = self.original.0.max(self.original.1) <= MAX_TEXTURE_DIM;
+        (fits && zoom * scale < 1.0).then(|| view_target(self.original, zoom, scale))
     }
 
     /// Resolve how `placement` samples the texture on the physical pixel grid.
@@ -238,14 +259,24 @@ impl ImagePrimitive {
         // on the same grid as the full-res it replaces. A near-1:1 copy (a demote
         // at its baked size, or a 100%-zoom image) also snaps its source to texel
         // centers, so the single tap is a pixel-exact copy rather than a softening
-        // sub-pixel resample (worst on text).
+        // sub-pixel resample (worst on text). A shrunk image takes the texel grid
+        // of its view-res copy instead, or a zoomed-in view would shift by part of
+        // a pixel when the copy replaces it.
+        let (grid, align) = if near_one_to_one(footprint) {
+            (tex_dims, true)
+        } else {
+            match self.view_res_size(viewport, scale) {
+                Some(copy) => (copy, true),
+                None => (tex_dims, false),
+            }
+        };
         let (dst, src) = snap_placement_to_pixels(
             placement.dst,
             placement.src,
-            (tex_dims.0 as f32, tex_dims.1 as f32),
+            (grid.0 as f32, grid.1 as f32),
             (viewport.0 * scale, viewport.1 * scale),
             origin,
-            near_one_to_one(footprint),
+            align,
         );
         Sampling {
             dst,
@@ -407,7 +438,6 @@ mod tests {
 
     #[test]
     fn a_turned_view_res_copy_is_as_exact_as_an_unturned_one() {
-        use crate::app::update::view_target;
         let viewport = (1283.0, 717.0);
         for original in [(4000, 3000), (3000, 4000), (6016, 4016), (1999, 1501)] {
             for scale in [1.0, 1.25, 1.5, 2.0] {
@@ -440,6 +470,34 @@ mod tests {
                     assert_eq!(drawn, turned_size(copy, turns), "{case}");
                     assert_eq!(sampling.src, [0.0, 0.0, 1.0, 1.0], "{case}");
                     assert!(sampling.footprint.iter().all(|f| *f <= 1.0), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_zoomed_in_still_never_shifts_when_its_copy_replaces_it() {
+        let viewport = (1283.0, 717.0);
+        let original = (6016, 4016);
+        for scale in [1.0, 1.25, 1.5] {
+            for turns in 0..4 {
+                for zoom in [0.23, 0.31, 0.37, 0.45, 0.6] {
+                    for step in 0..40 {
+                        let place = |tex| {
+                            let primitive = ImagePrimitive {
+                                original: turned_size(original, turns),
+                                pan: (step as f32 * 7.3 - 140.0, step as f32 * 3.7 - 70.0),
+                                ..primitive(tex, turns, zoom)
+                            };
+                            let placement = primitive.placement(viewport);
+                            primitive.sampling(&placement, viewport, scale, (0.0, 30.5 * scale))
+                        };
+                        let full = place(original);
+                        let copy = place(view_target(original, zoom, scale));
+                        let case = format!("{scale}x, {turns} turns, zoom {zoom}, step {step}");
+                        assert_eq!(full.dst, copy.dst, "{case}");
+                        assert_eq!(full.src, copy.src, "{case}");
+                    }
                 }
             }
         }
