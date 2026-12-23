@@ -54,6 +54,7 @@ pub struct VideoFrame {
     pub v: Vec<u8>,
     pub matrix: YuvMatrix,
     pub range: YuvRange,
+    pub rotation: u8,
     pub timestamp: Duration,
 }
 

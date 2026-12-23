@@ -11,6 +11,7 @@ use crate::components::toasts::ToastKind;
 use crate::config::ZoomMode;
 use crate::media::archive::ArchiveIndex;
 use crate::media::pipeline::Source;
+use crate::ui::geometry::turned_size;
 
 use super::media_tasks::fire_archive_video_thumb;
 use super::push_toast;
@@ -166,7 +167,7 @@ fn tick_frame(win: &mut Window, shared: &mut Shared) -> Task<Message> {
     };
 
     let path = viewer.nav.current().to_path_buf();
-    let (w, h) = (frame.width, frame.height);
+    let (w, h) = turned_size((frame.width, frame.height), frame.rotation);
     // First visible frame of this video: set the fit zoom like the
     // still-image path does, then hand later frames straight through.
     let first = !matches!(viewer.displayed, DisplayedImage::Video { .. });

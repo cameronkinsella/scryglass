@@ -165,6 +165,27 @@ fn looks_like_svg(magic: &[u8]) -> bool {
     trimmed.starts_with(b"<svg") || trimmed.starts_with(b"<?xml")
 }
 
+/// Turn RGBA8 pixels by quarter turns clockwise, returning the new width,
+/// height, and pixels. No turn hands owned pixels back uncopied. `None` when
+/// the buffer is too short for the dimensions.
+pub(crate) fn turn_rgba(
+    width: u32,
+    height: u32,
+    pixels: std::borrow::Cow<'_, [u8]>,
+    turns: u8,
+) -> Option<(u32, u32, Vec<u8>)> {
+    use image::imageops::{rotate90, rotate180, rotate270};
+
+    let view = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, &*pixels)?;
+    let turned = match turns % 4 {
+        1 => rotate90(&view),
+        2 => rotate180(&view),
+        3 => rotate270(&view),
+        _ => return Some((width, height, pixels.into_owned())),
+    };
+    Some((turned.width(), turned.height(), turned.into_raw()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,5 +250,23 @@ mod tests {
         assert!(sniff_video(&ftyp(b"avif")).is_none());
         assert!(sniff_video(&ftyp(b"heic")).is_none());
         assert!(sniff_video(&png_bytes()).is_none());
+    }
+
+    #[test]
+    fn turning_moves_the_top_left_pixel_clockwise() {
+        let mut pixels = vec![0; 4 * 2 * 4];
+        pixels[..4].copy_from_slice(&[1, 2, 3, 255]);
+        for (turns, size, corner) in [
+            (0, (4, 2), (0, 0)),
+            (1, (2, 4), (1, 0)),
+            (2, (4, 2), (3, 1)),
+            (3, (2, 4), (0, 3)),
+        ] {
+            let (w, h, out) = turn_rgba(4, 2, pixels.as_slice().into(), turns).unwrap();
+            assert_eq!((w, h), size);
+            let at = (corner.1 * w + corner.0) as usize * 4;
+            assert_eq!(out[at..at + 4], [1, 2, 3, 255], "{turns} turns");
+        }
+        assert!(turn_rgba(4, 3, pixels.into(), 1).is_none());
     }
 }

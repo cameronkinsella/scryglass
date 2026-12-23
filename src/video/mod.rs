@@ -13,10 +13,13 @@ use std::time::Duration;
 
 use ffmpeg_next as ffmpeg;
 
+use crate::ui::geometry::turned_size;
+
 mod audio;
 mod decode;
 mod frame;
 mod hw;
+mod rotation;
 mod session;
 pub use frame::{VideoFrame, YuvFormat, YuvMatrix, YuvRange};
 pub use session::{
@@ -43,7 +46,8 @@ fn init_ffmpeg() -> Result<(), ffmpeg::Error> {
     Ok(())
 }
 
-/// A decoded first frame in RGBA, with the source's native dimensions.
+/// A decoded first frame in RGBA, turned upright, with the source's native
+/// dimensions as displayed.
 pub struct FirstFrame {
     pub width: u32,
     pub height: u32,
@@ -59,6 +63,7 @@ pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Option<FirstFrame> {
     let mut input = ffmpeg::format::input(path).ok()?;
     let stream = input.streams().best(ffmpeg::media::Type::Video)?;
     let index = stream.index();
+    let turns = rotation::stream_rotation(&stream);
     let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
         .ok()?
         .decoder()
@@ -107,10 +112,11 @@ pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Option<FirstFrame> {
             pixels.extend_from_slice(&data[offset..offset + row_bytes]);
         }
 
+        let (out_w, out_h, pixels) = crate::media::turn_rgba(out_w, out_h, pixels.into(), turns)?;
         return Some(FirstFrame {
             width: out_w,
             height: out_h,
-            native_size: (width, height),
+            native_size: turned_size((width, height), turns),
             pixels,
         });
     }

@@ -13,7 +13,7 @@
 //! - The cache is LRU-trimmed to [`CAP_BYTES`] at startup.
 //! - In-app delete/rename will purge entries when file ops land.
 //!
-//! Entry format (little endian): magic "SGT1" (version byte in the tag),
+//! Entry format (little endian): magic "SGT2" (version byte in the tag),
 //! original width/height (u32 each), source mtime seconds (u64), source
 //! size (u64), then a QOI-encoded thumbnail. Source mtime/size are stored
 //! for future validation. A corrupt or unknown entry simply reads as a
@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::media::ThumbData;
 
-const MAGIC: &[u8; 4] = b"SGT1";
+const MAGIC: &[u8; 4] = b"SGT2";
 
 /// Delete entries unused for this long (checked at startup, local-only).
 const TTL_DAYS: u64 = 90;
@@ -307,6 +307,14 @@ mod tests {
             pixels: vec![128; (w * h * 4) as usize],
             original_size: (w * 10, h * 10),
         }
+    }
+
+    #[test]
+    fn an_entry_from_an_older_format_is_a_miss() {
+        let mut entry = encode_entry(&thumb(8, 4), None, 0).unwrap();
+        assert!(decode_entry(&entry).is_some());
+        entry[..4].copy_from_slice(b"SGT1");
+        assert!(decode_entry(&entry).is_none());
     }
 
     #[test]

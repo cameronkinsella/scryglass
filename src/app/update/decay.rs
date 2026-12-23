@@ -937,6 +937,7 @@ mod tests {
                 v: vec![0; 1],
                 matrix: crate::video::YuvMatrix::Bt601,
                 range: crate::video::YuvRange::Limited,
+                rotation: 0,
                 timestamp: Duration::ZERO,
             }
         }

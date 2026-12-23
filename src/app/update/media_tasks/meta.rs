@@ -64,17 +64,7 @@ fn rotate_pixels(handle: &Handle, turns: u8) -> Option<(u32, u32, Vec<u8>)> {
     else {
         return None;
     };
-    let buffer = image::RgbaImage::from_raw(*width, *height, pixels.to_vec())?;
-    let img = image::DynamicImage::ImageRgba8(buffer);
-    let rotated = match turns % 4 {
-        1 => img.rotate90(),
-        2 => img.rotate180(),
-        3 => img.rotate270(),
-        _ => img,
-    };
-    let out = rotated.into_rgba8();
-    let (w, h) = out.dimensions();
-    Some((w, h, out.into_raw()))
+    crate::media::turn_rgba(*width, *height, pixels.as_ref().into(), turns)
 }
 
 /// Fetch EXIF fields for the current image (info panel).

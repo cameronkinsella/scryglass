@@ -62,7 +62,7 @@ struct YuvTextures {
     idle_trims: u32,
 }
 
-const UNIFORM_SIZE: u64 = 64;
+const UNIFORM_SIZE: usize = 80;
 
 impl shader::Pipeline for VideoPipeline {
     fn new(device: &wgpu::Device, _queue: &wgpu::Queue, format: wgpu::TextureFormat) -> Self {
@@ -150,7 +150,7 @@ impl shader::Pipeline for VideoPipeline {
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scryglass video uniforms"),
-            size: UNIFORM_SIZE,
+            size: UNIFORM_SIZE as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -193,6 +193,7 @@ impl VideoPipeline {
         dst: [f32; 4],
         src: [f32; 4],
         footprint: [f32; 2],
+        turns: u8,
         nearest: bool,
     ) {
         self.nearest = nearest;
@@ -268,7 +269,7 @@ impl VideoPipeline {
         queue.write_buffer(
             &self.uniforms,
             0,
-            &build_uniforms(dst, src, frame, self.is_srgb, footprint),
+            &build_uniforms(dst, src, frame, self.is_srgb, footprint, turns),
         );
     }
 
@@ -481,17 +482,19 @@ fn sampler_desc(filter: wgpu::FilterMode) -> wgpu::SamplerDescriptor<'static> {
     }
 }
 
-/// Pack the per-frame uniform block: geometry rects, color parameters, and the
-/// downscale footprint plus luma plane size that `fs_hq` reads. Layout matches the
-/// shader `Uniforms` struct exactly (64 bytes).
+/// Pack the per-frame uniform block: geometry rects, color parameters, the
+/// downscale footprint plus luma plane size that `fs_hq` reads, and the display
+/// rotation. Layout matches the shader `Uniforms` struct exactly, whose 16-byte
+/// alignment pads the end.
 fn build_uniforms(
     dst: [f32; 4],
     src: [f32; 4],
     frame: &VideoFrame,
     is_srgb: bool,
     footprint: [f32; 2],
-) -> [u8; 64] {
-    let mut buf = [0u8; 64];
+    turns: u8,
+) -> [u8; UNIFORM_SIZE] {
+    let mut buf = [0u8; UNIFORM_SIZE];
     let floats = [
         dst[0], dst[1], dst[2], dst[3], src[0], src[1], src[2], src[3],
     ];
@@ -518,6 +521,7 @@ fn build_uniforms(
     buf[52..56].copy_from_slice(&footprint[1].to_le_bytes());
     buf[56..60].copy_from_slice(&(frame.width as f32).to_le_bytes());
     buf[60..64].copy_from_slice(&(frame.height as f32).to_le_bytes());
+    buf[64..68].copy_from_slice(&u32::from(turns).to_le_bytes());
     buf
 }
 
@@ -542,20 +546,21 @@ mod tests {
             v: vec![],
             matrix,
             range,
+            rotation: 0,
             timestamp: Duration::ZERO,
         }
     }
 
-    fn u32_at(buf: &[u8; 64], offset: usize) -> u32 {
+    fn u32_at(buf: &[u8; UNIFORM_SIZE], offset: usize) -> u32 {
         u32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
     }
 
-    fn f32_at(buf: &[u8; 64], offset: usize) -> f32 {
+    fn f32_at(buf: &[u8; UNIFORM_SIZE], offset: usize) -> f32 {
         f32::from_le_bytes(buf[offset..offset + 4].try_into().unwrap())
     }
 
     #[test]
-    fn packs_dst_src_flags_then_footprint_and_luma_size() {
+    fn packs_dst_src_flags_then_footprint_luma_size_and_turns() {
         let dst = [0.1, 0.2, 0.3, 0.4];
         let src = [0.5, 0.6, 0.7, 0.8];
         let buf = build_uniforms(
@@ -564,6 +569,7 @@ mod tests {
             &frame(YuvMatrix::Bt709, YuvRange::Full, YuvFormat::Nv12),
             true,
             [1.5, 2.0],
+            3,
         );
         for (i, v) in dst.iter().chain(src.iter()).enumerate() {
             assert_eq!(f32_at(&buf, i * 4), *v);
@@ -577,6 +583,7 @@ mod tests {
         // Luma plane size comes from the frame (2x2 in the fixture).
         assert_eq!(f32_at(&buf, 56), 2.0, "luma width");
         assert_eq!(f32_at(&buf, 60), 2.0, "luma height");
+        assert_eq!(u32_at(&buf, 64), 3, "turns");
     }
 
     #[test]
@@ -587,6 +594,7 @@ mod tests {
             &frame(YuvMatrix::Bt601, YuvRange::Limited, YuvFormat::I420),
             false,
             [1.0, 1.0],
+            0,
         );
         assert_eq!(u32_at(&buf, 32), 0);
         assert_eq!(u32_at(&buf, 36), 0);

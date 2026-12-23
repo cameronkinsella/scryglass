@@ -43,6 +43,9 @@ pub struct VideoFrame {
     pub v: Vec<u8>,
     pub matrix: YuvMatrix,
     pub range: YuvRange,
+    /// Quarter turns clockwise that show the frame upright. The planes and
+    /// dimensions here stay as encoded.
+    pub rotation: u8,
     /// Presentation time relative to the session start (the seek point).
     pub timestamp: Duration,
 }
@@ -141,6 +144,7 @@ mod tests {
             v,
             matrix,
             range,
+            rotation: 0,
             timestamp: Duration::ZERO,
         }
     }

@@ -162,6 +162,15 @@ pub(crate) fn footprint(
     ]
 }
 
+/// `size` as displayed after `turns` quarter turns: odd turns swap the axes.
+pub(crate) fn turned_size((width, height): (u32, u32), turns: u8) -> (u32, u32) {
+    if turns % 2 == 1 {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
 /// How far above 1.0 a footprint still counts as 1:1. A demoted view-res copy is
 /// baked to the display size, so rounding leaves its footprint a hair over 1. This
 /// is well below any real downscale ratio, so a genuine shrink still gets the kernel.
@@ -463,6 +472,14 @@ mod tests {
         let (_, src) = display_geometry(1.0, (100.0, 0.0), VP, (2000, 1000)).expect("geometry");
         assert!(src[0] < 0.3, "panned u0 {} should be left of 0.3", src[0]);
         assert!(src[0] >= 0.0);
+    }
+
+    #[test]
+    fn odd_turns_swap_the_displayed_axes() {
+        assert_eq!(turned_size((1920, 1080), 0), (1920, 1080));
+        assert_eq!(turned_size((1920, 1080), 1), (1080, 1920));
+        assert_eq!(turned_size((1920, 1080), 2), (1920, 1080));
+        assert_eq!(turned_size((1920, 1080), 3), (1080, 1920));
     }
 
     #[test]

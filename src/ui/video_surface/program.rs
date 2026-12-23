@@ -12,7 +12,7 @@ use super::pipeline::VideoPipeline;
 use crate::app::Message;
 use crate::app::viewer_math::compute_zoom;
 use crate::config::ZoomMode;
-use crate::ui::geometry::{self, SurfacePlacement, snap_footprint_to_unit};
+use crate::ui::geometry::{self, SurfacePlacement, snap_footprint_to_unit, turned_size};
 use crate::video::VideoFrame;
 
 /// Build the video surface element for the current frame at the given zoom/pan.
@@ -97,16 +97,22 @@ pub struct VideoPrimitive {
 }
 
 impl VideoPrimitive {
+    /// The frame's size as displayed, after its rotation.
+    fn displayed_size(&self) -> (u32, u32) {
+        turned_size((self.frame.width, self.frame.height), self.frame.rotation)
+    }
+
     /// The zoom the frame actually draws at in `viewport`: the manual zoom,
     /// or the fit recomputed from the render-time size, like the placement.
     fn resolved_zoom(&self, viewport: (f32, f32)) -> f32 {
         if self.manual_zoom {
             self.zoom
         } else {
+            let (width, height) = self.displayed_size();
             compute_zoom(
                 self.zoom_mode,
-                self.frame.width,
-                self.frame.height,
+                width,
+                height,
                 Size::new(viewport.0, viewport.1),
             )
         }
@@ -114,8 +120,38 @@ impl VideoPrimitive {
 
     /// Resolve the placement for the render-time image-area size (`bounds`).
     fn placement(&self, viewport: (f32, f32)) -> SurfacePlacement {
-        let original = (self.frame.width, self.frame.height);
-        SurfacePlacement::new(self.resolved_zoom(viewport), self.pan, viewport, original)
+        SurfacePlacement::new(
+            self.resolved_zoom(viewport),
+            self.pan,
+            viewport,
+            self.displayed_size(),
+        )
+    }
+
+    /// Downscale ratio along the texture's axes for the frame placed in the real
+    /// widget area, taken to physical pixels by the scale factor (matching the
+    /// still shader). A near-1:1 frame snaps to a single tap, so 1:1 playback
+    /// pays no kernel.
+    fn footprint(
+        &self,
+        placement: &SurfacePlacement,
+        viewport: (f32, f32),
+        scale_factor: f32,
+    ) -> [f32; 2] {
+        let raw = geometry::footprint(
+            placement.dst,
+            placement.src,
+            self.displayed_size(),
+            viewport,
+        );
+        let scale = scale_factor.max(1.0);
+        let [x, y] = raw.map(|ratio| snap_footprint_to_unit(ratio / scale));
+        // The shader steps its taps along the texture's axes.
+        if self.frame.rotation % 2 == 1 {
+            [y, x]
+        } else {
+            [x, y]
+        }
     }
 }
 
@@ -144,16 +180,7 @@ impl shader::Primitive for VideoPrimitive {
         let vp = (bounds.width, bounds.height);
         let placement = self.placement(vp);
         if placement.valid {
-            // Downscale ratio for the frame placed in the real widget area, taken to
-            // physical pixels by the scale factor (matching the still shader). A
-            // near-1:1 frame snaps to a single tap, so 1:1 playback pays no kernel.
-            let tex_dims = (self.frame.width, self.frame.height);
-            let raw = geometry::footprint(placement.dst, placement.src, tex_dims, vp);
-            let scale = viewport.scale_factor().max(1.0);
-            let footprint = [
-                snap_footprint_to_unit(raw[0] / scale),
-                snap_footprint_to_unit(raw[1] / scale),
-            ];
+            let footprint = self.footprint(&placement, vp, viewport.scale_factor());
             // Nearest sampling keys off the zoom the frame actually draws at,
             // resolved from the same render-time bounds as the placement. The
             // update-side estimate lags during a live resize and could pick
@@ -168,6 +195,7 @@ impl shader::Primitive for VideoPrimitive {
                 placement.dst,
                 placement.src,
                 footprint,
+                self.frame.rotation,
                 nearest,
             );
         }
@@ -178,5 +206,82 @@ impl shader::Primitive for VideoPrimitive {
             pipeline.draw(render_pass, self.session, self.high_quality);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::video::{YuvFormat, YuvMatrix, YuvRange};
+
+    fn primitive(rotation: u8) -> VideoPrimitive {
+        VideoPrimitive {
+            frame: Arc::new(VideoFrame {
+                id: 0,
+                width: 1600,
+                height: 800,
+                chroma_width: 800,
+                chroma_height: 400,
+                format: YuvFormat::I420,
+                y: vec![],
+                u: vec![],
+                v: vec![],
+                matrix: YuvMatrix::Bt709,
+                range: YuvRange::Limited,
+                rotation,
+                timestamp: Duration::ZERO,
+            }),
+            session: 1,
+            zoom: 1.0,
+            pan: (0.0, 0.0),
+            zoom_mode: ZoomMode::ScaleToFit,
+            manual_zoom: false,
+            high_quality: true,
+            pixelated: false,
+        }
+    }
+
+    #[test]
+    fn a_turned_frame_fits_by_its_displayed_shape() {
+        let viewport = (800.0, 800.0);
+        for (rotation, dst) in [
+            (0, [0.0, 0.25, 1.0, 0.75]),
+            (1, [0.25, 0.0, 0.75, 1.0]),
+            (2, [0.0, 0.25, 1.0, 0.75]),
+            (3, [0.25, 0.0, 0.75, 1.0]),
+        ] {
+            let placement = primitive(rotation).placement(viewport);
+            assert_eq!(placement.dst, dst, "rotation {rotation}");
+            assert_eq!(placement.src, [0.0, 0.0, 1.0, 1.0]);
+        }
+    }
+
+    #[test]
+    fn the_footprint_follows_the_texture_axes() {
+        // An uneven placement: twice as minified across as down.
+        let placement = SurfacePlacement {
+            valid: true,
+            dst: [0.0, 0.0, 0.5, 1.0],
+            src: [0.0, 0.0, 1.0, 1.0],
+        };
+        let footprint =
+            |rotation, scale| primitive(rotation).footprint(&placement, (400.0, 400.0), scale);
+        assert_eq!(footprint(0, 1.0), [8.0, 2.0]);
+        assert_eq!(footprint(2, 1.0), [8.0, 2.0]);
+        // Displayed 800x1600, so 4 across and 4 down on screen.
+        assert_eq!(footprint(1, 1.0), [4.0, 4.0]);
+        assert_eq!(footprint(1, 2.0), [2.0, 2.0]);
+
+        let narrow = SurfacePlacement {
+            dst: [0.0, 0.0, 0.25, 1.0],
+            ..placement
+        };
+        // 8 across the screen is 8 down the texture.
+        assert_eq!(
+            primitive(1).footprint(&narrow, (400.0, 400.0), 1.0),
+            [4.0, 8.0]
+        );
     }
 }

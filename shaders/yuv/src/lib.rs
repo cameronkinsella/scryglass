@@ -47,6 +47,19 @@ pub struct Uniforms {
     footprint: Vec2,
     // The luma plane's size in texels, to step the kernel taps by whole texels.
     tex_size: Vec2,
+    // Quarter turns clockwise from the encoded frame to the displayed one. The dst
+    // and src rects are in displayed space.
+    turns: u32,
+}
+
+/// Map a UV on the displayed frame to the encoded texture it was turned from.
+fn turned_uv(uv: Vec2, turns: u32) -> Vec2 {
+    match turns {
+        1 => Vec2::new(uv.y, 1.0 - uv.x),
+        2 => Vec2::ONE - uv,
+        3 => Vec2::new(1.0 - uv.y, uv.x),
+        _ => uv,
+    }
 }
 
 // rust-gpu reserves set 0, so bindings start at set 1.
@@ -70,7 +83,7 @@ pub fn vs(
     // [0,1] destination -> clip space [-1,1], flipping Y because textures are
     // top-down and clip space is bottom-up.
     *out_pos = Vec4::new(d.x * 2.0 - 1.0, 1.0 - d.y * 2.0, 0.0, 1.0);
-    *out_uv = uni.src_min + (uni.src_max - uni.src_min) * c;
+    *out_uv = turned_uv(uni.src_min + (uni.src_max - uni.src_min) * c, uni.turns);
 }
 
 /// sRGB gamma -> linear light per lane (IEC 61966-2-1), through the scalar

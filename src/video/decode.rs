@@ -14,6 +14,7 @@ use ffmpeg_next as ffmpeg;
 use super::audio::send_audio_frame;
 use super::frame::copy_plane;
 use super::hw::{download_frame, is_hw_frame, try_init_hw};
+use super::rotation::stream_rotation;
 use super::{VideoFrame, YuvFormat, YuvMatrix, YuvRange, init_ffmpeg};
 use crate::media::registry::MAX_TEXTURE_DIM;
 
@@ -111,6 +112,7 @@ fn run_pipeline(
         .best(ffmpeg::media::Type::Video)
         .ok_or(ffmpeg::Error::StreamNotFound)?;
     let video_index = video_stream.index();
+    let rotation = stream_rotation(&video_stream);
     let video_tb = f64::from(video_stream.time_base());
     let video_period_secs = stream_duration_secs(video_stream.duration(), video_tb);
     // Frame duration for stepping, from the average frame rate.
@@ -164,6 +166,7 @@ fn run_pipeline(
                         base,
                         &mut origin,
                         offset,
+                        rotation,
                         &video_stop,
                         &tx,
                     )
@@ -185,6 +188,7 @@ fn run_pipeline(
                         base,
                         &mut origin,
                         offset,
+                        rotation,
                         &video_stop,
                         &tx,
                     );
@@ -206,6 +210,7 @@ fn run_pipeline(
             base,
             &mut origin,
             offset,
+            rotation,
             &video_stop,
             &tx,
         );
@@ -386,6 +391,7 @@ fn drain_video(
     base: f64,
     origin: &mut Option<f64>,
     offset: f64,
+    rotation: u8,
     stop: &AtomicBool,
     tx: &mpsc::SyncSender<VideoFrame>,
 ) -> Result<(), ()> {
@@ -416,7 +422,7 @@ fn drain_video(
         if !shifted.is_finite() || shifted < 0.0 {
             continue;
         }
-        send_video_frame(scaler, source, shifted, tx)?;
+        send_video_frame(scaler, source, shifted, rotation, tx)?;
     }
     Ok(())
 }
@@ -452,6 +458,7 @@ fn send_video_frame(
     scaler: &mut Option<ffmpeg::software::scaling::Context>,
     frame: &ffmpeg::frame::Video,
     relative_secs: f64,
+    rotation: u8,
     tx: &mpsc::SyncSender<VideoFrame>,
 ) -> Result<(), ()> {
     use ffmpeg::format::Pixel;
@@ -556,6 +563,7 @@ fn send_video_frame(
         v,
         matrix,
         range,
+        rotation,
         timestamp: Duration::from_secs_f64(relative_secs),
     })
     .map_err(|_| ())
@@ -583,6 +591,42 @@ fn audio_reached_target(pts: f64, base: f64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::geometry::turned_size;
+
+    /// Decode a real clip when one is supplied, since no encoder is part of the
+    /// dependency tree. `SCRY_VIDEO_TURNS` is its clockwise quarter turns.
+    #[test]
+    fn real_frames_carry_the_container_rotation_when_provided() {
+        let (Ok(path), Ok(turns)) = (
+            std::env::var("SCRY_VIDEO_FIXTURE"),
+            std::env::var("SCRY_VIDEO_TURNS"),
+        ) else {
+            eprintln!("skipping: set SCRY_VIDEO_FIXTURE and SCRY_VIDEO_TURNS");
+            return;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let (pcm_tx, _pcm_rx) = mpsc::sync_channel(1);
+        let frames = spawn_decode_thread(
+            path.clone().into(),
+            Duration::ZERO,
+            stop.clone(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            Arc::default(),
+            pcm_tx,
+            false,
+            Arc::default(),
+        );
+        let still = crate::video::first_frame(Path::new(&path), None).unwrap();
+        let frame = frames.recv_timeout(Duration::from_secs(10)).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(frame.rotation, turns.parse::<u8>().unwrap());
+        // The thumbnail stands in until playback starts, so the shapes must agree.
+        let displayed = turned_size((frame.width, frame.height), frame.rotation);
+        assert_eq!((still.width, still.height), displayed);
+        assert_eq!(still.native_size, displayed);
+    }
 
     #[test]
     fn drops_frames_before_the_seek_target() {

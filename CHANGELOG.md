@@ -3,6 +3,14 @@
 Notable changes to scryglass, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.0
+
+### Fixed
+
+- Videos and their thumbnails display upright when the file stores a rotation,
+  as portrait phone recordings do. AVIF images follow their stored rotation too.
+  Cached thumbnails are rebuilt once after updating.
+
 ## 0.3.0
 
 ### Added
