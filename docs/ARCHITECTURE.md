@@ -34,6 +34,10 @@ Conventions: app owns state and update logic, components own widgets, media
 owns bytes-to-pixels, ui owns pixels-to-screen. A new format goes under
 media/decoders, a new widget under components, new OS glue under platform.
 
+Rotation is view state, never baked into pixels. Both GPU surfaces turn their
+texture as they draw, through one function in shaders/common, so stills,
+animations, and video rotate the same way. Copying turns the copied pixels.
+
 Update handlers split by message source. A component's update handles only
 interactions with its own widget and delegates the real work. app/update
 handles everything that is not a widget interaction: OS window events

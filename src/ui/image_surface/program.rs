@@ -406,6 +406,46 @@ mod tests {
     }
 
     #[test]
+    fn a_turned_view_res_copy_is_as_exact_as_an_unturned_one() {
+        use crate::app::update::view_target;
+        let viewport = (1283.0, 717.0);
+        for original in [(4000, 3000), (3000, 4000), (6016, 4016), (1999, 1501)] {
+            for scale in [1.0, 1.25, 1.5, 2.0] {
+                for turns in 0..4 {
+                    let size = turned_size(original, turns);
+                    let zoom = compute_zoom(
+                        ZoomMode::ScaleToFit,
+                        size.0,
+                        size.1,
+                        Size::new(viewport.0, viewport.1),
+                    );
+                    // The copy is baked from the unturned file at the turned view's zoom.
+                    let copy = view_target(original, zoom, scale);
+                    let primitive = ImagePrimitive {
+                        original: size,
+                        ..primitive(copy, turns, zoom)
+                    };
+                    let sampling = primitive.sampling(
+                        &primitive.placement(viewport),
+                        viewport,
+                        scale,
+                        (0.0, 30.5 * scale),
+                    );
+                    let case = format!("{original:?} at {scale}, {turns} turns");
+                    let [x0, y0, x1, y1] = sampling.dst;
+                    let drawn = (
+                        ((x1 - x0) * viewport.0 * scale).round() as u32,
+                        ((y1 - y0) * viewport.1 * scale).round() as u32,
+                    );
+                    assert_eq!(drawn, turned_size(copy, turns), "{case}");
+                    assert_eq!(sampling.src, [0.0, 0.0, 1.0, 1.0], "{case}");
+                    assert!(sampling.footprint.iter().all(|f| *f <= 1.0), "{case}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_turned_footprint_follows_the_texture_axes() {
         // Twice as minified across the screen as down it.
         let placement = SurfacePlacement {

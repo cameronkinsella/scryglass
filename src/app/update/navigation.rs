@@ -553,7 +553,6 @@ fn reset_for_move(viewer: &mut Viewer, zoom_mode: ZoomMode) {
     }
     viewer.current_file_size = None;
     viewer.rotation = 0;
-    viewer.displayed_rotation = 0;
 }
 
 /// Move the cursor (one step or to an absolute index), then update the

@@ -84,15 +84,11 @@ pub enum DisplayedImage {
     Placeholder(Thumb),
     /// A decoded still, identified by `displayed_path`. The on-screen pixels are
     /// derived entirely from the shared store at render time: the texture from the
-    /// current cache entry's lease cell (or `rotated`, a view-local rotation
-    /// override), else the thumbnail blur. The display owns no texture and no RAM,
+    /// current cache entry's lease cell, else the thumbnail blur. The display owns no texture and no RAM,
     /// so it can never diverge from what the store holds and never pins memory: a
     /// background window's decay can free its RAM while it keeps showing the image
     /// through another window's shared texture. A black frame is unrepresentable.
-    Full {
-        original_size: (u32, u32),
-        rotated: Option<crate::ui::image_surface::Keepalive>,
-    },
+    Full { original_size: (u32, u32) },
     /// An animation. Like a still, its on-screen pixels are derived at render time
     /// from the resource owner (here `anim_player`'s current frame texture, else
     /// the thumbnail blur), so the display owns nothing and never blanks: eviction
@@ -107,7 +103,7 @@ pub enum DisplayedImage {
 }
 
 impl DisplayedImage {
-    /// True image dimensions, if anything is displayed.
+    /// True image dimensions as displayed, after the view's turns, if anything is.
     pub fn original_size(&self) -> Option<(u32, u32)> {
         match self {
             DisplayedImage::None => None,
@@ -239,9 +235,6 @@ pub struct Viewer {
     /// Desired view rotation in quarter turns clockwise (0-3).
     /// Non-destructive, reset when navigating to another image.
     pub rotation: u8,
-    /// Rotation currently baked into the displayed texture. When this
-    /// trails `rotation`, a rotate task is producing the next texture.
-    pub displayed_rotation: u8,
     /// The last thumbnail turned for the blur, keyed by the handle and turns it
     /// was made from. A fresh handle per draw would upload it again every time.
     turned_blur: std::cell::RefCell<Option<(iced::advanced::image::Id, u8, Thumb)>>,
@@ -322,7 +315,6 @@ impl Viewer {
             filmstrip_scrolled_at: Instant::now(),
             exif: None,
             rotation: 0,
-            displayed_rotation: 0,
             turned_blur: std::cell::RefCell::new(None),
             video: VideoState::default(),
             resort_to_first: false,
@@ -340,15 +332,10 @@ impl Viewer {
         }
     }
 
-    /// `thumb` turned the way the view is, for the blur behind a video or
-    /// animation. A still bakes its rotation instead, so its blur never turns.
+    /// `thumb` turned the way the view is, for the blur behind content with no
+    /// texture.
     pub fn blur_thumb(&self, thumb: &Thumb) -> Thumb {
-        if self.rotation == 0
-            || !matches!(
-                self.displayed,
-                DisplayedImage::Animated { .. } | DisplayedImage::Video { .. }
-            )
-        {
+        if self.rotation == 0 {
             return thumb.clone();
         }
         let mut memo = self.turned_blur.borrow_mut();
@@ -562,14 +549,11 @@ mod tests {
     }
 
     #[test]
-    fn the_blur_turns_with_a_turned_animation_and_is_made_once() {
+    fn the_blur_turns_with_the_view_and_is_made_once() {
         let mut viewer = test_viewer(&["a.gif"], 0);
         let thumb = Thumb {
             handle: Handle::from_rgba(4, 2, vec![0; 4 * 2 * 4]),
             size: (4, 2),
-            original_size: (400, 200),
-        };
-        viewer.displayed = DisplayedImage::Animated {
             original_size: (400, 200),
         };
         assert_eq!(viewer.blur_thumb(&thumb).handle.id(), thumb.handle.id());
@@ -582,13 +566,6 @@ mod tests {
         viewer.rotation = 2;
         assert_eq!(viewer.blur_thumb(&thumb).size, (4, 2));
         assert_ne!(viewer.blur_thumb(&thumb).handle.id(), turned.handle.id());
-
-        // A still's rotation is baked into its texture, not its blur.
-        viewer.displayed = DisplayedImage::Full {
-            original_size: (400, 200),
-            rotated: None,
-        };
-        assert_eq!(viewer.blur_thumb(&thumb).handle.id(), thumb.handle.id());
     }
 
     #[test]

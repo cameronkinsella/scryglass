@@ -42,8 +42,7 @@ use iced::time::Instant;
 use crate::app::state::{Direction, DisplayedImage, DragState, Viewer};
 use crate::app::update::window::Message as WindowMessage;
 use crate::app::update::{
-    NavTarget, complete_navigation, fire_exif, fire_rotate, navigate, push_toast, save_config,
-    scrub_to,
+    NavTarget, complete_navigation, fire_exif, navigate, push_toast, save_config, scrub_to,
 };
 use crate::app::viewer_math::{
     clamp_pan, compute_zoom, nudge_zoom_percent, pan_for_zoom_toward_cursor,
@@ -361,20 +360,31 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
         Message::Rotate(turns) => {
             let zoom_mode = shared.config.standard.display.zoom_mode;
             let viewport = win.viewport_size;
+            let Some(viewer) = win.viewer() else {
+                return Task::none();
+            };
+            if too_large_to_turn(viewer, shared) {
+                return push_toast(
+                    win,
+                    shared,
+                    ToastKind::Info,
+                    "This image is too large to rotate.".into(),
+                );
+            }
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
             // Named in full, so a new kind of content has to choose how it turns.
             match &mut viewer.displayed {
-                // Their surfaces turn each frame as it draws.
-                DisplayedImage::Video { original_size }
-                | DisplayedImage::Animated { original_size } => {
+                // The surfaces turn their content as it draws.
+                DisplayedImage::Full { original_size }
+                | DisplayedImage::Animated { original_size }
+                | DisplayedImage::Video { original_size } => {
                     *original_size = turned_size(*original_size, turns);
                     viewer.rotation = (viewer.rotation + turns) % 4;
                     viewer.fit_after_turn(zoom_mode, viewport);
                     Task::none()
                 }
-                DisplayedImage::Full { .. } => rotate_still(win, shared, turns),
                 DisplayedImage::None
                 | DisplayedImage::Placeholder(_)
                 | DisplayedImage::Error { .. } => Task::none(),
@@ -426,43 +436,23 @@ fn needs_reactivation(win: &Window) -> bool {
     }
 }
 
-/// Turn the displayed still by baking its rotated pixels into a texture.
-fn rotate_still(win: &mut Window, shared: &mut Shared, turns: u8) -> Task<AppMessage> {
-    let Some(viewer) = win.viewer_mut() else {
-        return Task::none();
+/// Whether the on-screen still is tiled for its size, and so cannot turn. The true
+/// size stands in while its pixels are mid-re-decode.
+fn too_large_to_turn(viewer: &Viewer, shared: &Shared) -> bool {
+    let DisplayedImage::Full {
+        original_size: (width, height),
+    } = viewer.displayed
+    else {
+        return false;
     };
-    // A substrate past the texture limit cannot re-upload rotated:
-    // refuse rather than draw it distorted. The true size stands in
-    // while the RAM is mid-re-decode.
-    let max = crate::media::registry::MAX_TEXTURE_DIM;
-    let too_large = viewer
+    viewer
         .displayed_path
         .as_ref()
-        .map(|path| ImageKey::new(&viewer.source, path))
-        .and_then(|key| shared.store.ram(&key))
-        .map(|ram| match &ram.handle {
-            iced::widget::image::Handle::Rgba { width, height, .. } => width.max(height) > &max,
-            _ => false,
-        })
-        .unwrap_or_else(|| {
-            viewer
-                .displayed
-                .original_size()
-                .is_some_and(|(w, h)| w.max(h) > max)
-        });
-    if too_large {
-        return push_toast(
-            win,
-            shared,
-            ToastKind::Info,
-            "This image is too large to rotate.".into(),
-        );
-    }
-    let Some(viewer) = win.viewer_mut() else {
-        return Task::none();
-    };
-    viewer.rotation = (viewer.rotation + turns) % 4;
-    fire_rotate(viewer, &shared.store)
+        .and_then(|path| shared.store.ram(&ImageKey::new(&viewer.source, path)))
+        .map_or(
+            width.max(height) > crate::media::registry::MAX_TEXTURE_DIM,
+            |ram| !crate::app::update::media::fits_one_texture(&ram),
+        )
 }
 
 impl Viewer {
@@ -950,6 +940,30 @@ mod tests {
         assert_eq!(v.displayed.original_size(), Some((400, 1600)));
         assert_eq!(v.pan, (0.0, 0.0));
         assert_eq!(v.zoom, 0.5);
+    }
+
+    #[test]
+    fn rotating_a_still_turns_and_refits_it_at_once() {
+        let mut app = app_showing_video((1600, 400));
+        app.viewer_mut().unwrap().displayed = DisplayedImage::Full {
+            original_size: (1600, 400),
+        };
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        let v = viewer(&app);
+        assert_eq!(v.rotation, 1);
+        assert_eq!(v.displayed.original_size(), Some((400, 1600)));
+        assert_eq!(v.zoom, 0.5);
+    }
+
+    #[tokio::test]
+    async fn a_still_past_the_texture_limit_refuses_to_turn() {
+        let mut app = app_showing_video((1600, 400));
+        app.viewer_mut().unwrap().displayed = DisplayedImage::Full {
+            original_size: (9000, 400),
+        };
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(1));
+        assert_eq!(viewer(&app).rotation, 0);
+        assert_eq!(viewer(&app).displayed.original_size(), Some((9000, 400)));
     }
 
     #[test]

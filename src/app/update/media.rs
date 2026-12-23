@@ -91,12 +91,6 @@ pub enum Message {
     },
     FileSizeProbed(PathBuf, u64),
     ExifLoaded(PathBuf, Vec<(String, String)>),
-    ViewRotated {
-        path: PathBuf,
-        baked: u8,
-        original_size: (u32, u32),
-        texture: Option<Keepalive>,
-    },
     /// Debounced after navigation settles on a view-res neighbor: promote its
     /// lease to a full-res texture so zoom is crisp, unless navigation moved on.
     PromoteCurrent(PathBuf),
@@ -115,7 +109,7 @@ use iced::Task;
 use crate::anim::AnimMessage;
 use crate::app::state::DisplayedImage;
 use crate::app::update::{
-    complete_navigation, fire_rotate, fire_thumbnailer, resolve_pending_nav, run_jobs, show_loaded,
+    complete_navigation, fire_thumbnailer, resolve_pending_nav, run_jobs, show_loaded,
     show_placeholder,
 };
 use crate::app::viewer_math::compute_zoom;
@@ -137,6 +131,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let viewport = win.viewport_size;
             let pipeline = shared.pipeline.clone();
             let original_size = ram.original_size;
+            let turnable = fits_one_texture(&ram);
             // Install the RAM source. The store answers with the upload job that
             // mints the texture at the tier this image is wanted.
             let outcome = shared.store.on_decoded(key, *ram);
@@ -154,6 +149,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 // Put it on screen now. The texture lands shortly via
                 // TextureReady, and the blur stands in until it does.
                 if viewer.nav.current() == path {
+                    if !turnable {
+                        // A larger file took this one's place, and tiles never turn.
+                        viewer.rotation = 0;
+                    }
                     show_loaded(viewer, &path, original_size, zoom_mode, viewport);
                 }
             }
@@ -168,17 +167,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             // Swap the shared cell. Every window leasing this image now draws it.
             let outcome = shared.store.on_minted(key.clone(), tier, texture);
             promote_if_waiting(win, shared, &key);
-            let rotate = match win.viewer_mut() {
-                // A rotated image returning from decay re-derives its override
-                Some(viewer) => fire_rotate(viewer, &shared.store),
-                None => Task::none(),
-            };
             let jobs = run_jobs(win.id, outcome.jobs, &pipeline, Lane::Current, viewport);
             if tiled {
                 // A freshly minted pyramid is empty: fill its visible set now.
-                return Task::batch([jobs, rotate, super::media_tasks::fire_tiles(win, shared)]);
+                return Task::batch([jobs, super::media_tasks::fire_tiles(win, shared)]);
             }
-            Task::batch([jobs, rotate])
+            jobs
         }
 
         Message::MintFailed { key } => {
@@ -569,40 +563,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::batch(tasks)
         }
 
-        Message::ViewRotated {
-            path,
-            baked,
-            original_size,
-            texture,
-        } => {
-            let zoom_mode = shared.config.standard.display.zoom_mode;
-            let viewport = win.viewport_size;
-            // A failed upload leaves the previous texture and rotation state
-            // in place. Marking the rotation baked without pixels would draw
-            // the unrotated texture into swapped geometry, and the mismatch
-            // that remains here lets a later pass retry instead.
-            let Some(texture) = texture else {
-                return Task::none();
-            };
-            let Some(viewer) = win.viewer_mut() else {
-                return Task::none();
-            };
-            if viewer.nav.current() != path
-                || !matches!(viewer.displayed, DisplayedImage::Full { .. })
-            {
-                return Task::none();
-            }
-
-            viewer.displayed = DisplayedImage::Full {
-                original_size,
-                rotated: Some(texture),
-            };
-            viewer.displayed_rotation = baked;
-            viewer.fit_after_turn(zoom_mode, viewport);
-
-            fire_rotate(viewer, &shared.store)
-        }
-
         Message::PromoteCurrent(path) => {
             let viewport = win.viewport_size;
             let window = win.id;
@@ -721,6 +681,17 @@ pub(crate) fn replace_files_keeping_pending(viewer: &mut Viewer, files: Vec<Path
         .and_then(|i| viewer.nav.files().get(i).cloned());
     viewer.nav.replace_files(files);
     viewer.pending_nav = pending.and_then(|p| viewer.nav.files().iter().position(|f| *f == p));
+}
+
+/// Whether `ram` draws as a single texture. A larger still is tiled, and tiles
+/// cannot turn.
+pub(crate) fn fits_one_texture(ram: &RamImage) -> bool {
+    match &ram.handle {
+        iced::widget::image::Handle::Rgba { width, height, .. } => {
+            *width.max(height) <= crate::media::registry::MAX_TEXTURE_DIM
+        }
+        _ => true,
+    }
 }
 
 pub(crate) fn update_anim(
@@ -874,46 +845,6 @@ mod tests {
             tiles.ensure_exact((100 + i, 100 + i));
         }
         assert!(!exact_retry_wanted(tiles, target, true));
-    }
-
-    #[test]
-    fn a_failed_rotate_upload_leaves_the_view_untouched() {
-        let mut app = viewing_app(&["a.png"], 0);
-        {
-            let v = app.viewer_mut().unwrap();
-            v.displayed = DisplayedImage::Full {
-                original_size: (4, 2),
-                rotated: None,
-            };
-            v.rotation = 1;
-            v.displayed_rotation = 0;
-            v.zoom = 0.5;
-            v.pan = (12.0, -3.0);
-            v.manual_zoom = true;
-        }
-        let _ = update(
-            &mut app.window,
-            &mut app.shared,
-            Message::ViewRotated {
-                path: "a.png".into(),
-                baked: 1,
-                original_size: (2, 4),
-                texture: None,
-            },
-        );
-        // The rotation stays unbaked so a later pass retries, and the view
-        // (size, pan, zoom) never moves under the user.
-        let v = app.viewer().unwrap();
-        assert_eq!(v.displayed_rotation, 0);
-        assert_eq!(v.pan, (12.0, -3.0));
-        assert_eq!(v.zoom, 0.5);
-        assert!(matches!(
-            v.displayed,
-            DisplayedImage::Full {
-                original_size: (4, 2),
-                rotated: None
-            }
-        ));
     }
 
     #[test]

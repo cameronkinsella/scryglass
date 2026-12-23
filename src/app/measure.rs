@@ -32,7 +32,6 @@ pub(crate) fn displays_image(message: &Message) -> bool {
             media::Message::TextureReady { .. }
                 | media::Message::Decoded { .. }
                 | media::Message::AnimDecoded { .. }
-                | media::Message::ViewRotated { .. }
                 | media::Message::PromoteCurrent(_)
         )
     )

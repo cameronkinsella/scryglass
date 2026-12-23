@@ -169,25 +169,21 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     // zoom/pan run on the true dimensions either way.
     let image_view: Element<'_, Message> = match &viewer.displayed {
         DisplayedImage::None => ui::image_display::empty_viewport(),
-        DisplayedImage::Full {
-            original_size,
-            rotated,
-        } => {
+        DisplayedImage::Full { original_size } => {
             // The on-screen pixels are derived from the shared store at render
-            // time: the rotation override, else the cache lease's cell texture,
-            // else the thumbnail blur. The display owns nothing, so it always
-            // reflects what the store holds and can never show a black frame.
+            // time: the cache lease's cell texture, else the thumbnail blur. The
+            // display owns nothing, so it always reflects what the store holds and
+            // can never show a black frame.
             let path = viewer.displayed_path.as_deref();
-            let texture = rotated.clone().or_else(|| {
-                path.and_then(|p| viewer.cache.get(p))
-                    .and_then(|lease| lease.texture())
-            });
+            let texture = path
+                .and_then(|p| viewer.cache.get(p))
+                .and_then(|lease| lease.texture());
             match texture {
                 Some(texture) => ui::image_surface::view(
                     win.id,
                     Some(texture),
                     *original_size,
-                    0,
+                    viewer.rotation,
                     viewer.zoom,
                     viewer.pan,
                     shared.config.standard.display.nearest_neighbor_zoom,
@@ -259,15 +255,12 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     // plain image widget, and without the warmup the pipeline (and its upload
     // thread) would never build, so the texture could never arrive.
     let drives_surface = match &viewer.displayed {
-        DisplayedImage::Full { rotated, .. } => {
-            rotated.is_some()
-                || viewer
-                    .displayed_path
-                    .as_deref()
-                    .and_then(|p| viewer.cache.get(p))
-                    .and_then(|lease| lease.texture())
-                    .is_some()
-        }
+        DisplayedImage::Full { .. } => viewer
+            .displayed_path
+            .as_deref()
+            .and_then(|p| viewer.cache.get(p))
+            .and_then(|lease| lease.texture())
+            .is_some(),
         DisplayedImage::Animated { .. } => viewer.anim_player.current_texture().is_some(),
         _ => false,
     };

@@ -5,6 +5,10 @@ Notable changes to scryglass, newest first. The format follows
 
 ## 0.4.0
 
+### Changed
+
+- Rotating a photo is immediate and no longer keeps a second copy in video memory.
+
 ### Fixed
 
 - The rotate shortcuts turn videos, playing or paused, and animated images.

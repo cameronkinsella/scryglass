@@ -10,7 +10,7 @@ mod tiles;
 pub(crate) use load::{
     fire_load, fire_prefetch, run_jobs, run_jobs_at, set_prefetch_scaler, try_start_shared_anim,
 };
-pub(crate) use meta::{fire_exif, fire_rotate, probe_size};
+pub(crate) use meta::{fire_exif, probe_size};
 pub(crate) use thumbs::{fire_archive_video_thumb, fire_thumb, fire_thumbnailer};
 pub(crate) use tiles::{fire_tiles, settle_tiles};
 
@@ -23,6 +23,7 @@ use crate::config::{PrefetchVram, ZoomMode};
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Lane, thumb_key};
 use crate::media::store::Tier;
+use crate::ui::geometry::turned_size;
 
 /// The view-resolution target for an image of `original` size shown at `zoom`
 /// (1.0 = full native): the displayed size in physical pixels (logical size
@@ -62,6 +63,8 @@ pub(crate) fn show_loaded(
     zoom_mode: ZoomMode,
     viewport: Size,
 ) {
+    // The view keeps its turns when the same image reloads.
+    let original_size = turned_size(original_size, viewer.rotation);
     let (w, h) = original_size;
     // Keep the live zoom and pan when the same image is already on screen: a pending
     // navigation's placeholder swapping to full (its fit zoom is already set), or a
@@ -79,10 +82,7 @@ pub(crate) fn show_loaded(
         }
         viewer.pan = (0.0, 0.0);
     }
-    viewer.displayed = DisplayedImage::Full {
-        original_size,
-        rotated: None,
-    };
+    viewer.displayed = DisplayedImage::Full { original_size };
     viewer.displayed_path = Some(path.to_path_buf());
     viewer.pending_since = None;
 }

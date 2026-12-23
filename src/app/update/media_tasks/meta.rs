@@ -1,71 +1,12 @@
-//! Metadata tasks for the current image: rotation, EXIF, and file size.
+//! Metadata tasks for the current image: EXIF and file size.
 
 use std::path::PathBuf;
 
 use iced::Task;
-use iced::widget::image::Handle;
 
-use crate::app::state::{DisplayedImage, Viewer};
+use crate::app::state::Viewer;
 use crate::app::{MediaMessage, Message, Shared, Window};
 use crate::media::pipeline::Source;
-use crate::media::store::{ImageKey, Store};
-
-/// Rotate the displayed image to the desired view rotation, off-thread. Rotating
-/// the pixels (not the geometry) leaves zoom, pan, and crop math unchanged. The
-/// override is always re-derived from the store's unrotated original by the total
-/// turns, so it never iterates on already-rotated pixels and the store keeps one
-/// shared original.
-pub(crate) fn fire_rotate(viewer: &mut Viewer, store: &Store) -> Task<Message> {
-    if viewer.rotation == viewer.displayed_rotation
-        || !matches!(viewer.displayed, DisplayedImage::Full { .. })
-    {
-        return Task::none();
-    }
-    let path = viewer.nav.current().to_path_buf();
-    // A no-op if the source was evicted: a reload restores it, then this fires
-    // again as the rotation still differs from what is baked.
-    let Some(ram) = store.ram(&ImageKey::new(&viewer.source, &path)) else {
-        return Task::none();
-    };
-    let turns = viewer.rotation;
-    let baked = viewer.rotation;
-    let source = ram.handle;
-
-    Task::perform(
-        async move { tokio::task::spawn_blocking(move || rotate_pixels(&source, turns)).await },
-        |r| r.ok().flatten(),
-    )
-    .then(move |rotated| {
-        let Some((width, height, pixels)) = rotated else {
-            return Task::none();
-        };
-        let handle = Handle::from_rgba(width, height, pixels);
-        let p = path.clone();
-        Task::future(async move {
-            let keepalive = super::submit_and_wait(handle).await;
-            Message::Media(MediaMessage::ViewRotated {
-                path: p.clone(),
-                baked,
-                original_size: (width, height),
-                texture: keepalive,
-            })
-        })
-    })
-}
-
-/// Rotate RGBA pixels behind a handle by quarter turns clockwise.
-fn rotate_pixels(handle: &Handle, turns: u8) -> Option<(u32, u32, Vec<u8>)> {
-    let Handle::Rgba {
-        width,
-        height,
-        pixels,
-        ..
-    } = handle
-    else {
-        return None;
-    };
-    crate::media::turn_rgba(*width, *height, pixels.as_ref().into(), turns)
-}
 
 /// Fetch EXIF fields for the current image (info panel).
 pub(crate) fn fire_exif(win: &mut Window, _shared: &mut Shared) -> Task<Message> {

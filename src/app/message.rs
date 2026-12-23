@@ -156,7 +156,6 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::Resorted(_)
                 | media::Message::SortCompleted { .. }
                 | media::Message::ExifLoaded(_, _)
-                | media::Message::ViewRotated { .. }
                 | media::Message::PromoteCurrent(_)
                 | media::Message::SpinnerTick
         ) | Message::Toast(toasts::Message::Dismiss(_))

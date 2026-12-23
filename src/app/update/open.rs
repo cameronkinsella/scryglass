@@ -465,7 +465,6 @@ mod tests {
             let v = app.window.viewer_mut().unwrap();
             v.displayed = DisplayedImage::Full {
                 original_size: (2, 2),
-                rotated: None,
             };
             v.displayed_path = Some(PathBuf::from("b.png"));
         }
