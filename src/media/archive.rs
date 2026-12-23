@@ -155,7 +155,7 @@ fn list_zip(path: &Path) -> Result<Vec<Entry>> {
         let file = archive.by_index_raw(i)?;
         if !file.is_dir() {
             out.push(Entry {
-                name: file.name().to_string(),
+                name: file.name()?.into_owned(),
                 size: file.size(),
             });
         }
@@ -347,6 +347,34 @@ mod tests {
             index.entry_size(Path::new("b2.png")),
             Some(png_bytes().len() as u64)
         );
+    }
+
+    #[test]
+    fn a_zip_entry_whose_name_is_not_unicode_opens() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("mangled.zip");
+        let mut writer = zip::ZipWriter::new(File::create(&path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        for name in ["a.png", "\u{e9}.png"] {
+            writer.start_file(name, options).unwrap();
+            writer.write_all(&png_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+        // Older zip tools store names in a legacy code page, never valid UTF-8.
+        let mut bytes = std::fs::read(&path).unwrap();
+        for i in 0..bytes.len() - 6 {
+            if bytes[i..].starts_with("\u{e9}.png".as_bytes()) {
+                bytes[i..i + 2].fill(0xff);
+            }
+        }
+        std::fs::write(&path, bytes).unwrap();
+
+        let index = ArchiveIndex::open(&path).unwrap();
+        let entries = index.image_entries();
+        assert_eq!(entries.len(), 2);
+        for entry in entries {
+            assert_eq!(index.read(&entry).unwrap(), png_bytes(), "{entry:?}");
+        }
     }
 
     #[test]

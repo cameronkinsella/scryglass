@@ -13,6 +13,8 @@ Notable changes to scryglass, newest first. The format follows
 
 - A zoomed-in photo no longer shifts by part of a pixel when its window goes to the
   background.
+- Images inside a zip open when their names are not stored as Unicode, as older zip
+  tools do. They were listed but failed to open.
 - The rotate shortcuts turn videos, playing or paused, and animated images.
 - "Copy image" follows the rotation on screen for images,
   animations, and videos.

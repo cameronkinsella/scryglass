@@ -61,7 +61,7 @@ image = { version = "0.25.10", default-features = false, features = [
     "rayon",
 ] }
 kamadak-exif = "0.6.1"
-zip = "8.6.0"
+zip = "9.10.1"
 tar = "0.4.46"
 flate2 = "1.1.9"
 sevenz-rust2 = "0.21.0"
