@@ -13,7 +13,7 @@
 // spirv-std's macros expand to cfg(target_arch = "spirv"), unknown off-target.
 #![expect(unexpected_cfgs)]
 
-use scryglass_shader_common::{cubic_weight, lanczos3_weight};
+use scryglass_shader_common::{cubic_weight, lanczos3_weight, turned_uv};
 use spirv_std::glam::{UVec4, Vec2, Vec3, Vec4};
 use spirv_std::image::Image2d;
 use spirv_std::{Sampler, spirv};
@@ -26,7 +26,9 @@ pub struct Uniforms {
     src_max: Vec2,
     // x = sRGB target (1 = convert to linear before output)
     // y = kernel (0 = single bilinear tap, 1 = cubic(bc), 2 = Lanczos3)
-    // z, w unused
+    // z = quarter turns clockwise from the texture to the displayed image. The dst
+    //     and src rects are in displayed space.
+    // w unused
     flags: UVec4,
     // Downscale ratio in source texels per output pixel, per axis. <= 1 means no
     // minification, so the kernel collapses to one tap.
@@ -58,7 +60,9 @@ pub fn vs(
     // [0,1] destination -> clip space [-1,1], flipping Y because textures are
     // top-down and clip space is bottom-up.
     *out_pos = Vec4::new(d.x * 2.0 - 1.0, 1.0 - d.y * 2.0, 0.0, 1.0);
-    *out_uv = uni.src_min + (uni.src_max - uni.src_min) * c;
+    let uv = uni.src_min + (uni.src_max - uni.src_min) * c;
+    let (u, v) = turned_uv(uv.x, uv.y, uni.flags.z);
+    *out_uv = Vec2::new(u, v);
 }
 
 /// sRGB gamma -> linear light per lane, through the scalar transfer shared in

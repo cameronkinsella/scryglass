@@ -24,7 +24,7 @@
 // spirv-std's macros expand to cfg(target_arch = "spirv"), unknown off-target.
 #![expect(unexpected_cfgs)]
 
-use scryglass_shader_common::cubic_weight;
+use scryglass_shader_common::{cubic_weight, turned_uv};
 use spirv_std::glam::{UVec4, Vec2, Vec3, Vec4};
 use spirv_std::image::Image2d;
 use spirv_std::{Sampler, spirv};
@@ -52,16 +52,6 @@ pub struct Uniforms {
     turns: u32,
 }
 
-/// Map a UV on the displayed frame to the encoded texture it was turned from.
-fn turned_uv(uv: Vec2, turns: u32) -> Vec2 {
-    match turns {
-        1 => Vec2::new(uv.y, 1.0 - uv.x),
-        2 => Vec2::ONE - uv,
-        3 => Vec2::new(1.0 - uv.y, uv.x),
-        _ => uv,
-    }
-}
-
 // rust-gpu reserves set 0, so bindings start at set 1.
 #[spirv(vertex)]
 pub fn vs(
@@ -83,7 +73,9 @@ pub fn vs(
     // [0,1] destination -> clip space [-1,1], flipping Y because textures are
     // top-down and clip space is bottom-up.
     *out_pos = Vec4::new(d.x * 2.0 - 1.0, 1.0 - d.y * 2.0, 0.0, 1.0);
-    *out_uv = turned_uv(uni.src_min + (uni.src_max - uni.src_min) * c, uni.turns);
+    let uv = uni.src_min + (uni.src_max - uni.src_min) * c;
+    let (u, v) = turned_uv(uv.x, uv.y, uni.turns);
+    *out_uv = Vec2::new(u, v);
 }
 
 /// sRGB gamma -> linear light per lane (IEC 61966-2-1), through the scalar

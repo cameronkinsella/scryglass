@@ -215,7 +215,8 @@ impl shader::Pipeline for ImagePipeline {
 
 impl ImagePipeline {
     /// Write the per-draw uniforms for the resident-texture draw path: the dst/src
-    /// rects plus the downscale kernel and the footprint it is scaled by. Also
+    /// rects, the quarter turns clockwise from texture to display, and the
+    /// downscale kernel with the footprint it is scaled by. Also
     /// records the kernel so an off-thread view-res render bakes with the same one.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn write_uniforms(
@@ -224,6 +225,7 @@ impl ImagePipeline {
         slot: u32,
         dst: [f32; 4],
         src: [f32; 4],
+        turns: u8,
         footprint: [f32; 2],
         tex_size: [f32; 2],
         kernel: DownscaleKernel,
@@ -235,7 +237,16 @@ impl ImagePipeline {
         queue.write_buffer(
             &self.uniforms,
             slot as u64 * UNIFORM_STRIDE,
-            &build_uniforms(dst, src, self.is_srgb, selector, footprint, tex_size, bc),
+            &build_uniforms(
+                dst,
+                src,
+                self.is_srgb,
+                selector,
+                turns,
+                footprint,
+                tex_size,
+                bc,
+            ),
         );
     }
 
@@ -330,6 +341,7 @@ impl ImagePipeline {
                 0,
                 bdst,
                 bsrc,
+                0,
                 base_fp,
                 [bw as f32, bh as f32],
                 kernel,
@@ -380,6 +392,7 @@ impl ImagePipeline {
                         slot,
                         tdst,
                         [0.0, 0.0, 1.0, 1.0],
+                        0,
                         [1.0, 1.0],
                         [w as f32, h as f32],
                         kernel,
@@ -447,6 +460,7 @@ impl ImagePipeline {
                 slot,
                 tdst,
                 tsrc,
+                0,
                 tile_fp,
                 [tex.0 as f32, tex.1 as f32],
                 kernel,

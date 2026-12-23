@@ -14,12 +14,15 @@ use crate::app::viewer_math::compute_zoom;
 use crate::config::{DownscaleKernel, ZoomMode};
 use crate::ui::geometry::{
     self, SurfacePlacement, near_one_to_one, snap_footprint_to_unit, snap_placement_to_pixels,
+    texture_axes, turned_size,
 };
 
 /// Build the image surface element at the given zoom/pan, drawing the resident
 /// `texture` directly (read live from the store's shared cell for stills, or the
 /// current frame's keepalive for animations, so a black screen is impossible).
-/// `None` is the degenerate warmup case that draws nothing. Fills the image area
+/// `None` is the degenerate warmup case that draws nothing. `turns` is the quarter
+/// turns clockwise from the texture to the display, and `original` the true size
+/// after them. A tile pyramid only draws unturned. Fills the image area
 /// like the placeholder and video paths do.
 ///
 /// The geometry is resolved at draw time from iced's real widget size, not from the
@@ -29,6 +32,7 @@ pub fn view(
     window: iced::window::Id,
     texture: Option<Keepalive>,
     original: (u32, u32),
+    turns: u8,
     zoom: f32,
     pan: (f32, f32),
     pixelated: bool,
@@ -40,6 +44,7 @@ pub fn view(
         window,
         texture,
         original,
+        turns,
         zoom,
         pan,
         pixelated,
@@ -74,6 +79,8 @@ struct ImageSurface {
     /// decay freed. The store owns the texture. Draws upgrade per frame.
     texture: Option<Weak<ResidentImage>>,
     original: (u32, u32),
+    /// Quarter turns clockwise from the texture to the display.
+    turns: u8,
     zoom: f32,
     pan: (f32, f32),
     kernel: DownscaleKernel,
@@ -92,6 +99,7 @@ impl ImageSurface {
         window: iced::window::Id,
         texture: Option<Keepalive>,
         original: (u32, u32),
+        turns: u8,
         zoom: f32,
         pan: (f32, f32),
         pixelated: bool,
@@ -111,6 +119,7 @@ impl ImageSurface {
             window,
             texture: texture.as_ref().map(Arc::downgrade),
             original,
+            turns: turns % 4,
             zoom,
             pan,
             kernel,
@@ -128,6 +137,7 @@ impl ImageSurface {
             window: iced::window::Id::unique(),
             texture: None,
             original: (0, 0),
+            turns: 0,
             zoom: 1.0,
             pan: (0.0, 0.0),
             kernel: DownscaleKernel::default(),
@@ -153,6 +163,7 @@ impl<T> shader::Program<T> for ImageSurface {
             window: self.window,
             texture: self.texture.clone(),
             original: self.original,
+            turns: self.turns,
             zoom: self.zoom,
             pan: self.pan,
             kernel: self.kernel,
@@ -175,6 +186,8 @@ pub struct ImagePrimitive {
     /// runs mid-frame.
     texture: Option<Weak<ResidentImage>>,
     original: (u32, u32),
+    /// Quarter turns clockwise from the texture to the display.
+    turns: u8,
     zoom: f32,
     pan: (f32, f32),
     kernel: DownscaleKernel,
@@ -199,6 +212,59 @@ impl ImagePrimitive {
         };
         SurfacePlacement::new(zoom, self.pan, viewport, self.original)
     }
+
+    /// Resolve how `placement` samples the texture on the physical pixel grid.
+    /// `viewport` is the image area in logical pixels and `origin` its physical
+    /// offset in the window.
+    fn sampling(
+        &self,
+        placement: &SurfacePlacement,
+        viewport: (f32, f32),
+        scale: f32,
+        origin: (f32, f32),
+    ) -> Sampling {
+        // The rects are in displayed space, so measure the texture as displayed.
+        let tex_dims = turned_size(
+            (self.tex_size[0] as u32, self.tex_size[1] as u32),
+            self.turns,
+        );
+        // The footprint is measured in logical pixels, but the framebuffer is
+        // physical, so divide by the scale factor to get texels per physical
+        // pixel. Snap a near-1:1 footprint to a single exact tap so a view-res
+        // copy shown at its baked size skips a redundant kernel pass.
+        let raw = geometry::footprint(placement.dst, placement.src, tex_dims, viewport);
+        let footprint = raw.map(|ratio| snap_footprint_to_unit(ratio / scale));
+        // Snap the placement to whole physical pixels so a view-res demote lands
+        // on the same grid as the full-res it replaces. A near-1:1 copy (a demote
+        // at its baked size, or a 100%-zoom image) also snaps its source to texel
+        // centers, so the single tap is a pixel-exact copy rather than a softening
+        // sub-pixel resample (worst on text).
+        let (dst, src) = snap_placement_to_pixels(
+            placement.dst,
+            placement.src,
+            (tex_dims.0 as f32, tex_dims.1 as f32),
+            (viewport.0 * scale, viewport.1 * scale),
+            origin,
+            near_one_to_one(footprint),
+        );
+        Sampling {
+            dst,
+            src,
+            raw,
+            footprint: texture_axes(footprint, self.turns),
+        }
+    }
+}
+
+/// How one draw samples its texture, on the physical pixel grid.
+struct Sampling {
+    /// Destination and source rects in displayed space.
+    dst: [f32; 4],
+    src: [f32; 4],
+    /// Displayed texels per logical pixel, for the tile pyramid's own math.
+    raw: [f32; 2],
+    /// Texels per physical pixel along the texture's axes.
+    footprint: [f32; 2],
 }
 
 impl std::fmt::Debug for ImagePrimitive {
@@ -227,35 +293,18 @@ impl shader::Primitive for ImagePrimitive {
         let vp = (bounds.width, bounds.height);
         let placement = self.placement(vp);
         if placement.valid {
-            // The footprint is measured in logical pixels, but the framebuffer is
-            // physical, so divide by the scale factor to get texels per physical
-            // pixel. Snap a near-1:1 footprint to a single exact tap so a view-res
-            // copy shown at its baked size skips a redundant kernel pass.
-            let tex_dims = (self.tex_size[0] as u32, self.tex_size[1] as u32);
-            let raw = geometry::footprint(placement.dst, placement.src, tex_dims, vp);
             let scale = viewport.scale_factor().max(1.0);
-            let footprint = [
-                snap_footprint_to_unit(raw[0] / scale),
-                snap_footprint_to_unit(raw[1] / scale),
-            ];
-            // Snap the placement to whole physical pixels so a view-res demote lands
-            // on the same grid as the full-res it replaces. A near-1:1 copy (a demote
-            // at its baked size, or a 100%-zoom image) also snaps its source to texel
-            // centers, so the single tap is a pixel-exact copy rather than a softening
-            // sub-pixel resample (worst on text). The image area is `bounds` in
-            // logical pixels, taken to physical by the scale factor. The widget's
-            // own offset rides in as the origin: the render pass viewport sits at
-            // the unrounded physical bounds, so the chrome above the image makes
-            // the framebuffer position fractional and the snap must cancel it.
+            // The widget's own offset rides in as the origin: the render pass
+            // viewport sits at the unrounded physical bounds, so the chrome above
+            // the image makes the framebuffer position fractional and the snap
+            // must cancel it.
             let origin = (bounds.x * scale, bounds.y * scale);
-            let (dst, src) = snap_placement_to_pixels(
-                placement.dst,
-                placement.src,
-                (self.tex_size[0], self.tex_size[1]),
-                (bounds.width * scale, bounds.height * scale),
-                origin,
-                near_one_to_one(footprint),
-            );
+            let Sampling {
+                dst,
+                src,
+                raw,
+                footprint,
+            } = self.sampling(&placement, vp, scale, origin);
             // A dead ref is a texture the decay freed while this window kept
             // its stale frame state (a minimized window never redraws), so
             // draw nothing rather than pin or sample it.
@@ -286,7 +335,16 @@ impl shader::Primitive for ImagePrimitive {
                 return;
             }
             pipeline.clear_tiles();
-            pipeline.write_uniforms(queue, 0, dst, src, footprint, self.tex_size, self.kernel);
+            pipeline.write_uniforms(
+                queue,
+                0,
+                dst,
+                src,
+                self.turns,
+                footprint,
+                self.tex_size,
+                self.kernel,
+            );
         } else {
             pipeline.clear_tiles();
         }
@@ -301,5 +359,65 @@ impl shader::Primitive for ImagePrimitive {
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn primitive(tex: (u32, u32), turns: u8, zoom: f32) -> ImagePrimitive {
+        ImagePrimitive {
+            window: iced::window::Id::unique(),
+            texture: None,
+            original: turned_size(tex, turns),
+            turns,
+            zoom,
+            pan: (0.0, 0.0),
+            kernel: DownscaleKernel::default(),
+            zoom_mode: ZoomMode::default(),
+            manual_zoom: true,
+            tex_size: [tex.0 as f32, tex.1 as f32],
+            nearest: false,
+        }
+    }
+
+    #[test]
+    fn a_turned_copy_at_full_size_stays_on_the_texel_grid() {
+        // Odd leftovers and a fractional origin put the raw placement off the grid.
+        let (viewport, origin) = ((801.0, 601.0), (0.0, 30.5));
+        for turns in 0..4 {
+            let primitive = primitive((300, 201), turns, 1.0);
+            let sampling =
+                primitive.sampling(&primitive.placement(viewport), viewport, 1.0, origin);
+            let (w, h) = primitive.original;
+            // At or below 1.0 the shader takes its single exact tap.
+            let exact = |ratio: f32| (0.999..=1.0).contains(&ratio);
+            assert!(sampling.footprint.into_iter().all(exact), "{turns} turns");
+            assert_eq!(sampling.src, [0.0, 0.0, 1.0, 1.0], "{turns} turns");
+            let [x0, y0, x1, y1] = sampling.dst;
+            let left = x0 * viewport.0 + origin.0;
+            let top = y0 * viewport.1 + origin.1;
+            assert!((left - left.round()).abs() < 1e-3, "{turns} turns: {left}");
+            assert!((top - top.round()).abs() < 1e-3, "{turns} turns: {top}");
+            assert!(((x1 - x0) * viewport.0 - w as f32).abs() < 1e-3);
+            assert!(((y1 - y0) * viewport.1 - h as f32).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn a_turned_footprint_follows_the_texture_axes() {
+        // Twice as minified across the screen as down it.
+        let placement = SurfacePlacement {
+            valid: true,
+            dst: [0.0, 0.0, 0.5, 1.0],
+            src: [0.0, 0.0, 1.0, 1.0],
+        };
+        for (turns, footprint) in [(0, [8.0, 4.0]), (1, [4.0, 8.0]), (2, [8.0, 4.0])] {
+            let tex = turned_size((1600, 1600), turns);
+            let sampling =
+                primitive(tex, turns, 1.0).sampling(&placement, (400.0, 400.0), 1.0, (0.0, 0.0));
+            assert_eq!(sampling.footprint, footprint, "{turns} turns");
+        }
     }
 }

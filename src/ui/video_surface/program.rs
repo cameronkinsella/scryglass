@@ -12,7 +12,9 @@ use super::pipeline::VideoPipeline;
 use crate::app::Message;
 use crate::app::viewer_math::compute_zoom;
 use crate::config::ZoomMode;
-use crate::ui::geometry::{self, SurfacePlacement, snap_footprint_to_unit, turned_size};
+use crate::ui::geometry::{
+    self, SurfacePlacement, snap_footprint_to_unit, texture_axes, turned_size,
+};
 use crate::video::VideoFrame;
 
 /// Build the video surface element for the current frame at the given zoom/pan.
@@ -152,9 +154,9 @@ impl VideoPrimitive {
             viewport,
         );
         let scale = scale_factor.max(1.0);
-        let [x, y] = raw.map(|ratio| snap_footprint_to_unit(ratio / scale));
+        let displayed = raw.map(|ratio| snap_footprint_to_unit(ratio / scale));
         // The shader steps its taps along the texture's axes.
-        if self.turns % 2 == 1 { [y, x] } else { [x, y] }
+        texture_axes(displayed, self.turns)
     }
 }
 

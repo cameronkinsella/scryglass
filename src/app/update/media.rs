@@ -123,6 +123,7 @@ use crate::app::{Message as AppMessage, Shared, Window};
 use crate::components::filmstrip;
 use crate::config::ZoomMode;
 use crate::media::pipeline::Lane;
+use crate::ui::geometry::turned_size;
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     match message {
@@ -738,7 +739,8 @@ pub(crate) fn update_anim(
 
     let (task, ready) = viewer.anim_player.update(anim_msg, viewer.nav.current());
 
-    if let Some((w, h)) = ready {
+    if let Some(size) = ready {
+        let (w, h) = turned_size(size, viewer.rotation);
         if is_first_frame && (!viewer.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio) {
             viewer.zoom = compute_zoom(zoom_mode, w, h, viewport);
             viewer.pan = (0.0, 0.0);
@@ -760,6 +762,62 @@ mod tests {
 
     use super::*;
     use crate::app::test_support::{empty_app, thumb, viewing_app};
+
+    #[test]
+    fn a_turned_animation_stays_turned_from_frame_to_frame() {
+        use crate::media::animation::RawFrame;
+        use crate::media::pipeline::Source;
+        use crate::media::store::{AnimRam, ImageKey, Tier};
+
+        let mut app = viewing_app(&["a.gif"], 0);
+        let path = PathBuf::from("a.gif");
+        let key = ImageKey::new(&Source::Fs, &path);
+        let (lease, _) =
+            app.shared
+                .anim_store
+                .request(key.clone(), path.clone(), Source::Fs, Tier::InRam);
+        let frame = || RawFrame {
+            left: 0,
+            top: 0,
+            width: 4,
+            height: 2,
+            pixels: vec![0; 4 * 2 * 4],
+            dispose: gif::DisposalMethod::Keep,
+            delay: std::time::Duration::from_millis(100),
+        };
+        app.shared.anim_store.on_decoded(
+            key,
+            AnimRam {
+                frames: Arc::new(AnimatedImage {
+                    width: 4,
+                    height: 2,
+                    frames: vec![frame(), frame()],
+                    thumbnail: None,
+                }),
+                decode_time: None,
+            },
+        );
+        let player = &mut app.viewer_mut().unwrap().anim_player;
+        player.insert(path.clone(), lease);
+        let _ = player.try_start_from_cache(&path);
+
+        let show_frame = |app: &mut crate::app::test_support::TestApp| {
+            let texture = crate::ui::image_surface::test_keepalive();
+            let _ = update_anim(
+                &mut app.window,
+                &mut app.shared,
+                AnimMessage::FrameAllocated(path.clone(), Some(texture)),
+            );
+            app.viewer().unwrap().displayed.original_size()
+        };
+        assert_eq!(show_frame(&mut app), Some((4, 2)));
+        let _ = crate::components::viewer::update(
+            &mut app.window,
+            &mut app.shared,
+            crate::components::viewer::Message::Rotate(1),
+        );
+        assert_eq!(show_frame(&mut app), Some((2, 4)));
+    }
 
     #[test]
     fn thumb_loaded_caches_the_blur_and_clears_in_flight() {

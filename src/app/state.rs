@@ -11,6 +11,7 @@ use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Source, thumb_key};
 use crate::media::store::Lease;
 use crate::nav::Nav;
+use crate::ui::geometry::turned_size;
 
 /// Thumbnail cache budget, about 500 thumbs. Split across live windows.
 pub(crate) const THUMB_BUDGET_BYTES: usize = 128 * 1024 * 1024;
@@ -38,6 +39,27 @@ impl Thumb {
     /// Approximate memory cost in bytes (RGBA8).
     pub fn byte_cost(&self) -> usize {
         self.size.0 as usize * self.size.1 as usize * 4
+    }
+
+    /// This preview turned by quarter turns clockwise.
+    fn turned(&self, turns: u8) -> Self {
+        let Handle::Rgba {
+            width,
+            height,
+            pixels,
+            ..
+        } = &self.handle
+        else {
+            return self.clone();
+        };
+        match crate::media::turn_rgba(*width, *height, pixels.as_ref().into(), turns) {
+            Some((width, height, pixels)) => Self {
+                handle: Handle::from_rgba(width, height, pixels),
+                size: (width, height),
+                original_size: turned_size(self.original_size, turns),
+            },
+            None => self.clone(),
+        }
     }
 }
 
@@ -220,6 +242,9 @@ pub struct Viewer {
     /// Rotation currently baked into the displayed texture. When this
     /// trails `rotation`, a rotate task is producing the next texture.
     pub displayed_rotation: u8,
+    /// The last thumbnail turned for the blur, keyed by the handle and turns it
+    /// was made from. A fresh handle per draw would upload it again every time.
+    turned_blur: std::cell::RefCell<Option<(iced::advanced::image::Id, u8, Thumb)>>,
     /// All video playback state: the decode session, latest frame, seek drag,
     /// archive extraction, and the controls overlay.
     pub video: VideoState,
@@ -298,6 +323,7 @@ impl Viewer {
             exif: None,
             rotation: 0,
             displayed_rotation: 0,
+            turned_blur: std::cell::RefCell::new(None),
             video: VideoState::default(),
             resort_to_first: false,
             sort_request: std::cell::Cell::new(0),
@@ -312,6 +338,29 @@ impl Viewer {
             explorer_sort_active: false,
             thumb_scan: None,
         }
+    }
+
+    /// `thumb` turned the way the view is, for the blur behind a video or
+    /// animation. A still bakes its rotation instead, so its blur never turns.
+    pub fn blur_thumb(&self, thumb: &Thumb) -> Thumb {
+        if self.rotation == 0
+            || !matches!(
+                self.displayed,
+                DisplayedImage::Animated { .. } | DisplayedImage::Video { .. }
+            )
+        {
+            return thumb.clone();
+        }
+        let mut memo = self.turned_blur.borrow_mut();
+        if let Some((id, turns, turned)) = memo.as_ref()
+            && *id == thumb.handle.id()
+            && *turns == self.rotation
+        {
+            return turned.clone();
+        }
+        let turned = thumb.turned(self.rotation);
+        *memo = Some((thumb.handle.id(), self.rotation, turned.clone()));
+        turned
     }
 
     /// Release the furthest ring of prefetched neighbors: among cached entries
@@ -510,6 +559,36 @@ mod tests {
         let start = files[cursor].clone();
         let nav = Nav::new(files, &start).unwrap();
         Viewer::new(nav, Source::Fs, AnimPlayer::new())
+    }
+
+    #[test]
+    fn the_blur_turns_with_a_turned_animation_and_is_made_once() {
+        let mut viewer = test_viewer(&["a.gif"], 0);
+        let thumb = Thumb {
+            handle: Handle::from_rgba(4, 2, vec![0; 4 * 2 * 4]),
+            size: (4, 2),
+            original_size: (400, 200),
+        };
+        viewer.displayed = DisplayedImage::Animated {
+            original_size: (400, 200),
+        };
+        assert_eq!(viewer.blur_thumb(&thumb).handle.id(), thumb.handle.id());
+
+        viewer.rotation = 1;
+        let turned = viewer.blur_thumb(&thumb);
+        assert_eq!((turned.size, turned.original_size), ((2, 4), (200, 400)));
+        assert_eq!(viewer.blur_thumb(&thumb).handle.id(), turned.handle.id());
+
+        viewer.rotation = 2;
+        assert_eq!(viewer.blur_thumb(&thumb).size, (4, 2));
+        assert_ne!(viewer.blur_thumb(&thumb).handle.id(), turned.handle.id());
+
+        // A still's rotation is baked into its texture, not its blur.
+        viewer.displayed = DisplayedImage::Full {
+            original_size: (400, 200),
+            rotated: None,
+        };
+        assert_eq!(viewer.blur_thumb(&thumb).handle.id(), thumb.handle.id());
     }
 
     #[test]

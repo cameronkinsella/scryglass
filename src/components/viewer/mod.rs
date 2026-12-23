@@ -364,51 +364,21 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
-            // The video surface turns each frame as it draws, so no pixels
-            // need baking.
-            if let DisplayedImage::Video { original_size } = &mut viewer.displayed {
-                *original_size = turned_size(*original_size, turns);
-                viewer.rotation = (viewer.rotation + turns) % 4;
-                viewer.fit_after_turn(zoom_mode, viewport);
-                return Task::none();
+            // Named in full, so a new kind of content has to choose how it turns.
+            match &mut viewer.displayed {
+                // Their surfaces turn each frame as it draws.
+                DisplayedImage::Video { original_size }
+                | DisplayedImage::Animated { original_size } => {
+                    *original_size = turned_size(*original_size, turns);
+                    viewer.rotation = (viewer.rotation + turns) % 4;
+                    viewer.fit_after_turn(zoom_mode, viewport);
+                    Task::none()
+                }
+                DisplayedImage::Full { .. } => rotate_still(win, shared, turns),
+                DisplayedImage::None
+                | DisplayedImage::Placeholder(_)
+                | DisplayedImage::Error { .. } => Task::none(),
             }
-            if !matches!(viewer.displayed, DisplayedImage::Full { .. }) {
-                return Task::none();
-            }
-            // A substrate past the texture limit cannot re-upload rotated:
-            // refuse rather than draw it distorted. The true size stands in
-            // while the RAM is mid-re-decode.
-            let max = crate::media::registry::MAX_TEXTURE_DIM;
-            let too_large = viewer
-                .displayed_path
-                .as_ref()
-                .map(|path| ImageKey::new(&viewer.source, path))
-                .and_then(|key| shared.store.ram(&key))
-                .map(|ram| match &ram.handle {
-                    iced::widget::image::Handle::Rgba { width, height, .. } => {
-                        width.max(height) > &max
-                    }
-                    _ => false,
-                })
-                .unwrap_or_else(|| {
-                    viewer
-                        .displayed
-                        .original_size()
-                        .is_some_and(|(w, h)| w.max(h) > max)
-                });
-            if too_large {
-                return push_toast(
-                    win,
-                    shared,
-                    ToastKind::Info,
-                    "This image is too large to rotate.".into(),
-                );
-            }
-            let Some(viewer) = win.viewer_mut() else {
-                return Task::none();
-            };
-            viewer.rotation = (viewer.rotation + turns) % 4;
-            fire_rotate(viewer, &shared.store)
         }
         Message::ToggleCheckerboard => {
             shared.config.standard.display.checkerboard =
@@ -454,6 +424,45 @@ fn needs_reactivation(win: &Window) -> bool {
         None => true,
         Some(lease) => lease.want() < crate::media::store::Tier::Full || lease.texture().is_none(),
     }
+}
+
+/// Turn the displayed still by baking its rotated pixels into a texture.
+fn rotate_still(win: &mut Window, shared: &mut Shared, turns: u8) -> Task<AppMessage> {
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
+    // A substrate past the texture limit cannot re-upload rotated:
+    // refuse rather than draw it distorted. The true size stands in
+    // while the RAM is mid-re-decode.
+    let max = crate::media::registry::MAX_TEXTURE_DIM;
+    let too_large = viewer
+        .displayed_path
+        .as_ref()
+        .map(|path| ImageKey::new(&viewer.source, path))
+        .and_then(|key| shared.store.ram(&key))
+        .map(|ram| match &ram.handle {
+            iced::widget::image::Handle::Rgba { width, height, .. } => width.max(height) > &max,
+            _ => false,
+        })
+        .unwrap_or_else(|| {
+            viewer
+                .displayed
+                .original_size()
+                .is_some_and(|(w, h)| w.max(h) > max)
+        });
+    if too_large {
+        return push_toast(
+            win,
+            shared,
+            ToastKind::Info,
+            "This image is too large to rotate.".into(),
+        );
+    }
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
+    viewer.rotation = (viewer.rotation + turns) % 4;
+    fire_rotate(viewer, &shared.store)
 }
 
 impl Viewer {
@@ -925,6 +934,22 @@ mod tests {
         let v = app.viewer_mut().unwrap();
         v.refit(ZoomMode::ScaleToFit, doubled);
         assert_eq!(v.zoom, 1.0);
+    }
+
+    #[test]
+    fn rotating_an_animation_turns_recenters_and_refits_it() {
+        let mut app = app_showing_video((1600, 400));
+        let v = app.viewer_mut().unwrap();
+        v.displayed = DisplayedImage::Animated {
+            original_size: (1600, 400),
+        };
+        v.pan = (30.0, 10.0);
+        let _ = update(&mut app.window, &mut app.shared, Message::Rotate(3));
+        let v = viewer(&app);
+        assert_eq!(v.rotation, 3);
+        assert_eq!(v.displayed.original_size(), Some((400, 1600)));
+        assert_eq!(v.pan, (0.0, 0.0));
+        assert_eq!(v.zoom, 0.5);
     }
 
     #[test]

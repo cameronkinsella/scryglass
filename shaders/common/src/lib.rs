@@ -1,5 +1,5 @@
-//! Resampling kernel weights and the sRGB transfer pair, shared by the image
-//! and video shaders.
+//! Resampling kernel weights, the sRGB transfer pair, and the quarter-turn UV map,
+//! shared by the image and video shaders.
 //!
 //! Both shaders downscale by summing source taps weighted by a kernel that widens
 //! with the downscale ratio (the "factor-aware" prefilter). The weight math is
@@ -17,6 +17,17 @@
 #![cfg_attr(target_arch = "spirv", no_std)]
 
 use core::f32::consts::PI;
+
+/// Map a UV on the displayed image to the texture it was turned from, where `turns`
+/// is the quarter turns clockwise from the texture to the display.
+pub fn turned_uv(u: f32, v: f32, turns: u32) -> (f32, f32) {
+    match turns {
+        1 => (v, 1.0 - u),
+        2 => (1.0 - u, 1.0 - v),
+        3 => (1.0 - v, u),
+        _ => (u, v),
+    }
+}
 
 /// Mitchell-Netravali cubic weight at signed distance `x` (in source-pixel units),
 /// parameterized by `b` and `c`. Support is `|x| < 2`. `c == 0` has no negative
@@ -189,6 +200,18 @@ mod tests {
         assert!(close(linear_to_srgb(0.18), 0.461_356_13));
         assert!(close(srgb_to_linear(0.0), 0.0));
         assert!(close(srgb_to_linear(1.0), 1.0));
+    }
+
+    #[test]
+    fn a_turned_uv_finds_the_texel_shown_at_each_corner() {
+        // Turning clockwise puts the texture's bottom left at the top left.
+        assert_eq!(turned_uv(0.0, 0.0, 0), (0.0, 0.0));
+        assert_eq!(turned_uv(0.0, 0.0, 1), (0.0, 1.0));
+        assert_eq!(turned_uv(0.0, 0.0, 2), (1.0, 1.0));
+        assert_eq!(turned_uv(0.0, 0.0, 3), (1.0, 0.0));
+        // Opposite turns cancel out.
+        let (u, v) = turned_uv(0.25, 0.75, 1);
+        assert_eq!(turned_uv(u, v, 3), (0.25, 0.75));
     }
 
     #[test]

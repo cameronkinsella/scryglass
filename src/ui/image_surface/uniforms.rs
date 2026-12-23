@@ -16,7 +16,7 @@ pub(super) const UNIFORM_SLOTS: u64 = 192;
 pub(super) const UNIFORM_STRIDE: u64 = 256;
 
 /// Pack the per-draw uniform block to match the shader `Uniforms` struct (80 bytes):
-/// the dst/src rects (0..32), the flags `UVec4` (32..48, x = sRGB, y = kernel), then
+/// the dst/src rects (0..32), the flags `UVec4` (32..48, x = sRGB, y = kernel, z = turns), then
 /// footprint, tex_size, and the cubic `(B, C)` (48..72). 72..80 is tail padding.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_uniforms(
@@ -24,6 +24,7 @@ pub(super) fn build_uniforms(
     src: [f32; 4],
     is_srgb: bool,
     kernel: u32,
+    turns: u8,
     footprint: [f32; 2],
     tex_size: [f32; 2],
     bc: [f32; 2],
@@ -37,6 +38,7 @@ pub(super) fn build_uniforms(
     }
     buf[32..36].copy_from_slice(&(is_srgb as u32).to_le_bytes());
     buf[36..40].copy_from_slice(&kernel.to_le_bytes());
+    buf[40..44].copy_from_slice(&u32::from(turns).to_le_bytes());
     let tail = [
         footprint[0],
         footprint[1],
@@ -102,12 +104,22 @@ mod tests {
     fn packs_dst_src_flags_footprint_tex_size_then_cubic() {
         let dst = [0.1, 0.2, 0.3, 0.4];
         let src = [0.5, 0.6, 0.7, 0.8];
-        let buf = build_uniforms(dst, src, true, 3, [1.5, 2.0], [1024.0, 768.0], [0.25, 0.75]);
+        let buf = build_uniforms(
+            dst,
+            src,
+            true,
+            3,
+            1,
+            [1.5, 2.0],
+            [1024.0, 768.0],
+            [0.25, 0.75],
+        );
         for (i, v) in dst.iter().chain(src.iter()).enumerate() {
             assert_eq!(f32_at(&buf, i * 4), *v);
         }
         assert_eq!(u32_at(&buf, 32), 1, "srgb target");
         assert_eq!(u32_at(&buf, 36), 3, "kernel selector");
+        assert_eq!(u32_at(&buf, 40), 1, "quarter turns");
         assert_eq!(f32_at(&buf, 48), 1.5, "footprint x");
         assert_eq!(f32_at(&buf, 52), 2.0, "footprint y");
         assert_eq!(f32_at(&buf, 56), 1024.0, "tex width");
@@ -123,13 +135,14 @@ mod tests {
             [1.0; 4],
             false,
             0,
+            0,
             [1.0, 1.0],
             [2.0, 2.0],
             [0.5, 0.5],
         );
         assert_eq!(u32_at(&buf, 32), 0, "linear target");
-        // z and w of the flags UVec4, then the struct tail.
-        assert!(buf[40..48].iter().all(|b| *b == 0));
+        // w of the flags UVec4, then the struct tail.
+        assert!(buf[44..48].iter().all(|b| *b == 0));
         assert!(buf[72..80].iter().all(|b| *b == 0));
     }
 

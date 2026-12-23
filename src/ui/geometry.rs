@@ -171,6 +171,11 @@ pub(crate) fn turned_size((width, height): (u32, u32), turns: u8) -> (u32, u32) 
     }
 }
 
+/// A displayed `[x, y]` pair along the texture's own axes, which odd turns swap.
+pub(crate) fn texture_axes([x, y]: [f32; 2], turns: u8) -> [f32; 2] {
+    if turns % 2 == 1 { [y, x] } else { [x, y] }
+}
+
 /// How far above 1.0 a footprint still counts as 1:1. A demoted view-res copy is
 /// baked to the display size, so rounding leaves its footprint a hair over 1. This
 /// is well below any real downscale ratio, so a genuine shrink still gets the kernel.

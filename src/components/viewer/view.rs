@@ -187,6 +187,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
                     win.id,
                     Some(texture),
                     *original_size,
+                    0,
                     viewer.zoom,
                     viewer.pan,
                     shared.config.standard.display.nearest_neighbor_zoom,
@@ -207,6 +208,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
                     win.id,
                     Some(texture),
                     *original_size,
+                    viewer.rotation,
                     viewer.zoom,
                     viewer.pan,
                     shared.config.standard.display.nearest_neighbor_zoom,
@@ -246,12 +248,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
             ),
             // No frame yet, or one dropped on release: the thumbnail blur
             // stands in, exactly like a still or animation without a texture.
-            _ if viewer.rotation == 0 => {
-                blur_fallback(viewer, shared, win, viewer.displayed_path.as_deref())
-            }
-            // The thumbnail does not follow the view rotation, so it would
-            // flash the wrong way up.
-            _ => ui::image_display::empty_viewport(),
+            _ => blur_fallback(viewer, shared, win, viewer.displayed_path.as_deref()),
         },
         DisplayedImage::Error { message } => ui::image_display::error_viewport(message),
     };
@@ -315,6 +312,7 @@ fn blur_fallback<'a>(
         shared
             .thumbs
             .peek(&crate::media::pipeline::thumb_key(&viewer.source, p))
+            .map(|thumb| viewer.blur_thumb(thumb))
     }) {
         Some(thumb) => ui::image_display::image_display(
             &thumb.handle,

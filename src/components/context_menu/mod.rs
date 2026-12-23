@@ -76,14 +76,16 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 DisplayedImage::Animated { .. } => viewer
                     .anim_player
                     .current_handle()
-                    .map(|handle| tokio::task::spawn_blocking(move || copy_bitmap(&handle, 0))),
+                    .map(|handle| tokio::task::spawn_blocking(move || copy_bitmap(&handle, turns))),
                 DisplayedImage::Video { .. } => viewer.video.frame.clone().map(|frame| {
                     tokio::task::spawn_blocking(move || {
                         let (w, h, rgba) = frame.to_rgba();
                         copy_rgba_bitmap(w, h, rgba.into(), frame.rotation + turns)
                     })
                 }),
-                _ => None,
+                DisplayedImage::None
+                | DisplayedImage::Placeholder(_)
+                | DisplayedImage::Error { .. } => None,
             };
             let Some(task) = task else {
                 return push_toast(

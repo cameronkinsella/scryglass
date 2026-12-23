@@ -555,6 +555,7 @@ pub(super) fn spawn_upload_thread(
                                 [0.0, 0.0, 1.0, 1.0],
                                 false,
                                 selector,
+                                0,
                                 footprint,
                                 [sw as f32, sh as f32],
                                 bc,

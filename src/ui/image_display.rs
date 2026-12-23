@@ -26,7 +26,7 @@ use crate::ui::geometry::display_geometry;
 /// * `scale_factor`: the window's own display scale, for the physical grid.
 /// * `pixelated`: nearest sampling when zoomed past 100% (crisp pixel art).
 #[allow(clippy::too_many_arguments)]
-pub fn image_display(
+pub fn image_display<'a>(
     handle: &Handle,
     texture_size: (u32, u32),
     original_size: (u32, u32),
@@ -36,7 +36,7 @@ pub fn image_display(
     origin: (f32, f32),
     scale_factor: f32,
     pixelated: bool,
-) -> Element<'_, Message> {
+) -> Element<'a, Message> {
     let (vp_w, vp_h) = viewport;
     let Some((dst, src)) = display_geometry(zoom, pan, viewport, original_size) else {
         return empty_viewport();
