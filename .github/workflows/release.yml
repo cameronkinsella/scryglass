@@ -90,16 +90,21 @@ jobs:
           fi
           echo "VCPKG_ROOT=$GITHUB_WORKSPACE/vcpkg" >> "$GITHUB_ENV"
 
+      - name: Hash the media package list
+        id: media-packages
+        shell: bash
+        run: echo "hash=$(printf '%s' "$VCPKG_PACKAGES" | git hash-object --stdin)" >> "$GITHUB_OUTPUT"
+
       # Cache the built library tree, not vcpkg's ABI-keyed binary cache. The
       # ABI hash includes the runner toolchain, so the binary cache misses
       # whenever the image updates. A restored installed/ makes the install a
-      # no-op regardless. Bump the key suffix when VCPKG_PACKAGES changes.
+      # no-op regardless.
       - name: Restore prebuilt media libraries
         id: media-cache
         uses: actions/cache/restore@v5
         with:
           path: ${{ github.workspace }}/vcpkg/installed
-          key: vcpkg-installed-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('.github/vcpkg-triplets/**') }}-v2
+          key: vcpkg-installed-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('.github/vcpkg-triplets/**') }}-${{ steps.media-packages.outputs.hash }}
 
       - name: Build static media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
