@@ -2,6 +2,7 @@
 //! Developer ID), so users must clear quarantine on first launch.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -29,7 +30,10 @@ pub fn dmg(ctx: &Ctx) -> Result<PathBuf> {
     if stage.exists() {
         fs::remove_dir_all(&stage)?;
     }
-    let app = stage.join("scryglass.app");
+    // Everything under `volume` ends up in the dmg, so the icon's working
+    // files stay beside it in `stage`.
+    let volume = stage.join("volume");
+    let app = volume.join("scryglass.app");
     let macos = app.join("Contents/MacOS");
     let resources = app.join("Contents/Resources");
     fs::create_dir_all(&macos)?;
@@ -52,6 +56,9 @@ pub fn dmg(ctx: &Ctx) -> Result<PathBuf> {
         "codesign",
     )?;
 
+    // The drop target for a drag install, beside the app in the dmg window.
+    symlink("/Applications", volume.join("Applications"))?;
+
     let out = ctx
         .dist
         .join(format!("scryglass-v{}-{}.dmg", ctx.version, ctx.target));
@@ -61,7 +68,7 @@ pub fn dmg(ctx: &Ctx) -> Result<PathBuf> {
     run(
         Command::new("hdiutil")
             .args(["create", "-volname", "scryglass", "-srcfolder"])
-            .arg(&app)
+            .arg(&volume)
             .args(["-ov", "-format", "UDZO"])
             .arg(&out),
         "hdiutil",

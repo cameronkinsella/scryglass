@@ -8,6 +8,7 @@ Notable changes to scryglass, newest first. The format follows
 ### Changed
 
 - Rotating a photo is immediate and no longer keeps a second copy in video memory.
+- The macOS `.dmg` includes an Applications shortcut to drag the app onto.
 
 ### Fixed
 

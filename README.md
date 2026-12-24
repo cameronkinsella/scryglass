@@ -37,8 +37,9 @@ clear quarantine from a terminal:
 xattr -dr com.apple.quarantine /Applications/scryglass.app
 ```
 
-The `.dmg` is the cleanest macOS install (drag the app out before
-launching). The slim `.tar.gz` suits `cargo binstall` and scripting.
+The `.dmg` is the cleanest macOS install (drag the app onto the
+Applications shortcut beside it before launching). The slim `.tar.gz`
+suits `cargo binstall` and scripting.
 
 To make scryglass your default viewer on Windows, install it (the
 installer puts it at a stable path), then turn on file associations in
