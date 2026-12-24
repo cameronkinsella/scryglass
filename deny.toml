@@ -2,11 +2,9 @@
 
 [advisories]
 yanked = "deny"
-# All unmaintained. Drop each one as soon as it can be replaced.
+# All unmaintained, from other dependencies. Drop each one as soon as it can be
+# replaced.
 ignore = [
-    # Direct dependency
-    "RUSTSEC-2026-0542", # humantime
-    # From other dependencies
     "RUSTSEC-2024-0436", # paste, from wgpu
     "RUSTSEC-2026-0192", # ttf-parser, from iced and resvg
     "RUSTSEC-2026-0206", # rustybuzz, from resvg

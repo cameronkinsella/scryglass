@@ -77,8 +77,8 @@ pub fn boot(
                     &mut win,
                     &mut shared,
                     ToastKind::Error,
-                    "config.toml couldn't be parsed. Running on defaults; \
-                     your file was kept as config.toml.bak."
+                    "config.toml couldn't be parsed. Running on defaults. \
+                     Your file was kept as config.toml.bak."
                         .into(),
                 ),
             )
@@ -98,8 +98,8 @@ pub fn boot(
                 &mut win,
                 &mut shared,
                 ToastKind::Error,
-                "The data folder next to scryglass isn't writable; \
-                 using the system config location instead."
+                "The data folder next to scryglass isn't writable. \
+                 Using the system config location instead."
                     .into(),
             ),
         )

@@ -107,7 +107,7 @@ impl Serialize for EvictPolicy {
         match self {
             EvictPolicy::Never => s.serialize_str("never"),
             EvictPolicy::Dynamic => s.serialize_str("dynamic"),
-            EvictPolicy::Fixed(d) => s.serialize_str(&humantime::format_duration(*d).to_string()),
+            EvictPolicy::Fixed(d) => s.serialize_str(&format_duration(*d)),
         }
     }
 }
@@ -118,39 +118,53 @@ impl<'de> Deserialize<'de> for EvictPolicy {
         Ok(match s.as_str() {
             "never" => EvictPolicy::Never,
             "dynamic" => EvictPolicy::Dynamic,
-            _ => {
-                EvictPolicy::Fixed(humantime::parse_duration(&s).map_err(serde::de::Error::custom)?)
-            }
+            _ => EvictPolicy::Fixed(parse_duration(&s).map_err(serde::de::Error::custom)?),
         })
     }
 }
 
-/// Serde for a `Duration` as a humantime string (`"15s"`, `"200ms"`).
-mod humantime_dur {
+/// Read a duration such as `"1m30s"` or `"2days"`.
+fn parse_duration(s: &str) -> Result<Duration, jiff::Error> {
+    jiff::fmt::friendly::SpanParser::new()
+        .parse_span(s)?
+        .to_duration(jiff::SpanRelativeTo::days_are_24_hours())?
+        .try_into()
+}
+
+fn format_duration(d: Duration) -> String {
+    jiff::fmt::friendly::SpanPrinter::new().unsigned_duration_to_string(&d)
+}
+
+/// Serde for a `Duration` as readable text (`"15s"`, `"200ms"`).
+mod duration_text {
     use std::time::Duration;
 
     use serde::{Deserialize, Deserializer, Serializer};
 
+    use super::{format_duration, parse_duration};
+
     pub fn serialize<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&humantime::format_duration(*d).to_string())
+        s.serialize_str(&format_duration(*d))
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Duration, D::Error> {
         let s = String::deserialize(d)?;
-        humantime::parse_duration(&s).map_err(serde::de::Error::custom)
+        parse_duration(&s).map_err(serde::de::Error::custom)
     }
 }
 
 /// Serde for an `Option<Duration>` where `None` is the string `"never"`.
-mod humantime_opt {
+mod optional_duration_text {
     use std::time::Duration;
 
     use serde::{Deserialize, Deserializer, Serializer};
 
+    use super::{format_duration, parse_duration};
+
     pub fn serialize<S: Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok, S::Error> {
         match d {
             None => s.serialize_str("never"),
-            Some(d) => s.serialize_str(&humantime::format_duration(*d).to_string()),
+            Some(d) => s.serialize_str(&format_duration(*d)),
         }
     }
 
@@ -159,7 +173,7 @@ mod humantime_opt {
         if s.eq_ignore_ascii_case("never") {
             Ok(None)
         } else {
-            humantime::parse_duration(&s)
+            parse_duration(&s)
                 .map(Some)
                 .map_err(serde::de::Error::custom)
         }
@@ -177,13 +191,13 @@ pub struct EvictConfig {
     /// When to evict the RAM source.
     pub evict_ram: EvictPolicy,
     /// Dynamic eviction: delay for an instant-decode image.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub evict_ram_min: Duration,
     /// Dynamic eviction: delay for an image at the decode-latency ceiling.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub evict_ram_max: Duration,
     /// Dynamic eviction: an image slower than this to decode is never evicted.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub max_decode_latency: Duration,
 }
 
@@ -230,10 +244,10 @@ impl EvictConfig {
 #[serde(default)]
 pub struct DecayPipeline {
     /// Demote the on-screen image full-res -> view-res after this delay.
-    #[serde(with = "humantime_opt")]
+    #[serde(with = "optional_duration_text")]
     pub demote_vram_after: Option<Duration>,
     /// Drop the on-screen image's VRAM entirely after this delay.
-    #[serde(with = "humantime_opt")]
+    #[serde(with = "optional_duration_text")]
     pub drop_vram_after: Option<Duration>,
     /// The RAM-eviction stage, flattened so its keys sit alongside the demote and
     /// drop timers in `[advanced.resource.*.still]`.
@@ -251,7 +265,7 @@ pub struct DecayPipeline {
 #[serde(default)]
 pub struct VideoDecay {
     /// Release the decode session this long after the window is backgrounded.
-    #[serde(with = "humantime_opt")]
+    #[serde(with = "optional_duration_text")]
     pub evict_session_after: Option<Duration>,
 }
 
@@ -262,7 +276,7 @@ pub struct VideoDecay {
 #[serde(default)]
 pub struct MinimizedVideoDecay {
     /// Release the decode session this long after the window is minimized.
-    #[serde(with = "humantime_opt")]
+    #[serde(with = "optional_duration_text")]
     pub evict_session_after: Option<Duration>,
     /// Pause an open video while the window is minimized.
     pub pause: bool,
@@ -308,10 +322,10 @@ pub struct PrefetchDecay {
     /// The event the shedding counts from.
     pub drop_on: PrefetchDropAnchor,
     /// How long after the event the first ring is released.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub drop_after: Duration,
     /// The pause between one ring and the next. Zero sheds everything at once.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub drop_interval: Duration,
 }
 
@@ -389,7 +403,7 @@ pub struct WorkingSetConfig {
     /// The background condition that arms the trim.
     pub trim_when: WorkingSetTrim,
     /// How long the condition must hold before the trim fires.
-    #[serde(with = "humantime_dur")]
+    #[serde(with = "duration_text")]
     pub trim_after: Duration,
 }
 
@@ -820,6 +834,29 @@ mod tests {
             Some(Duration::from_millis(500))
         );
         assert_eq!(cfg.advanced.resource.unfocused.still.drop_vram_after, None);
+    }
+
+    #[test]
+    fn durations_read_documented_text_and_round_trip() {
+        let secs = Duration::from_secs;
+        for (text, expected) in [
+            ("0s", secs(0)),
+            ("200ms", Duration::from_millis(200)),
+            ("1m30s", secs(90)),
+            ("1m 30s", secs(90)),
+            ("45day", secs(45 * 86_400)),
+            ("1week", secs(7 * 86_400)),
+        ] {
+            assert_eq!(parse_duration(text).unwrap(), expected, "{text}");
+            assert_eq!(
+                parse_duration(&format_duration(expected)).unwrap(),
+                expected
+            );
+        }
+        // A month has no fixed length, so jiff refuses to turn one into a duration.
+        for text in ["", "soon", "15", "-5m", "1month"] {
+            assert!(parse_duration(text).is_err(), "{text:?}");
+        }
     }
 
     #[test]
