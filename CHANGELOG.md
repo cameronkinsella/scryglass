@@ -14,6 +14,7 @@ Notable changes to scryglass, newest first. The format follows
   only the one it was shown from.
 - "Set up" in Settings adds scryglass to the Windows "Open with" menu. It was only
   offered as a default app before. Click it once more if you had already set it up.
+- The Windows uninstaller removes the file type registration.
 
 ## 0.4.0
 

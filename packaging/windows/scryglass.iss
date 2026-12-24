@@ -4,7 +4,7 @@
 ; Per-user install (no admin): PrivilegesRequired=lowest + {autopf} resolves to
 ; %LocalAppData%\Programs\scryglass. The point of the installer is a STABLE path
 ; so the in-app "Open with" registration (Settings) keeps working across updates.
-; File associations are left to the app, not written here.
+; File associations are written by the app, not here. The uninstaller removes them.
 
 #define AppName "scryglass"
 
@@ -25,6 +25,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+; Tells Explorer to drop the removed associations from its menus.
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -43,11 +45,51 @@ Name: "{group}\Uninstall scryglass"; Filename: "{uninstallexe}"
 Filename: "{app}\scryglass.exe"; Description: "Launch scryglass"; Flags: nowait postinstall skipifsilent
 
 [Code]
+// Whether the registered copy is the one being uninstalled. A portable copy may
+// have registered itself since, and its entries are not ours to remove.
+function RegisteredByThisInstall: Boolean;
+var
+  Command: String;
+begin
+  Result := RegQueryStringValue(HKEY_CURRENT_USER,
+      'Software\Classes\scryglass.image\shell\open\command', '', Command) and
+    (Pos(Lowercase(ExpandConstant('{app}\scryglass.exe')), Lowercase(Command)) > 0);
+end;
+
+// Undo the registration made from the app's settings. Mirrors
+// `unregister_file_associations` in src/platform/shell.rs. The "Open with" lists
+// belong to every app, so only our own values are deleted from them. Walking the
+// extensions also catches formats a past version supported.
+procedure RemoveFileAssociations;
+var
+  ProgIds: array[0..2] of String;
+  Extensions: TArrayOfString;
+  I, J: Integer;
+begin
+  ProgIds[0] := 'scryglass.image';
+  ProgIds[1] := 'scryglass.video';
+  ProgIds[2] := 'scryglass.comic';
+
+  if RegGetSubkeyNames(HKEY_CURRENT_USER, 'Software\Classes', Extensions) then
+    for I := 0 to GetArrayLength(Extensions) - 1 do
+      if Copy(Extensions[I], 1, 1) = '.' then
+        for J := 0 to 2 do
+          RegDeleteValue(HKEY_CURRENT_USER,
+            'Software\Classes\' + Extensions[I] + '\OpenWithProgids', ProgIds[J]);
+
+  for J := 0 to 2 do
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\' + ProgIds[J]);
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\RegisteredApplications', 'scryglass');
+  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\scryglass');
+end;
+
 // The app writes settings to %AppData%\scryglass and a thumbnail cache to
 // %LocalAppData%\scryglass. Offer to remove them, since Inno only tracks the
 // installed program files.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if (CurUninstallStep = usUninstall) and RegisteredByThisInstall then
+    RemoveFileAssociations;
   if CurUninstallStep = usPostUninstall then
   begin
     if MsgBox('Also remove your scryglass settings and cached thumbnails?' + #13#10 +

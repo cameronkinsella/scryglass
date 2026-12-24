@@ -246,6 +246,8 @@ mod windows {
                 .all(|(path, progid)| has_value(path, progid))
     }
 
+    /// The uninstaller repeats this in `packaging/windows/scryglass.iss`, so
+    /// anything added here belongs there too.
     pub fn unregister_file_associations() -> anyhow::Result<()> {
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
 

@@ -58,8 +58,9 @@ menu for those files.
 How you remove scryglass depends on how it was installed:
 
 - **Windows installer**: run *Uninstall scryglass* from the Start menu or
-  Settings > Apps. It offers to also delete your settings and thumbnail
-  cache. Choose No to keep them for a reinstall.
+  Settings > Apps. It removes the file type registration and offers to also
+  delete your settings and thumbnail cache. Choose No to keep them for a
+  reinstall.
 - **macOS**: drag `scryglass.app` to the Trash.
 - **Linux AppImage**: delete the file.
 - **Portable archive**: delete the folder. Your settings and thumbnails are in
