@@ -167,3 +167,104 @@ pub(crate) fn cache_image(app: &mut TestApp, path: &str) {
         viewer.cache.insert(p, lease);
     }
 }
+
+/// Lays out the real view across rebuilds, keeping widget state between them
+/// as iced does, to check where the filmstrip is scrolled to.
+pub(crate) struct StripUi {
+    id: window::Id,
+    cache: iced_runtime::user_interface::Cache,
+    renderer: iced::Renderer,
+}
+
+impl StripUi {
+    pub(crate) fn new(id: window::Id) -> Self {
+        use iced::advanced::renderer::Headless;
+        let renderer = iced::futures::executor::block_on(<iced::Renderer as Headless>::new(
+            iced::Font::DEFAULT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .expect("software renderer");
+        Self {
+            id,
+            cache: Default::default(),
+            renderer,
+        }
+    }
+
+    /// Rebuild the view for the app's current state and run `operation` on it.
+    fn operate(&mut self, app: &App, operation: &mut dyn iced::advanced::widget::Operation) {
+        let size = app.windows[&self.id].window_size;
+        let mut ui = iced_runtime::UserInterface::build(
+            super::view(app, self.id),
+            size,
+            std::mem::take(&mut self.cache),
+            &mut self.renderer,
+        );
+        ui.operate(&self.renderer, operation);
+        self.cache = ui.into_cache();
+    }
+
+    /// Run the widget operations a task has ready, without waiting on timers.
+    /// Polling starts everything in the task, so never pass one that also
+    /// saves the config.
+    pub(crate) fn run<T: 'static>(&mut self, app: &App, task: iced::Task<T>) {
+        use iced::futures::{FutureExt, StreamExt};
+        let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+            return;
+        };
+        while let Some(Some(action)) = stream.next().now_or_never() {
+            if let iced_runtime::Action::Widget(mut operation) = action {
+                self.operate(app, operation.as_mut());
+            }
+        }
+    }
+
+    /// Where the strip is scrolled to, or `None` when it is not on screen.
+    pub(crate) fn offset(&mut self, app: &App) -> Option<f32> {
+        struct Read {
+            id: iced::widget::Id,
+            offset: Option<f32>,
+        }
+        impl iced::advanced::widget::Operation for Read {
+            fn traverse(
+                &mut self,
+                operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation),
+            ) {
+                operate(self);
+            }
+
+            fn scrollable(
+                &mut self,
+                id: Option<&iced::widget::Id>,
+                _bounds: iced::Rectangle,
+                _content_bounds: iced::Rectangle,
+                translation: iced::Vector,
+                _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+            ) {
+                if id == Some(&self.id) {
+                    self.offset = Some(translation.x);
+                }
+            }
+        }
+        let mut read = Read {
+            id: crate::components::filmstrip::filmstrip_id(self.id),
+            offset: None,
+        };
+        self.operate(app, &mut read);
+        read.offset
+    }
+}
+
+/// An app viewing file 500 of 1000, with its strip scrolled to 5000 px.
+pub(crate) fn scrolled_strip() -> (App, window::Id, StripUi) {
+    let names: Vec<String> = (0..1000).map(|i| format!("{i:04}.png")).collect();
+    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (mut app, id) = into_app(viewing_app(&refs, 500));
+    let mut ui = StripUi::new(id);
+    let viewer = app.windows.get_mut(&id).unwrap().viewer_mut().unwrap();
+    let scroll = crate::components::filmstrip::scroll_strip(viewer, id, 5000.0);
+    ui.run(&app, scroll);
+    assert_eq!(ui.offset(&app), Some(5000.0));
+    (app, id, ui)
+}

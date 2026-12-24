@@ -3,6 +3,13 @@
 Notable changes to scryglass, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.1
+
+### Fixed
+
+- Showing or hiding the toolbar no longer sends the filmstrip back to the start
+  of the folder.
+
 ## 0.4.0
 
 ### Added

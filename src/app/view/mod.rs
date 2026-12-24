@@ -31,9 +31,13 @@ fn window_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> 
 
     let mut page = column![].width(Length::Fill).height(Length::Fill);
 
-    if !win.fullscreen && shared.config.standard.chrome.toolbar {
-        page = page.push(toolbar::view(win, shared));
-    }
+    // iced matches widget state by position, so a hidden toolbar keeps its slot.
+    // Otherwise the page below moves up one and the filmstrip loses its scroll.
+    page = if !win.fullscreen && shared.config.standard.chrome.toolbar {
+        page.push(toolbar::view(win, shared))
+    } else {
+        page.push(iced::widget::Space::new())
+    };
     page = page.push(stacked);
 
     let base: Element<'_, Message> = if win.context_menu_pos.is_some() {
@@ -67,7 +71,7 @@ mod tests {
     use iced_test::simulator;
 
     use super::*;
-    use crate::app::test_support::{empty_app, into_app};
+    use crate::app::test_support::{empty_app, into_app, scrolled_strip};
 
     #[test]
     fn empty_app_renders_the_drop_prompt() {
@@ -77,5 +81,26 @@ mod tests {
             ui.find("Drop an image here to begin").is_ok(),
             "the empty viewer should show the drop prompt"
         );
+    }
+
+    #[test]
+    fn toggling_the_toolbar_leaves_the_filmstrip_in_place() {
+        let (mut app, _, mut ui) = scrolled_strip();
+        for shown in [false, true] {
+            app.shared.config.standard.chrome.toolbar = shown;
+            assert_eq!(ui.offset(&app), Some(5000.0), "toolbar shown: {shown}");
+        }
+    }
+
+    #[test]
+    fn toggling_other_chrome_leaves_the_filmstrip_in_place() {
+        let (mut app, _, mut ui) = scrolled_strip();
+        for shown in [false, true] {
+            let chrome = &mut app.shared.config.standard.chrome;
+            chrome.slider = shown;
+            chrome.footer = shown;
+            chrome.info = shown;
+            assert_eq!(ui.offset(&app), Some(5000.0), "chrome shown: {shown}");
+        }
     }
 }
