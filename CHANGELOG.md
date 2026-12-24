@@ -5,16 +5,39 @@ Notable changes to scryglass, newest first. The format follows
 
 ## 0.4.0
 
+### Added
+
+- Optional "File Explorer sort order" on Windows follows an open Explorer
+  view of the folder, preferring the view used to open the file when it can
+  be identified. Falls back to the saved manual sort when unavailable.
+  Manual sort controls are disabled while Explorer ordering is active,
+  and the setting syncs across all viewer windows.
+
 ### Changed
 
+- Date and size sorts reuse unchanged file metadata during folder refreshes,
+  reducing filesystem work in large folders. Explicit sorts read fresh
+  metadata.
+- File-open preparation and thumbnail cache cleanup preparation run off
+  the UI thread to keep the window responsive.
+- Video pacing reuses the existing window subscription pass.
 - Rotating a photo is immediate and no longer keeps a second copy in video memory.
+- Release builds bundle FFmpeg 9.1, dav1d 1.5.5, and libheif 1.23.7.
 - The macOS `.dmg` includes an Applications shortcut to drag the app onto.
 - The portable archives include a `data` folder, so settings and thumbnails stay
   with the app. To keep the settings from an earlier portable version, copy your
   `config.toml` into it.
+- Durations in config.toml list their units from largest to smallest and always
+  name one, so `"0s"` rather than `"0"`. Months and years are not accepted.
 
 ### Fixed
 
+- Folder changes preserve the selected sort instead of resetting to name
+  order, and sort changes apply across all open viewer windows.
+- Folder watching begins before the initial scan so changes made while
+  opening a file can be picked up.
+- Windows filesystem notification overflows trigger a full refresh through
+  an updated file-watching dependency.
 - Opening files from Finder works on macOS, by double-click, "Open With", or a drop
   on the Dock icon.
 - A zoomed-in photo no longer shifts by part of a pixel when its window goes to the
@@ -22,6 +45,7 @@ Notable changes to scryglass, newest first. The format follows
 - Images inside a zip open when their names are not stored as Unicode, as older zip
   tools do. They were listed but failed to open.
 - The rotate shortcuts turn videos, playing or paused, and animated images.
+- An image zoomed by hand and then rotated follows the window size again.
 - "Copy image" follows the rotation on screen for images,
   animations, and videos.
 - Videos and their thumbnails display upright when the file stores a rotation,
