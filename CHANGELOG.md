@@ -11,6 +11,8 @@ Notable changes to scryglass, newest first. The format follows
 
 ### Fixed
 
+- Opening files from Finder works on macOS, by double-click, "Open With", or a drop
+  on the Dock icon.
 - A zoomed-in photo no longer shifts by part of a pixel when its window goes to the
   background.
 - Images inside a zip open when their names are not stored as Unicode, as older zip

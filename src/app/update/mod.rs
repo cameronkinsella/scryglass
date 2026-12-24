@@ -156,6 +156,7 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             Task::none()
         }
         Envelope::Forwarded(path) => open_new_window(app, path),
+        Envelope::SystemOpen(paths) => open_from_system(app, paths),
         // A live config edit reparsed cleanly. Ignore one equal to the in-memory
         // config (the app's own save tripping the watcher). Otherwise apply it.
         Envelope::ConfigReloaded(config) => {
@@ -442,6 +443,34 @@ fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
             .chain(iced::window::gain_focus(id)),
         open,
     ])
+}
+
+/// Open files the OS handed to the running app. The first takes over an
+/// untouched empty window, since launching by double-click has already opened
+/// one. The rest get a window each.
+fn open_from_system(app: &mut App, paths: Vec<PathBuf>) -> Task<Envelope> {
+    // A minimized window is passed over: the file would load out of sight.
+    let mut reusable = app
+        .windows
+        .iter()
+        .filter(|(_, win)| {
+            matches!(win.session, super::state::Session::Empty)
+                && win.opening_since.is_none()
+                && !win.minimized
+        })
+        .max_by_key(|(_, win)| win.focused)
+        .map(|(&id, _)| id);
+    let tasks: Vec<_> = paths
+        .into_iter()
+        .map(|path| match reusable.take() {
+            Some(id) => {
+                let open = Message::Open(super::OpenMessage::FileDropped(path));
+                route(app, Envelope::Win(id, open)).chain(iced::window::gain_focus(id))
+            }
+            None => open_new_window(app, Some(path)),
+        })
+        .collect();
+    Task::batch(tasks)
 }
 
 /// Handle a message for one window: auto-dismiss transient UI, then dispatch
@@ -890,6 +919,46 @@ mod tests {
 
         assert_eq!(app.shared.config.standard.display.theme, ThemeChoice::Light);
         assert_eq!(app.shared.config.standard.browsing.prefetch_depth, 7);
+    }
+
+    #[test]
+    fn a_system_open_reuses_an_untouched_empty_window() {
+        let (mut app, id) = into_app(empty_app());
+        let _ = update(&mut app, Envelope::SystemOpen(vec!["a.png".into()]));
+        assert_eq!(app.windows.len(), 1);
+        assert!(app.windows[&id].opening_since.is_some());
+    }
+
+    #[test]
+    fn a_system_open_gives_every_further_file_its_own_window() {
+        let (mut app, _) = into_app(empty_app());
+        let files = vec!["a.png".into(), "b.png".into(), "c.png".into()];
+        let _ = update(&mut app, Envelope::SystemOpen(files));
+        assert_eq!(app.windows.len(), 3);
+        assert!(app.windows.values().all(|w| w.opening_since.is_some()));
+    }
+
+    #[test]
+    fn a_system_open_leaves_busy_windows_alone() {
+        // One window shows an image, one is still opening a file, and one sits
+        // empty in the Dock, where the opened file would go unseen.
+        let (mut app, viewing) = into_app(viewing_app(&["a.png"], 0));
+        let mut opening = empty_app().window;
+        let started = iced::time::Instant::now();
+        opening.opening_since = Some(started);
+        let opening_id = opening.id;
+        let mut minimized = empty_app().window;
+        minimized.minimized = true;
+        let minimized_id = minimized.id;
+        app.windows.insert(opening_id, opening);
+        app.windows.insert(minimized_id, minimized);
+
+        let _ = update(&mut app, Envelope::SystemOpen(vec!["b.png".into()]));
+
+        assert_eq!(app.windows.len(), 4);
+        assert!(app.windows[&viewing].opening_since.is_none());
+        assert_eq!(app.windows[&opening_id].opening_since, Some(started));
+        assert!(app.windows[&minimized_id].opening_since.is_none());
     }
 
     #[test]

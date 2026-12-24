@@ -1,9 +1,8 @@
 //! Single-instance coordination over a per-user local socket (a named pipe on
 //! Windows, a Unix-domain / namespaced socket elsewhere). A second launch hands
 //! its file argument to the running process and exits, so every file opens as a
-//! new window under one process. Limitation: only the argv path is forwarded.
-//! macOS delivers a Finder open into a running app as an Apple Event, unseen by
-//! iced/winit 0.14, so until a handler exists only CLI and `open -a` work there.
+//! new window under one process. Only the argv path is forwarded. Finder opens
+//! on macOS arrive as Apple Events instead, see `platform::macos_open`.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -80,6 +79,17 @@ pub enum Role {
     Forwarded,
 }
 
+/// Whether this launch may still be sent files by Finder: the bundled app,
+/// started with no path. Those files reach only this process and only once its
+/// event loop runs, so handing off and exiting would lose them.
+#[cfg(any(target_os = "macos", test))]
+fn awaits_finder_open(initial_path: Option<&Path>, exe: &Path) -> bool {
+    initial_path.is_none()
+        && exe
+            .parent()
+            .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
+}
+
 /// Forward the launch path to a running instance, or claim the role of primary.
 /// On the primary, spawns the accept loop that feeds forwarded paths through.
 pub fn establish(initial_path: Option<&Path>) -> Role {
@@ -91,6 +101,11 @@ pub fn establish(initial_path: Option<&Path>) -> Role {
         .map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
         .map(|p| encode_path(&p))
         .unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let may_forward =
+        !std::env::current_exe().is_ok_and(|exe| awaits_finder_open(initial_path, &exe));
+    #[cfg(not(target_os = "macos"))]
+    let may_forward = true;
     let mut attempts = 0;
     loop {
         // Cap the handoff dance so a socket that stays claimed but keeps
@@ -103,7 +118,7 @@ pub fn establish(initial_path: Option<&Path>) -> Role {
         // A running instance answers the socket: hand it the path and exit.
         // The write failing (the listener died between accept and read) falls
         // through to claim primary rather than dropping the open.
-        if try_forward(&name, payload.clone()) {
+        if may_forward && try_forward(&name, payload.clone()) {
             return Role::Forwarded;
         }
 
@@ -231,6 +246,16 @@ mod tests {
         let path = Path::new("aria/más allá 🦀 .png");
         assert_eq!(decode_path(&encode_path(path)), path);
         assert!(encode_path(Path::new("")).is_empty());
+    }
+
+    #[test]
+    fn only_a_bare_bundle_launch_awaits_a_finder_open() {
+        let bundled = Path::new("/Applications/scryglass.app/Contents/MacOS/scryglass");
+        let bare = Path::new("/Users/me/.cargo/bin/scryglass");
+        assert!(awaits_finder_open(None, bundled));
+        // A path argument is all the launch has to say, so it can hand off.
+        assert!(!awaits_finder_open(Some(Path::new("a.png")), bundled));
+        assert!(!awaits_finder_open(None, bare));
     }
 
     #[test]

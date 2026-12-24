@@ -101,6 +101,12 @@ winreg = "0.56"
 # Name-sort fallback where StrCmpLogicalW isn't available.
 natord = "1.0.9"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Receives files opened from Finder, which neither winit nor iced surfaces.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSAppleEventDescriptor", "NSAppleEventManager", "NSNotification", "NSString", "NSURL", "objc2-core-services"] }
+
 [target.'cfg(windows)'.build-dependencies]
 # Embeds the icon and version info into the exe.
 winresource = "0.1"

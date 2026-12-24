@@ -39,6 +39,10 @@ pub fn subscription(app: &App) -> Subscription<Envelope> {
         config_watch(),
     ];
 
+    // Files opened from Finder.
+    #[cfg(target_os = "macos")]
+    subs.push(Subscription::run(system_open_stream));
+
     let mut drives_video = false;
     let minimized_video_pause = app.shared.config.advanced.resource.minimized.video.pause;
     for (&id, win) in &app.windows {
@@ -80,6 +84,24 @@ fn forward_stream() -> impl Stream<Item = Envelope> {
                 }
             }
             // Not the primary instance (or already taken): nothing to forward.
+            std::future::pending::<()>().await;
+        },
+    )
+}
+
+/// The files Finder hands this process, one message per open.
+#[cfg(target_os = "macos")]
+fn system_open_stream() -> impl Stream<Item = Envelope> {
+    iced::stream::channel(
+        4,
+        |mut output: iced::futures::channel::mpsc::Sender<Envelope>| async move {
+            if let Some(mut rx) = crate::platform::macos_open::take_opens() {
+                while let Some(paths) = rx.recv().await {
+                    if output.send(Envelope::SystemOpen(paths)).await.is_err() {
+                        return;
+                    }
+                }
+            }
             std::future::pending::<()>().await;
         },
     )

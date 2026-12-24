@@ -39,6 +39,9 @@ pub enum Envelope {
     /// A later launch forwarded a new window to open: a file path, or None for
     /// a bare relaunch (an empty window).
     Forwarded(Option<std::path::PathBuf>),
+    /// The OS asked the running app to open these files (Finder on macOS).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    SystemOpen(Vec<std::path::PathBuf>),
     /// The watched config file changed and reparsed to a new, valid config
     /// (boxed to keep the envelope small).
     ConfigReloaded(Box<crate::config::AppConfig>),

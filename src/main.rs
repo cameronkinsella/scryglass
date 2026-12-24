@@ -47,6 +47,10 @@ fn main() -> anyhow::Result<()> {
     apply_present_mode();
 
     let boot = move || {
+        // Boot runs once winit owns the application and before its event loop
+        // starts, the only gap iced leaves to hook the launch.
+        #[cfg(target_os = "macos")]
+        platform::macos_open::install();
         app::boot(
             initial_path.clone(),
             #[cfg(windows)]

@@ -4,6 +4,8 @@ use std::path::Path;
 
 #[cfg(windows)]
 pub mod explorer_sort;
+#[cfg(target_os = "macos")]
+pub mod macos_open;
 mod present_probe;
 mod shell;
 
