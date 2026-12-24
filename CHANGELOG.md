@@ -9,6 +9,9 @@ Notable changes to scryglass, newest first. The format follows
 
 - Rotating a photo is immediate and no longer keeps a second copy in video memory.
 - The macOS `.dmg` includes an Applications shortcut to drag the app onto.
+- The portable archives include a `data` folder, so settings and thumbnails stay
+  with the app. To keep the settings from an earlier portable version, copy your
+  `config.toml` into it.
 
 ### Fixed
 

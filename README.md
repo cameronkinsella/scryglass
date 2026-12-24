@@ -24,8 +24,8 @@ Every release ships two downloads per platform, both with all features
 
 - An OS application: a Windows installer (`-setup.exe`), a Linux
   `AppImage`, or a macOS `.dmg`.
-- A slim archive holding just the binary: a `.zip` on Windows, a
-  `.tar.gz` on Linux and macOS. This is what `cargo binstall` fetches.
+- A portable archive: a `.zip` on Windows, a `.tar.gz` on Linux and macOS.
+  `cargo binstall` fetches this too, but installs only the binary.
 
 The macOS app is unsigned, so Gatekeeper blocks the first launch. Either
 right-click the app and pick **Open** (macOS 14 and earlier), or open
@@ -38,8 +38,13 @@ xattr -dr com.apple.quarantine /Applications/scryglass.app
 ```
 
 The `.dmg` is the cleanest macOS install (drag the app onto the
-Applications shortcut beside it before launching). The slim `.tar.gz`
+Applications shortcut beside it before launching). The portable `.tar.gz`
 suits `cargo binstall` and scripting.
+
+The portable archive keeps its settings and thumbnails in the `data` folder
+beside the binary. To carry them over to a new version, copy your old `data`
+folder into the new one. Delete the folder to use the per-user locations
+listed under [Uninstall](#uninstall) instead.
 
 To make scryglass your default viewer on Windows, install it (the
 installer puts it at a stable path), then turn on file associations in
@@ -55,10 +60,12 @@ How you remove scryglass depends on how it was installed:
   Settings > Apps. It offers to also delete your settings and thumbnail
   cache. Choose No to keep them for a reinstall.
 - **macOS**: drag `scryglass.app` to the Trash.
-- **Linux AppImage** or a **portable archive**: delete the file or folder.
+- **Linux AppImage**: delete the file.
+- **Portable archive**: delete the folder. Your settings and thumbnails are in
+  its `data` folder, so they go with it.
 
-Apart from the Windows installer's prompt, removal leaves your data in the
-standard per-user locations, all safe to delete by hand:
+Otherwise, apart from the Windows installer's prompt, removal leaves your data
+in the standard per-user locations, all safe to delete by hand:
 
 | Data                      | Windows                    | Linux                 | macOS                                    |
 |---------------------------|----------------------------|-----------------------|------------------------------------------|
