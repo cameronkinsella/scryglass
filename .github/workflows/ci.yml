@@ -81,6 +81,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The shader-common check compares with the last release tag.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install system dependencies
@@ -92,3 +95,12 @@ jobs:
       - name: Dry-run the shader-common publish
         working-directory: shaders/common
         run: cargo publish --dry-run --locked
+      # publish.yml skips a version crates.io already has, so a change without
+      # a version bump would never be published.
+      - name: Check shader-common was bumped if it changed
+        working-directory: shaders/common
+        run: |
+          tag=$(git describe --tags --abbrev=0)
+          git diff --quiet "$tag" -- src Cargo.toml ||
+            ! git diff --quiet -G'^version = ' "$tag" -- Cargo.toml ||
+            { echo "::error::shaders/common changed since $tag, bump its version"; exit 1; }
