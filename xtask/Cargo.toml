@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-cargo_metadata = "0.19"
+cargo_metadata = "0.23.1"
 flate2 = "1"
 plist = "1"
 tar = "0.4"

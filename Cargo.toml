@@ -36,13 +36,13 @@ iced_runtime = "0.14"
 anyhow = "1"
 thiserror = "2"
 gif = "0.14"
-rfd = "0.17"
+rfd = "0.18.0"
 open = "5"
 arboard = "3"
 iced_fonts = { version = "0.3", features = ["bootstrap"] }
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.1.2"
-dirs = "6.0.0"
+dirs = "7.0.0"
 # Watch the open folder so external file adds/removes stay reflected.
 notify = "9.0.1"
 tokio = { version = "1.52.3", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
@@ -64,18 +64,18 @@ kamadak-exif = "0.6.1"
 zip = "9.10.1"
 tar = "0.4.46"
 flate2 = "1.1.9"
-sevenz-rust2 = "0.21.0"
+sevenz-rust2 = "0.30.0"
 # The maintained fork of unrar.rs, aliased so call sites stay `unrar::`.
 unrar = { package = "unrar-ng", version = "0.7.7", optional = true }
 jxl-oxide = { version = "0.12.6", optional = true }
 resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
-rawler = { version = "0.7.2", optional = true }
+rawler = { version = "0.8.0", optional = true }
 # v1_17 API level: oldest supported libheif, so the same code builds
 # against Ubuntu's packaged 1.17 and vcpkg's current release alike.
-libheif-rs = { version = "2.7.0", default-features = false, features = ["v1_17"], optional = true }
+libheif-rs = { version = "3.1.0", default-features = false, features = ["v1_17"], optional = true }
 trash = "5.2.6"
-rodio = { version = "0.22", default-features = false, features = ["playback"], optional = true }
-ffmpeg-next = { version = "8", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"], optional = true }
+rodio = { version = "0.23.0", default-features = false, features = ["playback"], optional = true }
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"], optional = true }
 # Enable wgpu's SPIR-V frontend (custom shaders).
 # Pinned to match iced's wgpu version.
 wgpu = { version = "27", features = ["spirv"] }
