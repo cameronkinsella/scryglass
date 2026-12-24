@@ -532,7 +532,9 @@ impl<'de> Deserialize<'de> for RamBudget {
 /// which [`RamBudget::resolve`] treats as no limit.
 pub fn total_system_ram() -> u64 {
     static TOTAL: LazyLock<u64> = LazyLock::new(|| {
-        let mut system = sysinfo::System::new();
+        let Ok(mut system) = sysinfo::System::new() else {
+            return 0;
+        };
         system.refresh_memory();
         system.total_memory()
     });
