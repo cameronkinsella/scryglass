@@ -269,7 +269,7 @@ pub(crate) fn open_viewer(
     let window_id = win.id;
     let depth = shared.config.standard.browsing.prefetch_depth;
     let prefetch_vram = shared.config.advanced.resource.prefetch_vram;
-    let window_w = win.window_size.width;
+    let window_w = win.strip_width();
     let view = win.viewport_size;
     let show_filmstrip = shared.config.standard.chrome.filmstrip;
     let pipeline = shared.pipeline.clone();
@@ -635,7 +635,7 @@ pub(crate) fn scrub_to(
     let window_id = win.id;
     let zoom_mode = shared.config.standard.display.zoom_mode;
     let viewport = win.viewport_size;
-    let window_w = win.window_size.width;
+    let window_w = win.strip_width();
     let show_filmstrip = shared.config.standard.chrome.filmstrip;
     let pipeline = shared.pipeline.clone();
     let Some(viewer) = win.viewer_mut() else {
@@ -736,7 +736,7 @@ pub(crate) fn complete_navigation(
     let prefetch_vram = shared.config.advanced.resource.prefetch_vram;
     let zoom_mode = shared.config.standard.display.zoom_mode;
     let viewport = win.viewport_size;
-    let window_w = win.window_size.width;
+    let window_w = win.strip_width();
     let show_filmstrip = shared.config.standard.chrome.filmstrip;
     let video_volume = shared.config.standard.video.volume;
     let video_muted = shared.config.standard.video.muted;

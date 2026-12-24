@@ -152,11 +152,13 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
                 // Fullscreen is independent of maximize: exiting returns to the
                 // windowed mode, then re-maximizes if it was maximized beneath.
                 let exit = iced::window::set_mode(win.id, iced::window::Mode::Windowed);
-                if win.maximized {
+                let exit = if win.maximized {
                     exit.chain(iced::window::maximize(win.id, true))
                 } else {
                     exit
-                }
+                };
+                // First, so the resizes that follow shift a strip already in place.
+                crate::components::filmstrip::restore(win, shared).chain(exit)
             }
         }
         Message::Escape => {
@@ -759,6 +761,55 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleFullscreen);
         assert!(app.window.fullscreen);
         assert_eq!(app.window.viewport_size, app.window.window_size);
+    }
+
+    /// Toggle fullscreen as the user would, with the resize it causes, then
+    /// lay the window out and apply any scroll it asked for.
+    fn toggle_fullscreen(
+        app: &mut crate::app::App,
+        id: iced::window::Id,
+        ui: &mut crate::app::test_support::StripUi,
+        width: f32,
+    ) {
+        let win = app.windows.get_mut(&id).unwrap();
+        let task = update(win, &mut app.shared, Message::ToggleFullscreen);
+        ui.offset(app);
+        ui.run(app, task);
+        let win = app.windows.get_mut(&id).unwrap();
+        let _ = crate::app::update::window::update(
+            win,
+            &mut app.shared,
+            crate::app::update::window::Message::Resized(iced::Size::new(width, 600.0)),
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_fullscreen_puts_the_filmstrip_back() {
+        let (mut app, id, mut ui) = crate::app::test_support::scrolled_strip();
+        let viewer = app.windows.get_mut(&id).unwrap().viewer_mut().unwrap();
+        viewer.filmstrip_width = 800.0;
+        toggle_fullscreen(&mut app, id, &mut ui, 1920.0);
+        assert_eq!(ui.offset(&app), None);
+        toggle_fullscreen(&mut app, id, &mut ui, 800.0);
+        // The current image is far off screen here, so this is where the user
+        // scrolled to and not a recentring.
+        assert_eq!(ui.offset(&app), Some(5000.0));
+    }
+
+    #[tokio::test]
+    async fn the_filmstrip_follows_a_move_made_in_fullscreen() {
+        let (mut app, id, mut ui) = crate::app::test_support::scrolled_strip();
+        let viewer = app.windows.get_mut(&id).unwrap().viewer_mut().unwrap();
+        viewer.filmstrip_width = 800.0;
+        toggle_fullscreen(&mut app, id, &mut ui, 1920.0);
+        let win = app.windows.get_mut(&id).unwrap();
+        let _ = crate::app::update::complete_navigation(win, &mut app.shared, 700, false);
+        toggle_fullscreen(&mut app, id, &mut ui, 800.0);
+        // Placed for the 800 px window, not the wider fullscreen it left.
+        let offset = ui.offset(&app).unwrap();
+        assert!(crate::components::filmstrip::cursor_on_screen(
+            offset, 700, 800.0
+        ));
     }
 
     // The overlay-dismissal priority chain (modal, zoom slider, help, menus)

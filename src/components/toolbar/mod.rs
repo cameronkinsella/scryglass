@@ -156,7 +156,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             // Showing the strip mid-session: position it on the cursor, as
             // opening the directory with the strip already on would.
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let id = win.id;
             let Some(viewer) = win.viewer_mut() else {
                 return saved;

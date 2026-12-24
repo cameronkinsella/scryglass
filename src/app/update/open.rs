@@ -268,7 +268,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::DirectoryRescanned(dir, files) => {
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let Some(files) = files else {
                 return Task::none();
             };

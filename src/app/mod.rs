@@ -237,6 +237,18 @@ impl Window {
             Session::Empty => None,
         }
     }
+
+    /// The width the filmstrip is laid out to. Fullscreen hides the strip, so
+    /// there it is the width the strip returns to, not the screen's.
+    pub(crate) fn strip_width(&self) -> f32 {
+        if !self.fullscreen {
+            return self.window_size.width;
+        }
+        match self.viewer() {
+            Some(viewer) if viewer.filmstrip_width != 0.0 => viewer.filmstrip_width,
+            _ => self.restored_size.width,
+        }
+    }
 }
 
 /// A blocking dialog over the viewer.

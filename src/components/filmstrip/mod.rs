@@ -46,7 +46,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::Scrolled(x) => {
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let show = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
@@ -81,7 +81,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::SettleCheck => {
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let show = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
@@ -125,6 +125,20 @@ pub(crate) fn scroll_strip(
         filmstrip_id(window_id),
         iced::widget::scrollable::AbsoluteOffset { x: offset, y: 0.0 },
     )
+}
+
+/// Scroll a strip that is back on screen to where the model has it. Hiding the
+/// strip drops the widget, and its scroll position with it.
+pub(crate) fn restore(win: &mut Window, shared: &Shared) -> Task<AppMessage> {
+    if !shared.config.standard.chrome.filmstrip {
+        return Task::none();
+    }
+    let id = win.id;
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
+    let offset = viewer.filmstrip_scroll_x;
+    scroll_strip(viewer, id, offset)
 }
 
 /// A one-shot task that fires a settle check after `delay`. Lazy so it never

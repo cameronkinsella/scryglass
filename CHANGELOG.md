@@ -9,6 +9,7 @@ Notable changes to scryglass, newest first. The format follows
 
 - Showing or hiding the toolbar no longer sends the filmstrip back to the start
   of the folder.
+- The filmstrip keeps its place after leaving fullscreen.
 
 ## 0.4.0
 

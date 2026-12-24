@@ -386,7 +386,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         } => {
             let zoom_mode = shared.config.standard.display.zoom_mode;
             let viewport = win.viewport_size;
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let show_filmstrip = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
@@ -512,7 +512,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
         Message::Resorted(files) => {
             let window_id = win.id;
-            let window_w = win.window_size.width;
+            let window_w = win.strip_width();
             let show_filmstrip = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
