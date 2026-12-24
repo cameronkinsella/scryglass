@@ -127,6 +127,18 @@ pub(crate) fn scroll_strip(
     )
 }
 
+/// Position a strip shown mid-session on the cursor, as opening the directory
+/// with the strip already on would.
+pub(crate) fn show_at_cursor(win: &mut Window) -> Task<AppMessage> {
+    let width = win.strip_width();
+    let id = win.id;
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
+    let offset = open_offset(viewer.nav.cursor(), width, viewer.nav.len());
+    scroll_strip(viewer, id, offset)
+}
+
 /// Scroll a strip that is back on screen to where the model has it. Hiding the
 /// strip drops the widget, and its scroll position with it.
 pub(crate) fn restore(win: &mut Window, shared: &Shared) -> Task<AppMessage> {

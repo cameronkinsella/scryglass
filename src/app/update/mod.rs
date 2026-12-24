@@ -94,6 +94,7 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             // Config reloads are handled separately by apply_config.
             let sort_before = matches!(&message, Message::Toolbar(_))
                 .then(|| app.shared.config.standard.display.clone());
+            let strip_before = app.shared.config.standard.chrome.filmstrip;
             let task = dispatch(win, &mut app.shared, message);
             // Remeasure the image area when an image lands on screen or a chrome toggle
             // moves the viewport without a resize. Not during a resize: the calibrated
@@ -116,6 +117,20 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
                             other_id,
                             fire_resort_if_changed(other, &app.shared, &before),
                         ));
+                    }
+                }
+                Task::batch(tasks)
+            } else {
+                wrapped
+            };
+            // The strip setting is shared, so showing it here brings it back in
+            // the other windows too, each at its own cursor.
+            let wrapped = if !strip_before && app.shared.config.standard.chrome.filmstrip {
+                let mut tasks = vec![wrapped];
+                for (&other_id, other) in app.windows.iter_mut() {
+                    if other_id != id {
+                        let scroll = crate::components::filmstrip::show_at_cursor(other);
+                        tasks.push(Envelope::wrap(other_id, scroll));
                     }
                 }
                 Task::batch(tasks)
@@ -195,6 +210,8 @@ fn sorting_changed(a: &crate::config::DisplayConfig, b: &crate::config::DisplayC
 fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
     let sort_before = app.shared.config.standard.display.clone();
     let sort_changed = sorting_changed(&sort_before, &config.standard.display);
+    let strip_shown =
+        !app.shared.config.standard.chrome.filmstrip && config.standard.chrome.filmstrip;
     adopt_runtime_config(&app.shared.pipeline, &config);
     app.shared.config = config;
     let mut tasks = Vec::new();
@@ -208,6 +225,10 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
         super::recalc_viewport(win, &app.shared);
         // A chrome or zoom-mode change moves the placement, like a resize.
         tasks.push(Envelope::wrap(*id, settle_tiles(win)));
+        if strip_shown {
+            let scroll = crate::components::filmstrip::show_at_cursor(win);
+            tasks.push(Envelope::wrap(*id, scroll));
+        }
     }
     Task::batch(tasks)
 }
@@ -905,6 +926,57 @@ mod tests {
         assert!(matches!(win.session, crate::app::state::Session::Empty));
         // No path to load, so it shows the drop prompt, not the opening spinner.
         assert!(win.opening_since.is_none());
+    }
+
+    /// Two windows on file 500 of 1000 with the shared strip hidden and both
+    /// models at the start, returning the ids of each.
+    fn two_windows_without_a_strip() -> (App, iced::window::Id, iced::window::Id) {
+        let names: Vec<String> = (0..1000).map(|i| format!("{i:04}.png")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (mut app, first) = into_app(viewing_app(&refs, 500));
+        let second = viewing_app(&refs, 500).window;
+        let second_id = second.id;
+        app.windows.insert(second_id, second);
+        app.shared.config.standard.chrome.filmstrip = false;
+        (app, first, second_id)
+    }
+
+    fn strip_offsets(app: &App, ids: [iced::window::Id; 2]) -> [f32; 2] {
+        ids.map(|id| app.windows[&id].viewer().unwrap().filmstrip_scroll_x)
+    }
+
+    #[tokio::test]
+    async fn showing_the_filmstrip_positions_it_in_every_window() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        let expected = crate::components::filmstrip::open_offset(500, 800.0, 1000);
+        assert!(expected > 0.0);
+        let toggle = Message::Toolbar(crate::components::toolbar::Message::ToggleFilmstrip);
+        let _ = route(&mut app, Envelope::Win(first, toggle));
+        assert_eq!(strip_offsets(&app, [first, second]), [expected; 2]);
+    }
+
+    #[tokio::test]
+    async fn a_config_reload_that_shows_the_filmstrip_positions_it() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        let expected = crate::components::filmstrip::open_offset(500, 800.0, 1000);
+        let mut config = app.shared.config.clone();
+        config.standard.chrome.filmstrip = true;
+        let _ = route(&mut app, Envelope::ConfigReloaded(Box::new(config)));
+        assert_eq!(strip_offsets(&app, [first, second]), [expected; 2]);
+    }
+
+    #[tokio::test]
+    async fn a_config_reload_leaves_a_visible_filmstrip_alone() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        app.shared.config.standard.chrome.filmstrip = true;
+        for id in [first, second] {
+            let win = app.windows.get_mut(&id).unwrap();
+            win.viewer_mut().unwrap().filmstrip_scroll_x = 5000.0;
+        }
+        let mut config = app.shared.config.clone();
+        config.standard.chrome.footer = !config.standard.chrome.footer;
+        let _ = route(&mut app, Envelope::ConfigReloaded(Box::new(config)));
+        assert_eq!(strip_offsets(&app, [first, second]), [5000.0; 2]);
     }
 
     #[test]

@@ -10,6 +10,8 @@ Notable changes to scryglass, newest first. The format follows
 - Showing or hiding the toolbar no longer sends the filmstrip back to the start
   of the folder.
 - The filmstrip keeps its place after leaving fullscreen.
+- Showing the filmstrip centers it on the current image in every open window, not
+  only the one it was shown from.
 
 ## 0.4.0
 

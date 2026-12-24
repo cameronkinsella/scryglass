@@ -154,19 +154,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             if !shared.config.standard.chrome.filmstrip {
                 return saved;
             }
-            // Showing the strip mid-session: position it on the cursor, as
-            // opening the directory with the strip already on would.
-            let window_w = win.strip_width();
-            let id = win.id;
-            let Some(viewer) = win.viewer_mut() else {
-                return saved;
-            };
-            let offset = crate::components::filmstrip::open_offset(
-                viewer.nav.cursor(),
-                window_w,
-                viewer.nav.len(),
-            );
-            let scroll = crate::components::filmstrip::scroll_strip(viewer, id, offset);
+            // The other windows follow in the app-level update.
+            let scroll = crate::components::filmstrip::show_at_cursor(win);
             Task::batch([saved, scroll])
         }
         Message::ToggleSlider => {
