@@ -15,6 +15,9 @@ fn main() {
         res.set_icon("assets/icon.ico");
         res.set("ProductName", "scryglass");
         res.set("FileDescription", "scryglass image viewer");
+        // Explorer has been seen leaving an app with no company out of its
+        // "Open with" menu, though the app is registered and recommended.
+        res.set("CompanyName", "Cameron Kinsella");
         if let Err(e) = res.compile() {
             println!("cargo:warning=resource embedding failed: {e}");
         }
