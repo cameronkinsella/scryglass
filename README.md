@@ -50,7 +50,8 @@ To make scryglass your default viewer on Windows, install it (the
 installer puts it at a stable path), then turn on file associations in
 its Settings and pick it under Settings > Apps > Default apps. This
 registers every supported image, video, and comic format for the
-current user, no admin needed.
+current user, no admin needed, and adds scryglass to the "Open with"
+menu for those files.
 
 ## Uninstall
 

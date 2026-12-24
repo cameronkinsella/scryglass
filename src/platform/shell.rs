@@ -92,9 +92,43 @@ pub fn association_groups() -> Vec<(&'static str, &'static str, Vec<&'static str
     groups
 }
 
+/// The per-user key listing a file type's "Open with" apps, paired with the
+/// ProgID to add to it, for every supported format. The ProgID is the name of
+/// an empty value, and the key is shared with every other app that opens the
+/// type.
+/// <https://learn.microsoft.com/en-us/windows/win32/shell/how-to-include-an-application-on-the-open-with-dialog-box>
+#[cfg(any(target_os = "windows", test))]
+fn open_with_entries() -> Vec<(String, &'static str)> {
+    association_groups()
+        .into_iter()
+        .flat_map(|(progid, _, extensions)| {
+            extensions.into_iter().map(move |ext| {
+                let key = format!(r"Software\Classes\.{ext}\OpenWithProgids");
+                (key, progid)
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_supported_format_gets_an_open_with_entry() {
+        let entries = open_with_entries();
+        let has = |key: &str, progid| entries.iter().any(|(k, p)| k == key && *p == progid);
+        assert!(has(
+            r"Software\Classes\.png\OpenWithProgids",
+            "scryglass.image"
+        ));
+        assert!(has(
+            r"Software\Classes\.cbz\OpenWithProgids",
+            "scryglass.comic"
+        ));
+        let supported: usize = association_groups().iter().map(|(_, _, e)| e.len()).sum();
+        assert_eq!(entries.len(), supported);
+    }
 
     #[test]
     fn association_groups_cover_core_formats() {
@@ -142,9 +176,9 @@ mod windows {
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
 
-    /// HKCU paths owned by the registration. Everything written lives
-    /// under these, so unregistration is two subtree deletes plus one
-    /// value.
+    /// HKCU paths owned by the registration. The ProgID keys are ours too.
+    /// `REGISTERED_APPS` and the "Open with" keys are shared with other apps,
+    /// so unregistration deletes only our own values there.
     const CAPABILITIES: &str = r"Software\scryglass\Capabilities";
     const APP_ROOT: &str = r"Software\scryglass";
     const REGISTERED_APPS: &str = r"Software\RegisteredApplications";
@@ -181,6 +215,15 @@ mod windows {
             &"A lightweight, blazing-fast image viewer",
         )?;
 
+        // The capabilities only offer the app as a default. The "Open with"
+        // menu reads its own list for each file type.
+        for (path, progid) in super::open_with_entries() {
+            let (key, _) = hkcu
+                .create_subkey(&path)
+                .with_context(|| format!("opening {path}"))?;
+            key.set_value(progid, &"")?;
+        }
+
         let (registered, _) = hkcu.create_subkey(REGISTERED_APPS)?;
         registered.set_value("scryglass", &CAPABILITIES)?;
 
@@ -188,11 +231,19 @@ mod windows {
         Ok(())
     }
 
+    /// True only when nothing is missing, so a registration made before a
+    /// format or the "Open with" entries were added is offered again.
     pub fn file_associations_registered() -> bool {
-        RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey(REGISTERED_APPS)
-            .and_then(|key| key.get_value::<String, _>("scryglass"))
-            .is_ok()
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let has_value = |path: &str, name: &str| {
+            hkcu.open_subkey(path)
+                .and_then(|key| key.get_raw_value(name))
+                .is_ok()
+        };
+        has_value(REGISTERED_APPS, "scryglass")
+            && super::open_with_entries()
+                .iter()
+                .all(|(path, progid)| has_value(path, progid))
     }
 
     pub fn unregister_file_associations() -> anyhow::Result<()> {
@@ -202,6 +253,11 @@ mod windows {
             hkcu.open_subkey_with_flags(REGISTERED_APPS, winreg::enums::KEY_SET_VALUE)
         {
             let _ = registered.delete_value("scryglass");
+        }
+        for (path, progid) in super::open_with_entries() {
+            if let Ok(key) = hkcu.open_subkey_with_flags(&path, winreg::enums::KEY_SET_VALUE) {
+                let _ = key.delete_value(progid);
+            }
         }
         let _ = hkcu.delete_subkey_all(APP_ROOT);
         for (progid, _, _) in super::association_groups() {
