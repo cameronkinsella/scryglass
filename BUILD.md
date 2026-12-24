@@ -136,7 +136,7 @@ Build:
 ```
 & "$env:VCPKG_ROOT\vcpkg.exe" install `
   ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d]:x64-windows-static-md `
-  libheif[core]:x64-windows-static-md `
+  libheif[core,libde265]:x64-windows-static-md `
   --overlay-triplets="$PWD\.github\vcpkg-triplets"
 $env:FFMPEG_DIR = "$env:VCPKG_ROOT\installed\x64-windows-static-md"
 $env:LIBCLANG_PATH = "C:\Program Files\LLVM\bin"
@@ -161,7 +161,7 @@ Build:
 ```
 "$VCPKG_ROOT/vcpkg" install \
   'ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d]:x64-linux' \
-  'libheif[core]:x64-linux' \
+  'libheif[core,libde265]:x64-linux' \
   --overlay-triplets="$(pwd)/.github/vcpkg-triplets"
 export MEDIA_PREFIX="$VCPKG_ROOT/installed/x64-linux"
 export PKG_CONFIG_PATH="$MEDIA_PREFIX/lib/pkgconfig"
@@ -186,7 +186,7 @@ Apple Silicon:
 ```
 "$VCPKG_ROOT/vcpkg" install \
   'ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d]:arm64-osx' \
-  'libheif[core]:arm64-osx' \
+  'libheif[core,libde265]:arm64-osx' \
   --overlay-triplets="$(pwd)/.github/vcpkg-triplets"
 export MEDIA_PREFIX="$VCPKG_ROOT/installed/arm64-osx"
 export PKG_CONFIG_PATH="$MEDIA_PREFIX/lib/pkgconfig"
@@ -202,7 +202,7 @@ Intel:
 brew install nasm
 "$VCPKG_ROOT/vcpkg" install \
   'ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d]:x64-osx' \
-  'libheif[core]:x64-osx' \
+  'libheif[core,libde265]:x64-osx' \
   --overlay-triplets="$(pwd)/.github/vcpkg-triplets"
 export MEDIA_PREFIX="$VCPKG_ROOT/installed/x64-osx"
 export PKG_CONFIG_PATH="$MEDIA_PREFIX/lib/pkgconfig"

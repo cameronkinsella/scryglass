@@ -17,11 +17,12 @@ vcpkg with the exact configuration pinned in
   Source for the exact version is available through the pinned vcpkg
   revision, and the relinking terms of the LGPL are satisfied by this
   application being open source under MIT.
-- **libheif**: LGPL-3.0-or-later. Built with the `core` feature set only.
+- **libheif**: LGPL-3.0-or-later. Built with only the `core` and
+  `libde265` features.
 - **libde265** (HEVC decoding for HEIF): LGPL-3.0-or-later. Decode only.
   The x265 encoder is not present in distributed binaries.
 - **dav1d** (AV1 decoding for AVIF stills and AV1 video, linked into
-  FFmpeg): BSD-2-Clause.
+  FFmpeg): BSD-2-Clause and ISC.
 - **UnRAR** (RAR extraction, vendored by the `unrar-ng` crate): freeware
   license, reproduced verbatim below as its terms require.
 

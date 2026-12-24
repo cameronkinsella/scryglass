@@ -11,10 +11,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # Pin vcpkg so FFmpeg and libheif versions only change deliberately.
-  VCPKG_COMMIT: 06a7fdd564234908731c59ac46a624f808e87b1c
+  VCPKG_COMMIT: 989f06315183e19eab89fec6727d81442cc5a413
   # Core LGPL FFmpeg with dav1d for AV1, plus decode-only libheif.
-  # No x265, no GPL anywhere (dav1d is BSD-2).
-  VCPKG_PACKAGES: ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d] libheif[core]
+  # No x265, no GPL anywhere (dav1d is BSD-2). libde265 is optional in
+  # vcpkg, and without it HEIC files fail to open.
+  VCPKG_PACKAGES: ffmpeg[core,avcodec,avformat,swscale,swresample,dav1d] libheif[core,libde265]
 
 jobs:
   build:
@@ -98,7 +99,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ${{ github.workspace }}/vcpkg/installed
-          key: vcpkg-installed-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('.github/vcpkg-triplets/**') }}-v1
+          key: vcpkg-installed-${{ matrix.triplet }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('.github/vcpkg-triplets/**') }}-v2
 
       - name: Build static media libraries
         if: steps.media-cache.outputs.cache-hit != 'true'
