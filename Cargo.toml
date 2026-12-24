@@ -68,7 +68,7 @@ sevenz-rust2 = "0.21.0"
 # The maintained fork of unrar.rs, aliased so call sites stay `unrar::`.
 unrar = { package = "unrar-ng", version = "0.7.7", optional = true }
 jxl-oxide = { version = "0.12.6", optional = true }
-resvg = { version = "0.47.0", default-features = false, features = ["text"], optional = true }
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "memmap-fonts"], optional = true }
 rawler = { version = "0.7.2", optional = true }
 # v1_17 API level: oldest supported libheif, so the same code builds
 # against Ubuntu's packaged 1.17 and vcpkg's current release alike.

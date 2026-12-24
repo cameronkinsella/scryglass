@@ -3,7 +3,7 @@
 //! and `original_size` is the rendered size, so 100% zoom shows the raster
 //! as produced.
 
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 use resvg::{tiny_skia, usvg};
 
@@ -15,12 +15,8 @@ use crate::media::{DecodedMedia, MediaError};
 /// higher. SVGs stay crisp through the GPU upscale at viewing sizes.
 const MAX_RASTER: u32 = 2048;
 
-/// System fonts load once (text elements need them), costs ~100ms on first use.
-static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-    let mut db = usvg::fontdb::Database::new();
-    db.load_system_fonts();
-    Arc::new(db)
-});
+/// System fonts load once, when the first text element needs them (~100ms).
+static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolver::system);
 
 pub struct Svg;
 
@@ -34,11 +30,11 @@ impl ImageFormat for Svg {
     }
 
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError> {
-        let tree_opts = usvg::Options {
-            fontdb: FONTS.clone(),
+        let resolvers = usvg::Resolvers {
+            font: &*FONTS,
             ..Default::default()
         };
-        let tree = usvg::Tree::from_data(bytes, &tree_opts)
+        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers)
             .map_err(|e| MediaError::Decode(e.to_string()))?;
 
         let size = tree.size();
@@ -102,6 +98,17 @@ mod tests {
         };
         assert_eq!((img.width, img.height), (100, 50));
         assert_eq!(&img.pixels[..4], &[255, 0, 0, 255]);
+    }
+
+    // Linux CI runners may have no matching font.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn renders_text_with_system_fonts() {
+        const TEXT: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50"><text x="5" y="40" font-size="40">Ag</text></svg>"#;
+        let DecodedMedia::Static(img) = Svg.decode(TEXT, &DecodeOpts::default()).unwrap() else {
+            panic!("expected static media");
+        };
+        assert!(img.pixels.as_chunks::<4>().0.iter().any(|px| px[3] == 255));
     }
 
     #[test]
