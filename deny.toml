@@ -11,6 +11,7 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant, from iced
     "RUSTSEC-2026-0371", # zbus_names, from iced
     "RUSTSEC-2026-0372", # zvariant_derive, from iced
+    "RUSTSEC-2026-0374", # basic-toml, from i18n-embed, only used at build time
 ]
 
 [licenses]
