@@ -1,6 +1,6 @@
 [package]
 name = "scryglass"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 description = "A lightweight, blazing-fast image viewer"
 license = "MIT"
