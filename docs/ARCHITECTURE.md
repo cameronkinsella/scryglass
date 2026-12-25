@@ -5,6 +5,7 @@ file only says what lives where.
 
     src/
       main.rs           process entry: single-instance handshake, then iced
+      i18n.rs           interface languages, matching, and the fl! lookup
       ipc.rs            single-instance socket, forwards opens to the primary
       nav.rs            directory listing, sort, wrap-around cursor
       nav/metadata.rs   watcher-invalidated date/size cache for filesystem sorts
@@ -24,6 +25,7 @@ file only says what lives where.
         video_surface/  video surface: YUV planes and the committed yuv.spv
       video/            playback sessions: demux, decode threads, audio clock
       video_stub.rs     no-op stand-ins when the video feature is off
+    i18n/               interface text, one Fluent file per language
     shaders/            rust-gpu crates compiled to the committed .spv files
       common/           pure-math kernel weights and sRGB transfer, host-tested
       image/            RGBA display and bake shader

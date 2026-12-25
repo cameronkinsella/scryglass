@@ -3,6 +3,20 @@
 Notable changes to scryglass, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.5.0
+
+### Added
+
+- The interface is available in English, German, Spanish, French, Brazilian
+  Portuguese, Russian, Japanese, Korean, and Simplified Chinese. It follows the
+  system's display language, and Settings has a Language menu to pick another.
+  The translations have not been reviewed by native speakers yet, and
+  [corrections are welcome](docs/translating.md).
+
+### Changed
+
+- Menus and panels widen to fit their text.
+
 ## 0.4.3
 
 ### Fixed

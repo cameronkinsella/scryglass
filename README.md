@@ -93,6 +93,7 @@ from File → Settings.
 - **EXIF aware**: orientation applied, embedded thumbnails for instant previews, and an info panel with camera metadata
 - **File management**: recycle-bin delete and in-place rename, with an optional read-only mode
 - **Native sorting**: files order exactly like your file manager, with date and size options
+- **Nine languages**: follows the system language or your choice in Settings. [Help translate](docs/translating.md)
 - **Comfortable**: dark and light themes, a virtualized filmstrip, position slider, context menu, persistent settings,
   and a full keyboard map (`?` shows it)
 
