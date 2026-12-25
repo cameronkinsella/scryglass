@@ -3,6 +3,14 @@
 Notable changes to scryglass, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.3
+
+### Fixed
+
+- New windows no longer flash white on Windows. They appear without the fade-in.
+- A window that reopens in fullscreen no longer shows its normal size first on
+  Windows.
+
 ## 0.4.2
 
 ### Changed

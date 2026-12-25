@@ -220,7 +220,10 @@ pub(crate) fn window_settings(config: &AppConfig) -> window::Settings {
         icon: window_icon(),
         // A pending maximize/fullscreen replay opens hidden, so the windowed
         // frame never flashes. The replay's mode change reveals it in place.
-        visible: !(config.managed.window.maximized || config.managed.window.fullscreen),
+        // Windows always opens hidden, to cloak the window before it shows.
+        visible: !(cfg!(windows)
+            || config.managed.window.maximized
+            || config.managed.window.fullscreen),
         // Close requests route through update() so config saves first.
         exit_on_close_request: false,
         ..Default::default()
@@ -230,24 +233,33 @@ pub(crate) fn window_settings(config: &AppConfig) -> window::Settings {
 /// Replay a saved maximized/fullscreen state onto a freshly opened window, in
 /// order, so the OS rebuilds the same restore stack: exit fullscreen to
 /// maximized, then to the restored windowed geometry. Such a window opened
-/// hidden, and the final mode change is what reveals it.
+/// hidden, and the final mode change is what reveals it. On Windows every
+/// window comes through here hidden, and stays cloaked until it has drawn.
 pub(crate) fn replay_window_state(
     id: window::Id,
     maximized: bool,
     fullscreen: bool,
 ) -> Task<Envelope> {
     let mut task = Task::none();
+    #[cfg(windows)]
+    {
+        task = task.chain(window::run(id, crate::platform::cloak::cloak).discard());
+    }
     if maximized {
         task = task.chain(window::maximize(id, true));
     }
     if fullscreen {
         task = task.chain(window::set_mode(id, window::Mode::Fullscreen));
-    } else if maximized {
+    } else if maximized || cfg!(windows) {
         // The bare reveal paints nothing until some event arrives (a parked
         // occluded present has no wake-up). Focus forces the first frame.
         task = task
             .chain(window::set_mode(id, window::Mode::Windowed))
             .chain(window::gain_focus(id));
+    }
+    #[cfg(windows)]
+    {
+        task = task.chain(window::run(id, crate::platform::cloak::uncloak_after_frame).discard());
     }
     task
 }
@@ -284,7 +296,8 @@ mod tests {
     #[test]
     fn a_pending_replay_opens_hidden() {
         let mut config = AppConfig::default();
-        assert!(window_settings(&config).visible);
+        // Windows opens every window hidden, to cloak it first.
+        assert_eq!(window_settings(&config).visible, !cfg!(windows));
 
         config.managed.window.fullscreen = true;
         assert!(!window_settings(&config).visible);
