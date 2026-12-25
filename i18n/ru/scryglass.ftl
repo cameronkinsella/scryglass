@@ -1,0 +1,204 @@
+# Comments that explain each message are in ../en/scryglass.ftl.
+
+## Toolbar menus
+
+menu-file = Файл
+menu-zoom = Масштаб
+menu-sort = Сортировка
+menu-layout = Вид
+
+file-open = Открыть…
+file-close = Закрыть
+file-settings = Параметры…
+file-quit = Выход
+
+zoom-auto = Автоматически
+zoom-lock-ratio = Сохранять масштаб
+zoom-to-width = По ширине
+zoom-to-height = По высоте
+zoom-to-fit = По размеру окна
+zoom-to-fill = Заполнить окно
+zoom-nearest-neighbor = Увеличение без сглаживания
+
+sort-name = Имя
+sort-date-modified = Дата изменения
+sort-size = Размер
+sort-descending = По убыванию
+sort-explorer = Порядок сортировки из Проводника
+
+layout-filmstrip = Лента миниатюр
+layout-slider = Ползунок
+layout-footer = Строка состояния
+layout-info-panel = Панель сведений
+layout-checkerboard = Шахматный фон
+layout-light-theme = Светлая тема
+
+## Right-click menu
+
+context-toolbar = Панель инструментов
+context-copy-image = Копировать изображение
+context-copy-file = Копировать файл
+context-copy-path = Копировать путь к файлу
+context-copy-filename = Копировать имя файла
+context-open-location = Открыть расположение изображения
+context-properties = Свойства изображения
+context-rename = Переименовать
+context-delete = Удалить
+
+## Dialogs
+
+dialog-cancel = Отмена
+delete-title = Переместить в Корзину?
+delete-confirm = Удалить
+rename-title = Переименование
+rename-confirm = Переименовать
+rename-placeholder = Имя файла
+rename-mismatch = Файл будет сохранён как .{ $extension }, но его содержимое имеет формат { $format }.
+
+filter-images = Изображения
+filter-archives = Архивы
+
+## Settings
+
+settings-title = Параметры
+settings-language = Язык
+language-system = Как в системе
+settings-read-only = Только чтение (без удаления и переименования)
+settings-confirm-delete = Подтверждать удаление
+settings-mouse-nav = Переход щелчком по краю изображения
+settings-prefetch-depth = Загружать заранее
+settings-disk-thumbs = Сохранять миниатюры
+settings-thumb-store = Сохранённые миниатюры: { $size }
+settings-thumb-store-clear = Очистить
+settings-hardware-decode = Аппаратное декодирование видео
+settings-associations-on = scryglass есть в меню «Открыть с помощью»
+settings-associations-off = Предлагать scryglass при открытии изображений
+settings-associations-remove = Убрать
+settings-associations-add = Настроить
+settings-advanced = Дополнительные параметры
+
+update-check = Проверить обновления
+update-checking = Проверка…
+update-current = Установлена последняя версия
+update-available = Доступна версия v{ $version }
+update-failed = Не удалось проверить
+
+## Keyboard shortcut help
+
+help-title = Сочетания клавиш
+help-general = Общие
+help-video = Видео
+
+key-ctrl = Ctrl
+key-shift = Shift
+key-arrows = ← → или A D
+key-home-end = Home / End
+key-scroll = Колёсико или + −
+key-double-click = Двойной щелчок
+key-drag = Перетаскивание
+key-fullscreen = F или F11
+key-delete = Delete
+key-right-click = Правый щелчок
+key-esc = Esc
+key-space = Пробел
+key-up-down = ↑ / ↓
+
+help-navigate = Предыдущее / следующее изображение (удерживайте для прокрутки)
+help-first-last = Первое / последнее изображение
+help-zoom = Масштаб (относительно курсора / центра)
+help-reset-zoom = Сбросить масштаб
+help-zoom-100 = Масштаб 100 %
+help-pan = Перемещение увеличенного изображения
+help-fullscreen = Полный экран
+help-info = Панель сведений
+help-toolbar = Панель инструментов
+help-copy-image = Копировать изображение
+help-copy-path = Копировать путь к файлу
+help-open = Открыть файл
+help-rotate = Повернуть изображение на экране
+help-delete = Переместить в Корзину
+help-rename = Переименовать
+help-context-menu = Контекстное меню
+help-help = Эта справка
+help-escape = Закрыть справку / выйти из полного экрана / закрыть меню
+help-play-pause = Воспроизведение / пауза
+help-volume = Громкость
+help-mute = Отключить звук
+help-seek = Назад / вперёд на 10 с
+help-step = Следующий / предыдущий кадр
+
+## Image area, footer, and info panel
+
+drop-prompt = Перетащите сюда изображение, чтобы начать
+dimensions = { $width } × { $height } пикс.
+
+decimal-separator = ,
+size-gb = { $size } ГБ
+size-mb = { $size } МБ
+size-kb = { $size } КБ
+size-bytes = { $size } Б
+
+info-dimensions = Размеры
+info-file-size = Размер файла
+info-position = Номер в папке
+info-no-metadata = Нет метаданных камеры
+
+exif-camera-make = Производитель камеры
+exif-camera-model = Модель камеры
+exif-lens = Объектив
+exif-exposure = Выдержка
+exif-aperture = Диафрагма
+exif-iso = ISO
+exif-focal-length = Фокусное расстояние
+exif-taken = Дата съёмки
+exif-location = Место съёмки
+
+## Notifications
+
+copied-image = Изображение скопировано
+copied-file = Файл скопирован
+copied-path = Путь скопирован
+copied-filename = Имя файла скопировано
+still-loading = Изображение ещё загружается
+moved-to-bin = Перемещено в Корзину
+thumb-store-cleared = Сохранённые миниатюры удалены
+associations-added = Готово. Чтобы использовать scryglass по умолчанию, выберите его в разделе Параметры Windows > Приложения по умолчанию.
+associations-removed = scryglass больше не отображается в меню «Открыть с помощью».
+archive-read-only = Файлы внутри архивов нельзя изменять
+read-only-on = Включён режим только для чтения
+too-large-to-rotate = Это изображение слишком велико для поворота.
+animation-too-large = Анимация слишком велика для показа ({ $width }x{ $height })
+
+config-unparsable = Не удалось прочитать config.toml. Используются параметры по умолчанию. Ваш файл сохранён как config.toml.bak.
+config-invalid = В config.toml есть синтаксическая ошибка. Текущие параметры сохранены.
+config-no-location = Нет доступного места для хранения параметров.
+data-folder-read-only = Папка data рядом с scryglass недоступна для записи. Вместо неё используется системная папка параметров.
+
+## Errors
+
+failed-copy = Не удалось скопировать: { $reason }
+failed-delete = Не удалось удалить: { $reason }
+failed-rename = Не удалось переименовать: { $reason }
+failed-open = Не удалось открыть: { $reason }
+failed-open-archive = Не удалось открыть архив: { $reason }
+failed-play = Не удалось воспроизвести видео: { $reason }
+failed-update = Не удалось обновить: { $reason }
+
+error-no-pixels = нет данных пикселей
+error-pixel-size = данные пикселей не соответствуют размеру
+error-name-empty = Имя не может быть пустым
+error-name-invalid = Имя содержит недопустимые символы
+error-name-extension = У имени должно остаться поддерживаемое расширение изображения
+error-name-taken = Файл с таким именем уже существует
+error-no-such-path = { $path }: нет такого файла или папки
+error-unsupported-type = неподдерживаемый тип файла
+error-unsupported-extension = неподдерживаемый тип файла (.{ $extension })
+error-empty-archive = { $archive }: в архиве нет поддерживаемых изображений
+error-not-an-archive = неподдерживаемый архив
+error-empty-folder = в папке нет поддерживаемых изображений
+error-start-missing = файл не найден в списке папки
+error-scan = ошибка ввода-вывода при чтении папки: { $reason }
+error-load-cancelled = загрузка отменена
+error-unsupported-format = неподдерживаемый формат
+error-read = не удалось прочитать файл: { $reason }
+error-decode = не удалось декодировать изображение: { $reason }

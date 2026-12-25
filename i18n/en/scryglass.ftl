@@ -1,5 +1,5 @@
-# English is the reference: every other language translates these messages, and
-# any it leaves out fall back to this file.
+# English is the reference. A test checks that every other language has the same
+# messages and variables.
 
 ## Toolbar menus
 

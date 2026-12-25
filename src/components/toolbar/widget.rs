@@ -388,6 +388,34 @@ mod tests {
     }
 
     #[test]
+    fn menu_labels_stay_on_one_line_in_every_language() {
+        for language in crate::i18n::LANGUAGES {
+            crate::i18n::set(crate::config::LanguageChoice::Fixed(language));
+            let one_line = 1.5 * LABEL_SIZE;
+            let mut bar = simulator(menu_bar(None));
+            for menu in OpenMenu::ALL {
+                let tab = bar.find(menu.label().as_str()).unwrap();
+                assert!(tab.bounds().height < one_line, "{}", menu.label());
+            }
+            let mut zoom = simulator(open(OpenMenu::Zoom));
+            let zoom_labels = ZoomMode::ALL.iter().map(|mode| mode.label());
+            for label in zoom_labels.chain([fl!("zoom-nearest-neighbor")]) {
+                let found = zoom.find(label.as_str()).unwrap();
+                assert!(found.bounds().height < one_line, "{label}");
+            }
+            let mut sort = simulator(open(OpenMenu::Sort));
+            let sort_labels = SortKey::ALL.iter().map(|key| key.label());
+            for label in sort_labels.chain([fl!("sort-descending")]) {
+                let found = sort.find(label.as_str()).unwrap();
+                assert!(found.bounds().height < one_line, "{label}");
+            }
+        }
+        crate::i18n::set(crate::config::LanguageChoice::Fixed(
+            &crate::i18n::LANGUAGES[0],
+        ));
+    }
+
+    #[test]
     fn no_dropdown_without_an_open_menu() {
         assert!(
             dropdown(

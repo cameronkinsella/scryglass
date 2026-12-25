@@ -25,12 +25,71 @@ pub struct Language {
     pub font: Option<&'static str>,
 }
 
-/// Every language on offer, English first as the fallback.
-pub static LANGUAGES: &[Language] = &[Language {
-    tag: "en",
-    name: "English",
-    font: None,
-}];
+// Chinese and Japanese share code points that each draws differently, and the
+// fallback picks the shapes by system language instead of the interface's.
+const JAPANESE_FONT: &str = if cfg!(windows) {
+    "Yu Gothic UI"
+} else if cfg!(target_os = "macos") {
+    "Hiragino Sans"
+} else {
+    "Noto Sans CJK JP"
+};
+const SIMPLIFIED_CHINESE_FONT: &str = if cfg!(windows) {
+    "Microsoft YaHei UI"
+} else if cfg!(target_os = "macos") {
+    "PingFang SC"
+} else {
+    "Noto Sans CJK SC"
+};
+
+/// Every language on offer in dropdown order, English first as the fallback.
+pub static LANGUAGES: &[Language] = &[
+    Language {
+        tag: "en",
+        name: "English",
+        font: None,
+    },
+    Language {
+        tag: "de",
+        name: "Deutsch",
+        font: None,
+    },
+    Language {
+        tag: "es",
+        name: "Español",
+        font: None,
+    },
+    Language {
+        tag: "fr",
+        name: "Français",
+        font: None,
+    },
+    Language {
+        tag: "pt-BR",
+        name: "Português (Brasil)",
+        font: None,
+    },
+    Language {
+        tag: "ru",
+        name: "Русский",
+        font: None,
+    },
+    Language {
+        tag: "ja",
+        name: "日本語",
+        font: Some(JAPANESE_FONT),
+    },
+    Language {
+        tag: "ko",
+        name: "한국어",
+        font: None,
+    },
+    Language {
+        tag: "zh-Hans",
+        name: "简体中文",
+        font: Some(SIMPLIFIED_CHINESE_FONT),
+    },
+];
 
 impl Language {
     /// The language with exactly this tag.
@@ -160,6 +219,11 @@ fn best_match(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use fluent_syntax::ast::{Entry, Resource};
+    use fluent_syntax::serializer::serialize;
+
     use super::*;
 
     /// The tag picked for a user with these preferred languages.
@@ -199,6 +263,75 @@ mod tests {
         assert_eq!(pick(&[]), None);
         assert_eq!(pick(&["C", "", "not a tag", "tlh"]), None);
         assert_eq!(pick(&["C", "ja"]), Some("ja"));
+    }
+
+    /// Each message in a language's file with the variables it uses.
+    fn messages(tag: &str) -> BTreeMap<String, BTreeSet<String>> {
+        let file = Assets::get(&format!("{tag}/scryglass.ftl")).unwrap();
+        let source = std::str::from_utf8(&file.data).unwrap();
+        let parsed = fluent_syntax::parser::parse(source)
+            .unwrap_or_else(|(_, errors)| panic!("{tag} does not parse: {errors:?}"));
+        let mut messages = BTreeMap::new();
+        for entry in parsed.body {
+            let Entry::Message(message) = &entry else {
+                continue;
+            };
+            let id = message.id.name.to_string();
+            let text = serialize(&Resource { body: vec![entry] });
+            let variables = text
+                .split('$')
+                .skip(1)
+                .map(|rest| rest.split([' ', '}', ',', ')']).next().unwrap().to_string())
+                .collect();
+            let repeated = messages.insert(id.clone(), variables).is_some();
+            assert!(!repeated, "{tag} defines {id} twice");
+        }
+        messages
+    }
+
+    #[test]
+    fn every_language_has_the_same_messages_and_variables_as_english() {
+        let english = messages("en");
+        for language in LANGUAGES {
+            let tag = language.tag;
+            let translated = messages(tag);
+            let missing: Vec<_> = english
+                .keys()
+                .filter(|id| !translated.contains_key(*id))
+                .collect();
+            assert!(missing.is_empty(), "{tag} is missing {missing:?}");
+            for (id, variables) in translated {
+                let expected = english
+                    .get(&id)
+                    .unwrap_or_else(|| panic!("{tag} has {id}, which English does not"));
+                assert_eq!(&variables, expected, "variables of {id} in {tag}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_translation_file_has_an_entry() {
+        let files: BTreeSet<_> = Assets::iter().map(|path| path.to_string()).collect();
+        let entries: BTreeSet<_> = LANGUAGES
+            .iter()
+            .map(|language| format!("{}/scryglass.ftl", language.tag))
+            .collect();
+        assert_eq!(files, entries);
+    }
+
+    #[test]
+    fn switching_applies_at_once_and_back_again() {
+        set(LanguageChoice::Fixed(Language::from_tag("ja").unwrap()));
+        assert_eq!(fl!("menu-file"), "ファイル");
+        assert_eq!(font(), iced::Font::with_name(JAPANESE_FONT));
+        // The reset on every load has to cover the new language too.
+        assert_eq!(
+            fl!("dimensions", width = "256", height = "512"),
+            "256 × 512 ピクセル"
+        );
+        set(LanguageChoice::Fixed(&LANGUAGES[0]));
+        assert_eq!(fl!("menu-file"), "File");
+        assert_eq!(font(), iced::Font::DEFAULT);
     }
 
     #[test]

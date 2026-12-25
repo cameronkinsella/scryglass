@@ -5112,6 +5112,7 @@ dependencies = [
  "dirs",
  "ffmpeg-next",
  "flate2",
+ "fluent-syntax",
  "gif",
  "i18n-embed",
  "i18n-embed-fl",

@@ -1,0 +1,204 @@
+# Comments that explain each message are in ../en/scryglass.ftl.
+
+## Toolbar menus
+
+menu-file = Datei
+menu-zoom = Zoom
+menu-sort = Sortieren
+menu-layout = Layout
+
+file-open = Öffnen…
+file-close = Schließen
+file-settings = Einstellungen…
+file-quit = Beenden
+
+zoom-auto = Automatisch
+zoom-lock-ratio = Zoomstufe beibehalten
+zoom-to-width = An Breite anpassen
+zoom-to-height = An Höhe anpassen
+zoom-to-fit = An Fenster anpassen
+zoom-to-fill = Fenster ausfüllen
+zoom-nearest-neighbor = Pixelgenaue Vergrößerung
+
+sort-name = Name
+sort-date-modified = Änderungsdatum
+sort-size = Größe
+sort-descending = Absteigend
+sort-explorer = Sortierung aus dem Datei-Explorer
+
+layout-filmstrip = Filmstreifen
+layout-slider = Schieberegler
+layout-footer = Statusleiste
+layout-info-panel = Infobereich
+layout-checkerboard = Schachbrettmuster
+layout-light-theme = Helles Design
+
+## Right-click menu
+
+context-toolbar = Symbolleiste
+context-copy-image = Bild kopieren
+context-copy-file = Datei kopieren
+context-copy-path = Dateipfad kopieren
+context-copy-filename = Dateinamen kopieren
+context-open-location = Speicherort öffnen
+context-properties = Bildeigenschaften
+context-rename = Umbenennen
+context-delete = Löschen
+
+## Dialogs
+
+dialog-cancel = Abbrechen
+delete-title = In den Papierkorb verschieben?
+delete-confirm = Löschen
+rename-title = Umbenennen
+rename-confirm = Umbenennen
+rename-placeholder = Dateiname
+rename-mismatch = Wird als .{ $extension } gespeichert, der Inhalt ist aber { $format }.
+
+filter-images = Bilder
+filter-archives = Archive
+
+## Settings
+
+settings-title = Einstellungen
+settings-language = Sprache
+language-system = Systemstandard
+settings-read-only = Schreibgeschützt (kein Löschen oder Umbenennen)
+settings-confirm-delete = Vor dem Löschen nachfragen
+settings-mouse-nav = Blättern durch Klick auf den Bildrand
+settings-prefetch-depth = Vorausgeladene Bilder
+settings-disk-thumbs = Miniaturansichten speichern
+settings-thumb-store = Gespeicherte Miniaturansichten: { $size }
+settings-thumb-store-clear = Leeren
+settings-hardware-decode = Hardware-Videodecodierung
+settings-associations-on = scryglass ist für Bilder im Menü „Öffnen mit“
+settings-associations-off = scryglass beim Öffnen von Bildern anbieten
+settings-associations-remove = Entfernen
+settings-associations-add = Einrichten
+settings-advanced = Erweiterte Einstellungen
+
+update-check = Nach Updates suchen
+update-checking = Suche läuft…
+update-current = Auf dem neuesten Stand
+update-available = v{ $version } verfügbar
+update-failed = Updatesuche fehlgeschlagen
+
+## Keyboard shortcut help
+
+help-title = Tastenkombinationen
+help-general = Allgemein
+help-video = Video
+
+key-ctrl = Strg
+key-shift = Umschalt
+key-arrows = ← → oder A D
+key-home-end = Pos1 / Ende
+key-scroll = Mausrad oder + −
+key-double-click = Doppelklick
+key-drag = Ziehen
+key-fullscreen = F oder F11
+key-delete = Entf
+key-right-click = Rechtsklick
+key-esc = Esc
+key-space = Leertaste
+key-up-down = ↑ / ↓
+
+help-navigate = Voriges / nächstes Bild (halten zum Blättern)
+help-first-last = Erstes / letztes Bild
+help-zoom = Zoomen (zum Mauszeiger / zur Mitte)
+help-reset-zoom = Zoom zurücksetzen
+help-zoom-100 = Zoom auf 100 %
+help-pan = Vergrößertes Bild verschieben
+help-fullscreen = Vollbild
+help-info = Infobereich
+help-toolbar = Symbolleiste
+help-copy-image = Bild kopieren
+help-copy-path = Dateipfad kopieren
+help-open = Datei öffnen
+help-rotate = Ansicht drehen
+help-delete = In den Papierkorb verschieben
+help-rename = Umbenennen
+help-context-menu = Kontextmenü
+help-help = Diese Hilfe
+help-escape = Hilfe schließen / Vollbild beenden / Menüs schließen
+help-play-pause = Wiedergabe / Pause
+help-volume = Lautstärke
+help-mute = Stummschalten
+help-seek = 10 s zurück / vor
+help-step = Nächster / voriger Frame
+
+## Image area, footer, and info panel
+
+drop-prompt = Bild hier ablegen, um zu beginnen
+dimensions = { $width } × { $height } Pixel
+
+decimal-separator = ,
+size-gb = { $size } GB
+size-mb = { $size } MB
+size-kb = { $size } KB
+size-bytes = { $size } B
+
+info-dimensions = Abmessungen
+info-file-size = Dateigröße
+info-position = Position
+info-no-metadata = Keine Kamera-Metadaten
+
+exif-camera-make = Kamerahersteller
+exif-camera-model = Kameramodell
+exif-lens = Objektiv
+exif-exposure = Belichtungszeit
+exif-aperture = Blende
+exif-iso = ISO
+exif-focal-length = Brennweite
+exif-taken = Aufgenommen
+exif-location = Aufnahmeort
+
+## Notifications
+
+copied-image = Bild kopiert
+copied-file = Datei kopiert
+copied-path = Pfad kopiert
+copied-filename = Dateiname kopiert
+still-loading = Das Bild wird noch geladen
+moved-to-bin = In den Papierkorb verschoben
+thumb-store-cleared = Gespeicherte Miniaturansichten gelöscht
+associations-added = Fertig. Um scryglass als Standard festzulegen, wähle es unter Windows-Einstellungen > Standard-Apps aus.
+associations-removed = scryglass wird nicht mehr im Menü „Öffnen mit“ angezeigt.
+archive-read-only = Dateien in Archiven können nicht geändert werden
+read-only-on = Der Schreibschutz ist aktiviert
+too-large-to-rotate = Dieses Bild ist zu groß zum Drehen.
+animation-too-large = Die Animation ist zu groß für die Anzeige ({ $width }x{ $height })
+
+config-unparsable = config.toml konnte nicht gelesen werden. Es gelten die Standardeinstellungen. Deine Datei wurde als config.toml.bak aufbewahrt.
+config-invalid = config.toml enthält einen Syntaxfehler. Die aktuellen Einstellungen bleiben erhalten.
+config-no-location = Es ist kein Speicherort für die Konfiguration verfügbar.
+data-folder-read-only = Der Ordner „data“ neben scryglass ist schreibgeschützt. Stattdessen wird der Konfigurationsordner des Systems verwendet.
+
+## Errors
+
+failed-copy = Kopieren fehlgeschlagen: { $reason }
+failed-delete = Löschen fehlgeschlagen: { $reason }
+failed-rename = Umbenennen fehlgeschlagen: { $reason }
+failed-open = Öffnen fehlgeschlagen: { $reason }
+failed-open-archive = Archiv konnte nicht geöffnet werden: { $reason }
+failed-play = Video konnte nicht abgespielt werden: { $reason }
+failed-update = Aktualisierung fehlgeschlagen: { $reason }
+
+error-no-pixels = keine Pixeldaten verfügbar
+error-pixel-size = die Pixeldaten passen nicht zur Bildgröße
+error-name-empty = Der Name darf nicht leer sein
+error-name-invalid = Der Name enthält ungültige Zeichen
+error-name-extension = Der Name muss eine unterstützte Bilddateiendung behalten
+error-name-taken = Eine Datei mit diesem Namen ist bereits vorhanden
+error-no-such-path = { $path }: Datei oder Ordner nicht gefunden
+error-unsupported-type = nicht unterstützter Dateityp
+error-unsupported-extension = nicht unterstützter Dateityp (.{ $extension })
+error-empty-archive = { $archive }: Das Archiv enthält keine unterstützten Bilder
+error-not-an-archive = kein unterstütztes Archiv
+error-empty-folder = der Ordner enthält keine unterstützten Bilder
+error-start-missing = die zu öffnende Datei wurde im Ordner nicht gefunden
+error-scan = E/A-Fehler beim Durchsuchen des Ordners: { $reason }
+error-load-cancelled = Laden abgebrochen
+error-unsupported-format = nicht unterstütztes Format
+error-read = Datei konnte nicht gelesen werden: { $reason }
+error-decode = Bild konnte nicht decodiert werden: { $reason }

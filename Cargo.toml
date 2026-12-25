@@ -119,6 +119,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 winresource = "0.1"
 
 [dev-dependencies]
+fluent-syntax = "0.12.0"
 iced_test = "0.14"
 tempfile = "3"
 zune-core = "0.5.1"
