@@ -8,14 +8,40 @@ use iced::{Element, Length, Padding, Point, Size};
 
 use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
 use crate::i18n::fl;
-use crate::ui::theme;
+use crate::ui::{fit_labels, theme};
 
-const MENU_WIDTH: f32 = 224.0;
+const MIN_WIDTH: f32 = 220.0;
+const LABEL_SIZE: f32 = 13.0;
+/// Around an item's label: padding, the icon slot, and its gap. The toolbar
+/// switch and its own gap take slightly more.
+const ITEM_EXTRA: f32 = 24.0 + 20.0 + 6.0;
+const TOGGLE_EXTRA: f32 = 24.0 + 28.0 + 7.0;
 /// Height of one item or the toggler row (content plus padding); they all
 /// render the same, so the panel height is a function of the row count.
 const ROW_HEIGHT: f32 = 28.0;
 const RULE_HEIGHT: f32 = 1.0;
 const PANEL_PADDING: f32 = 2.0;
+
+/// Wide enough for every label, shown or not, so the menu keeps one width.
+fn entries_width() -> f32 {
+    let items = [
+        fl!("context-copy-image"),
+        fl!("context-copy-file"),
+        fl!("context-copy-path"),
+        fl!("context-copy-filename"),
+        fl!("context-open-location"),
+        fl!("context-properties"),
+        fl!("context-rename"),
+        fl!("context-delete"),
+    ];
+    let toolbar = fit_labels(
+        MIN_WIDTH,
+        TOGGLE_EXTRA,
+        LABEL_SIZE,
+        [fl!("context-toolbar")],
+    );
+    fit_labels(toolbar, ITEM_EXTRA, LABEL_SIZE, items)
+}
 
 /// The panel's size for the current item set. The height must match what
 /// renders so flip placement anchors the cursor to a corner without a gap, and
@@ -26,7 +52,7 @@ pub fn menu_size(can_modify: bool) -> Size {
     let rows = if can_modify { 9.0 } else { 7.0 };
     let rules = if can_modify { 3.0 } else { 2.0 };
     Size::new(
-        MENU_WIDTH,
+        2.0 * PANEL_PADDING + entries_width(),
         2.0 * PANEL_PADDING + rows * ROW_HEIGHT + rules * RULE_HEIGHT,
     )
 }
@@ -123,7 +149,7 @@ pub fn context_menu<'a>(
             Message::ContextMenu(ContextMenuMessage::ImageProperties),
         ),
     ]
-    .width(220);
+    .width(entries_width());
 
     // File modification, hidden entirely in read-only mode or archives.
     if can_modify {

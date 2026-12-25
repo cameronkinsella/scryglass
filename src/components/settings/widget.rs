@@ -6,7 +6,59 @@ use iced::{Element, Length};
 use crate::app::SettingsMessage;
 use crate::config::AppConfig;
 use crate::i18n::fl;
-use crate::ui::theme;
+use crate::ui::{fit_labels, text_width, theme};
+
+/// Wide enough for the longest row, up to what the smallest window can show.
+/// Anything longer wraps.
+fn card_width() -> f32 {
+    const PADDING: f32 = 2.0 * 18.0;
+    // A switch is twice its size of 15 wide, with a gap of half that.
+    const SWITCH: f32 = PADDING + 30.0 + 7.5;
+    const BUTTON: f32 = 24.0;
+    const MAX: f32 = 460.0;
+
+    let switches = [
+        fl!("settings-read-only"),
+        fl!("settings-confirm-delete"),
+        fl!("settings-mouse-nav"),
+        fl!("settings-disk-thumbs"),
+        fl!("settings-hardware-decode"),
+    ];
+    let mut width = fit_labels(360.0, SWITCH, 13.0, switches);
+    // A caption beside a button. The gap keeps them apart.
+    let mut fit_pair = |caption: String, action: String, gap: f32| {
+        let action = text_width(&action, 13.0) + BUTTON;
+        width = fit_labels(width, PADDING + gap + action, 13.0, [caption]);
+    };
+    if cfg!(windows) {
+        for (caption, action) in [
+            (
+                fl!("settings-associations-on"),
+                fl!("settings-associations-remove"),
+            ),
+            (
+                fl!("settings-associations-off"),
+                fl!("settings-associations-add"),
+            ),
+        ] {
+            fit_pair(caption, action, 8.0);
+        }
+    }
+    if cfg!(feature = "update-check") {
+        // The other results sit beside an icon or in a padded link.
+        const ICON: f32 = 13.0 + 5.0;
+        const LINK: f32 = ICON + 12.0;
+        for (result, extra) in [
+            (fl!("update-checking"), 0.0),
+            (fl!("update-current"), ICON),
+            (fl!("update-available", version = "10.10.10"), LINK),
+            (fl!("update-failed"), 0.0),
+        ] {
+            fit_pair(result, fl!("update-check"), 10.0 + extra);
+        }
+    }
+    width.min(MAX)
+}
 
 /// Render the settings card.
 #[cfg_attr(not(feature = "disk-thumbs"), allow(unused_variables))]
@@ -88,7 +140,7 @@ pub fn settings<'a>(
     ]
     .spacing(10)
     .padding(18)
-    .width(Length::Fixed(360.0));
+    .width(Length::Fixed(card_width()));
 
     #[cfg(feature = "disk-thumbs")]
     {

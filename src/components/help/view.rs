@@ -5,7 +5,7 @@ use iced::{Element, Length};
 
 use crate::app::{Message, ViewerMessage};
 use crate::i18n::fl;
-use crate::ui::theme;
+use crate::ui::{fit_labels, theme};
 
 /// Every shortcut as its keys and what they do.
 fn shortcuts() -> Vec<(String, String)> {
@@ -53,16 +53,24 @@ pub fn help_overlay<'a>() -> Element<'a, Message> {
         .width(Length::Fixed(480.0));
     rows = rows.push(text(fl!("help-general")).size(14).style(theme::accent_text));
 
-    for (keys, action) in shortcuts() {
-        rows = rows.push(shortcut_row(keys, action));
+    let general = shortcuts();
+    #[cfg(feature = "video")]
+    let video = video_shortcuts();
+    let keys = general.iter().map(|(keys, _)| keys);
+    #[cfg(feature = "video")]
+    let keys = keys.chain(video.iter().map(|(keys, _)| keys));
+    let keys_width = fit_labels(130.0, 0.0, 13.0, keys);
+
+    for (keys, action) in general {
+        rows = rows.push(shortcut_row(keys, action, keys_width));
     }
 
     #[cfg(feature = "video")]
     {
         rows = rows.push(iced::widget::rule::horizontal(1));
         rows = rows.push(text(fl!("help-video")).size(14).style(theme::accent_text));
-        for (keys, action) in video_shortcuts() {
-            rows = rows.push(shortcut_row(keys, action));
+        for (keys, action) in video {
+            rows = rows.push(shortcut_row(keys, action, keys_width));
         }
     }
 
@@ -70,9 +78,9 @@ pub fn help_overlay<'a>() -> Element<'a, Message> {
 }
 
 /// One key/action line in the help card.
-fn shortcut_row<'a>(keys: String, action: String) -> Element<'a, Message> {
+fn shortcut_row<'a>(keys: String, action: String, keys_width: f32) -> Element<'a, Message> {
     row![
-        text(keys).size(13).width(Length::Fixed(130.0)),
+        text(keys).size(13).width(Length::Fixed(keys_width)),
         text(action).size(13).style(theme::secondary_text),
     ]
     .spacing(12)

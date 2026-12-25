@@ -7,7 +7,7 @@ use iced::{Alignment, Element, Length, Padding};
 use crate::app::{Message, OpenMessage, SettingsMessage, ToolbarMessage, ViewerMessage};
 use crate::config::{SortKey, ZoomMode};
 use crate::i18n::fl;
-use crate::ui::{icons, theme};
+use crate::ui::{fit_labels, icons, text_width, theme};
 
 /// Layout visibility state passed into dropdown rendering.
 #[derive(Debug, Clone, Copy)]
@@ -38,42 +38,73 @@ pub enum OpenMenu {
     Layout,
 }
 
+const LABEL_SIZE: f32 = 13.0;
+const TAB_PADDING: f32 = 10.0;
+const BAR_PADDING: f32 = 4.0;
+/// Around a menu item's label: 12 of padding on each side.
+const ITEM_EXTRA: f32 = 24.0;
+/// The same plus the checkmark slot and its gap.
+const CHECKABLE_EXTRA: f32 = ITEM_EXTRA + 18.0 + 4.0;
+/// The same plus the switch, twice its size of 16, and its gap of half that.
+const TOGGLE_EXTRA: f32 = ITEM_EXTRA + 32.0 + 8.0;
+
+impl OpenMenu {
+    /// In menu bar order.
+    const ALL: [OpenMenu; 4] = [
+        OpenMenu::File,
+        OpenMenu::Zoom,
+        OpenMenu::Sort,
+        OpenMenu::Layout,
+    ];
+
+    fn label(self) -> String {
+        match self {
+            OpenMenu::File => fl!("menu-file"),
+            OpenMenu::Zoom => fl!("menu-zoom"),
+            OpenMenu::Sort => fl!("menu-sort"),
+            OpenMenu::Layout => fl!("menu-layout"),
+        }
+    }
+
+    fn toggle(self) -> Message {
+        Message::Toolbar(match self {
+            OpenMenu::File => ToolbarMessage::ToggleFileMenu,
+            OpenMenu::Zoom => ToolbarMessage::ToggleZoomMenu,
+            OpenMenu::Sort => ToolbarMessage::ToggleSortMenu,
+            OpenMenu::Layout => ToolbarMessage::ToggleLayoutMenu,
+        })
+    }
+
+    fn tab_width(self) -> f32 {
+        text_width(&self.label(), LABEL_SIZE) + 2.0 * TAB_PADDING
+    }
+
+    /// Where this menu's tab starts in the bar.
+    fn tab_x(self) -> f32 {
+        Self::ALL
+            .into_iter()
+            .take_while(|menu| *menu != self)
+            .fold(BAR_PADDING, |x, menu| x + menu.tab_width())
+    }
+}
+
 /// Render just the menu bar row (always visible at the top).
 pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
-    let tab = |label: String, menu: OpenMenu, msg: Message| {
-        button(text(label).size(13))
-            .on_press(msg)
-            .padding([4, 10])
+    let tab = |menu: OpenMenu| {
+        button(text(menu.label()).size(LABEL_SIZE))
+            .on_press(menu.toggle())
+            .padding([4.0, TAB_PADDING])
+            // The width the dropdowns are positioned by.
+            .width(Length::Fixed(menu.tab_width()))
             .style(if open_menu == Some(menu) {
                 theme::menu_tab_active
             } else {
                 theme::menu_tab
             })
+            .into()
     };
 
-    let bar = row![
-        tab(
-            fl!("menu-file"),
-            OpenMenu::File,
-            Message::Toolbar(ToolbarMessage::ToggleFileMenu),
-        ),
-        tab(
-            fl!("menu-zoom"),
-            OpenMenu::Zoom,
-            Message::Toolbar(ToolbarMessage::ToggleZoomMenu),
-        ),
-        tab(
-            fl!("menu-sort"),
-            OpenMenu::Sort,
-            Message::Toolbar(ToolbarMessage::ToggleSortMenu),
-        ),
-        tab(
-            fl!("menu-layout"),
-            OpenMenu::Layout,
-            Message::Toolbar(ToolbarMessage::ToggleLayoutMenu),
-        ),
-    ]
-    .padding([2, 4]);
+    let bar = row(OpenMenu::ALL.into_iter().map(tab)).padding([2.0, BAR_PADDING]);
 
     container(bar)
         .width(Length::Fill)
@@ -98,12 +129,6 @@ pub fn dropdown<'a>(
     let explorer_active = sort.explorer_enabled && sort.explorer_active;
     #[cfg(not(windows))]
     let explorer_active = sort.explorer_active;
-
-    let keep_open = |panel: Element<'a, Message>| -> Element<'a, Message> {
-        mouse_area(panel)
-            .on_press(Message::Toolbar(ToolbarMessage::KeepMenuOpen))
-            .into()
-    };
 
     // A plain action item: label only, aligned with checkable items.
     let item = |label: String, msg: Message| {
@@ -131,33 +156,29 @@ pub fn dropdown<'a>(
             .style(theme::menu_item)
     };
 
-    match open {
+    let panel = match open {
         OpenMenu::File => {
-            let panel = container(
+            let labels = [
+                fl!("file-open"),
+                fl!("file-close"),
+                fl!("file-settings"),
+                fl!("file-quit"),
+            ];
+            let width = fit_labels(160.0, ITEM_EXTRA, LABEL_SIZE, &labels);
+            let [open, close, settings, quit] = labels;
+            container(
                 column![
-                    item(fl!("file-open"), Message::Open(OpenMessage::OpenFile)),
-                    item(fl!("file-close"), Message::Open(OpenMessage::CloseFile)),
+                    item(open, Message::Open(OpenMessage::OpenFile)),
+                    item(close, Message::Open(OpenMessage::CloseFile)),
                     rule::horizontal(1),
-                    item(
-                        fl!("file-settings"),
-                        Message::Settings(SettingsMessage::Open)
-                    ),
+                    item(settings, Message::Settings(SettingsMessage::Open)),
                     rule::horizontal(1),
-                    item(fl!("file-quit"), Message::Open(OpenMessage::Quit)),
+                    item(quit, Message::Open(OpenMessage::Quit)),
                 ]
-                .width(160),
+                .width(width),
             )
             .padding(Padding::from(4))
-            .style(theme::panel);
-
-            let positioned = container(keep_open(panel.into())).padding(Padding {
-                top: 2.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 6.0,
-            });
-
-            Some(positioned.into())
+            .style(theme::panel)
         }
         OpenMenu::Zoom => {
             let mut items: Vec<Element<'a, Message>> = Vec::new();
@@ -181,18 +202,19 @@ pub fn dropdown<'a>(
                 .into(),
             );
 
-            let panel = container(column(items).spacing(1).width(200))
-                .padding(Padding::from(4))
-                .style(theme::panel);
-
-            let positioned = container(keep_open(panel.into())).padding(Padding {
-                top: 2.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 52.0,
-            });
-
-            Some(positioned.into())
+            container(
+                column(items).spacing(1).width(fit_labels(
+                    200.0,
+                    CHECKABLE_EXTRA,
+                    LABEL_SIZE,
+                    ZoomMode::ALL
+                        .iter()
+                        .map(|mode| mode.label())
+                        .chain([fl!("zoom-nearest-neighbor")]),
+                )),
+            )
+            .padding(Padding::from(4))
+            .style(theme::panel)
         }
         OpenMenu::Sort => {
             let mut items: Vec<Element<'a, Message>> = Vec::new();
@@ -237,19 +259,19 @@ pub fn dropdown<'a>(
                 );
             }
 
-            let width = if cfg!(windows) { 210 } else { 180 };
-            let panel = container(column(items).spacing(1).width(width))
+            let width = fit_labels(
+                if cfg!(windows) { 210.0 } else { 180.0 },
+                CHECKABLE_EXTRA,
+                LABEL_SIZE,
+                SortKey::ALL
+                    .iter()
+                    .map(|key| key.label())
+                    .chain([fl!("sort-descending")])
+                    .chain(cfg!(windows).then(|| fl!("sort-explorer"))),
+            );
+            container(column(items).spacing(1).width(width))
                 .padding(Padding::from(4))
-                .style(theme::panel);
-
-            let positioned = container(keep_open(panel.into())).padding(Padding {
-                top: 2.0,
-                right: 0.0,
-                bottom: 0.0,
-                left: 100.0,
-            });
-
-            Some(positioned.into())
+                .style(theme::panel)
         }
         OpenMenu::Layout => {
             let toggle = |label: String, active: bool, msg: fn(bool) -> Message| {
@@ -260,7 +282,7 @@ pub fn dropdown<'a>(
                     .text_size(13)
             };
 
-            let panel = container(
+            container(
                 column![
                     toggle(fl!("layout-filmstrip"), layout_vis.show_filmstrip, |_| {
                         Message::Toolbar(ToolbarMessage::ToggleFilmstrip)
@@ -285,21 +307,35 @@ pub fn dropdown<'a>(
                 ]
                 .spacing(6)
                 .padding([6, 12])
-                .width(180),
+                .width(fit_labels(
+                    180.0,
+                    TOGGLE_EXTRA,
+                    LABEL_SIZE,
+                    [
+                        fl!("layout-filmstrip"),
+                        fl!("layout-slider"),
+                        fl!("layout-footer"),
+                        fl!("layout-info-panel"),
+                        fl!("layout-checkerboard"),
+                        fl!("layout-light-theme"),
+                    ],
+                )),
             )
-            .style(theme::panel);
+            .style(theme::panel)
+        }
+    };
 
-            // Position under the "Layout" tab.
-            let positioned = container(keep_open(panel.into())).padding(Padding {
+    let panel = mouse_area(panel).on_press(Message::Toolbar(ToolbarMessage::KeepMenuOpen));
+    Some(
+        container(panel)
+            .padding(Padding {
                 top: 2.0,
                 right: 0.0,
                 bottom: 0.0,
-                left: 144.0,
-            });
-
-            Some(positioned.into())
-        }
-    }
+                left: open.tab_x() + 2.0,
+            })
+            .into(),
+    )
 }
 
 #[cfg(test)]
@@ -338,6 +374,15 @@ mod tests {
         let mut ui = simulator(menu_bar(None));
         for tab in ["File", "Zoom", "Sort", "Layout"] {
             assert!(ui.find(tab).is_ok(), "missing tab: {tab}");
+        }
+    }
+
+    #[test]
+    fn each_dropdown_starts_at_its_tab() {
+        let mut ui = simulator(menu_bar(None));
+        for menu in OpenMenu::ALL {
+            let label = ui.find(menu.label().as_str()).unwrap();
+            assert_eq!(label.bounds().x, menu.tab_x() + TAB_PADDING);
         }
     }
 

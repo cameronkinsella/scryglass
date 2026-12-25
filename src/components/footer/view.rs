@@ -6,7 +6,7 @@ use iced::widget::{button, container, row, space, text};
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Message, ViewerMessage};
-use crate::ui::theme;
+use crate::ui::{fit_labels, theme};
 
 /// Render the footer bar. Items have minimum widths so positions stay
 /// stable as values change.
@@ -19,19 +19,20 @@ pub fn footer<'a>(
 ) -> Element<'a, Message> {
     use crate::ui::icons;
 
-    let dimensions_item = row![
-        icons::aspect_ratio().size(13),
-        text(format!(" {dimensions}")).size(13),
-    ]
-    .align_y(Alignment::Center)
-    .width(Length::Fixed(145.0));
+    // Around the text of the two items below: the icon and some slack.
+    const EXTRA: f32 = 20.0;
 
-    let file_size_item = row![
-        icons::hdd().size(13),
-        text(format!(" {file_size}")).size(13),
-    ]
-    .align_y(Alignment::Center)
-    .width(Length::Fixed(90.0));
+    let dimensions = format!(" {dimensions}");
+    let dimensions_width = fit_labels(145.0, EXTRA, 13.0, [&dimensions]);
+    let dimensions_item = row![icons::aspect_ratio().size(13), text(dimensions).size(13)]
+        .align_y(Alignment::Center)
+        .width(Length::Fixed(dimensions_width));
+
+    let file_size = format!(" {file_size}");
+    let file_size_width = fit_labels(90.0, EXTRA, 13.0, [&file_size]);
+    let file_size_item = row![icons::hdd().size(13), text(file_size).size(13)]
+        .align_y(Alignment::Center)
+        .width(Length::Fixed(file_size_width));
 
     // Fixed-width container so the footer doesn't shift as the % changes.
     let zoom_item = container(

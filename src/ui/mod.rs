@@ -59,6 +59,38 @@ pub fn overlay_card<'a, M: Clone + 'a>(
     )
 }
 
+/// The width `content` takes on one line at `size`.
+pub fn text_width(content: &str, size: f32) -> f32 {
+    use iced::advanced::text::{self, Paragraph as _};
+
+    let paragraph = <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: text::LineHeight::default(),
+        font: iced::Font::DEFAULT,
+        align_x: text::Alignment::Default,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::default(),
+        wrapping: text::Wrapping::None,
+    });
+    // Rounded up, or a label laid out at exactly this width can still wrap.
+    paragraph.min_width().ceil() + 1.0
+}
+
+/// The width that shows every label on one line, and never less than `min`.
+/// `extra` is what surrounds a label in its row: padding, icons, switches.
+pub fn fit_labels<S: AsRef<str>>(
+    min: f32,
+    extra: f32,
+    size: f32,
+    labels: impl IntoIterator<Item = S>,
+) -> f32 {
+    labels.into_iter().fold(min, |width, label| {
+        width.max(text_width(label.as_ref(), size) + extra)
+    })
+}
+
 /// Format image dimensions for display (e.g. "256 × 512 pixels").
 pub fn format_dimensions(width: u32, height: u32) -> String {
     fl!(
@@ -97,6 +129,15 @@ pub fn file_size_label(size: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_widen_a_menu_only_past_its_minimum() {
+        assert_eq!(fit_labels(200.0, 24.0, 13.0, ["Auto"]), 200.0);
+        let long = "a label far too long for the usual menu width";
+        let width = fit_labels(200.0, 24.0, 13.0, ["Auto", long]);
+        assert_eq!(width, text_width(long, 13.0) + 24.0);
+        assert!(width > 200.0);
+    }
 
     #[test]
     fn format_file_size_covers_all_units() {
