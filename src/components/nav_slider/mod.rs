@@ -128,6 +128,11 @@ mod widget;
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use crate::app::state::LoadFailure;
+    use crate::media::MediaError;
+
     use super::*;
     use crate::app::test_support::{cache_thumb, viewing_app};
 
@@ -210,10 +215,10 @@ mod tests {
         app.viewer_mut().unwrap().slider_drag = Some(drag_at(2, true));
         // A recorded load error means the target is resolved; `has_full` treats
         // it as done, so the dwell leaves it alone.
-        app.viewer_mut()
-            .unwrap()
-            .failed_loads
-            .insert("c.png".into(), "x".into());
+        app.viewer_mut().unwrap().failed_loads.insert(
+            "c.png".into(),
+            LoadFailure::new(Path::new("c.png"), MediaError::Unsupported),
+        );
         let _ = update(&mut app.window, &mut app.shared, Message::DwellCheck);
         let viewer = app.viewer().unwrap();
         assert_eq!(viewer.pending_nav, None);

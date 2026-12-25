@@ -1,0 +1,6 @@
+# Read by i18n-embed-fl, which checks every message used in the code against
+# the fallback language at build time.
+fallback_language = "en"
+
+[fluent]
+assets_dir = "i18n"

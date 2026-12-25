@@ -6,6 +6,7 @@ use crate::app::{Message, SPINNER_DELAY, Shared, Window};
 use crate::components::{
     context_menu, empty, filmstrip, footer, info_panel, nav_slider, video_controls,
 };
+use crate::i18n::fl;
 use crate::ui;
 
 use super as viewer;
@@ -92,7 +93,7 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Messa
                         .unwrap_or_default();
                     let details: Vec<(String, String)> = vec![
                         (
-                            "Dimensions".to_string(),
+                            fl!("info-dimensions"),
                             viewer
                                 .displayed
                                 .original_size()
@@ -100,10 +101,10 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Messa
                                 .unwrap_or_else(|| "…".to_string()),
                         ),
                         (
-                            "File size".to_string(),
+                            fl!("info-file-size"),
                             ui::file_size_label(viewer.current_file_size),
                         ),
-                        ("Position".to_string(), viewer.nav.position_label()),
+                        (fl!("info-position"), viewer.nav.position_label()),
                     ];
                     let exif = viewer
                         .exif
@@ -246,7 +247,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
             // stands in, exactly like a still or animation without a texture.
             _ => blur_fallback(viewer, shared, win, viewer.displayed_path.as_deref()),
         },
-        DisplayedImage::Error { message } => ui::image_display::error_viewport(message),
+        DisplayedImage::Error(failure) => ui::image_display::error_viewport(&failure.to_string()),
     };
 
     // Behind non-surface content, a warmup surface builds the image pipeline
@@ -274,7 +275,7 @@ fn image_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     let image_view: Element<'_, Message> = if shared.config.standard.display.checkerboard
         && !matches!(
             viewer.displayed,
-            DisplayedImage::None | DisplayedImage::Error { .. }
+            DisplayedImage::None | DisplayedImage::Error(_)
         ) {
         Stack::with_children(vec![ui::checkerboard::checkerboard(), image_view]).into()
     } else {

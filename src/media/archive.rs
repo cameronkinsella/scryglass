@@ -19,6 +19,7 @@ use anyhow::Context;
 use anyhow::{Result, anyhow};
 
 use crate::config::AppConfig;
+use crate::i18n::fl;
 
 /// Archive container formats we can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,7 +84,7 @@ pub struct ArchiveIndex {
 impl ArchiveIndex {
     /// List the archive's image entries. Blocking, run on a worker.
     pub fn open(path: &Path) -> Result<Self> {
-        let kind = kind_of(path).ok_or_else(|| anyhow!("not a supported archive"))?;
+        let kind = kind_of(path).ok_or_else(|| anyhow!(fl!("error-not-an-archive")))?;
         let listing = match kind {
             Kind::Zip => list_zip(path)?,
             Kind::Tar => list_tar(open_tar(path)?)?,

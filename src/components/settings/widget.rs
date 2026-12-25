@@ -5,6 +5,7 @@ use iced::{Element, Length};
 
 use crate::app::SettingsMessage;
 use crate::config::AppConfig;
+use crate::i18n::fl;
 use crate::ui::theme;
 
 /// Render the settings card.
@@ -15,38 +16,40 @@ pub fn settings<'a>(
     associations_registered: bool,
     #[cfg(feature = "update-check")] update_status: Option<&crate::update_check::UpdateStatus>,
 ) -> Element<'a, SettingsMessage> {
-    let switch = |label: &str, on: bool, enabled: bool, msg: fn(bool) -> SettingsMessage| {
+    let switch = |label: String, on: bool, enabled: bool, msg: fn(bool) -> SettingsMessage| {
         toggler(on)
-            .label(label.to_string())
+            .label(label)
             .on_toggle_maybe(enabled.then_some(msg))
             .size(15)
             .text_size(13)
             .width(Length::Fill)
     };
 
-    let stepper =
-        |label: &str, value: String, dec: Option<SettingsMessage>, inc: Option<SettingsMessage>| {
-            let small = |t: &str, msg: Option<SettingsMessage>| {
-                button(text(t.to_string()).size(13))
-                    .on_press_maybe(msg)
-                    .padding([1, 8])
-                    .style(button::secondary)
-            };
-            row![
-                text(label.to_string()).size(13).width(Length::Fill),
-                small("−", dec),
-                text(value).size(13).width(Length::Fixed(64.0)).center(),
-                small("+", inc),
-            ]
-            .spacing(4)
-            .align_y(iced::Alignment::Center)
+    let stepper = |label: String,
+                   value: String,
+                   dec: Option<SettingsMessage>,
+                   inc: Option<SettingsMessage>| {
+        let small = |t: &str, msg: Option<SettingsMessage>| {
+            button(text(t.to_string()).size(13))
+                .on_press_maybe(msg)
+                .padding([1, 8])
+                .style(button::secondary)
         };
+        row![
+            text(label).size(13).width(Length::Fill),
+            small("−", dec),
+            text(value).size(13).width(Length::Fixed(64.0)).center(),
+            small("+", inc),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center)
+    };
 
     let depth = config.standard.browsing.prefetch_depth;
 
     let mut rows = column![
         row![
-            text("Settings").size(16),
+            text(fl!("settings-title")).size(16),
             button(container(crate::ui::icons::question_circle().size(16)).center(Length::Fill),)
                 .on_press(SettingsMessage::ShowHelp)
                 .width(Length::Fixed(26.0))
@@ -57,27 +60,27 @@ pub fn settings<'a>(
         .spacing(8)
         .align_y(iced::Alignment::Center),
         switch(
-            "Read-only mode (no delete or rename)",
+            fl!("settings-read-only"),
             config.standard.files.read_only,
             true,
             |_| SettingsMessage::ToggleReadOnly
         ),
         // Useless while read-only blocks deletion outright, so grey it out then.
         switch(
-            "Confirm before deleting",
+            fl!("settings-confirm-delete"),
             config.standard.files.confirm_delete,
             !config.standard.files.read_only,
             |_| SettingsMessage::ToggleConfirmDelete,
         ),
         switch(
-            "Mouse edge navigation",
+            fl!("settings-mouse-nav"),
             config.standard.files.mouse_nav,
             true,
             |_| { SettingsMessage::ToggleMouseNav }
         ),
         rule::horizontal(1),
         stepper(
-            "Prefetch depth",
+            fl!("settings-prefetch-depth"),
             depth.to_string(),
             (depth > 0).then(|| SettingsMessage::SetPrefetchDepth(depth - 1)),
             (depth < 10).then(|| SettingsMessage::SetPrefetchDepth(depth + 1)),
@@ -91,7 +94,7 @@ pub fn settings<'a>(
     {
         rows = rows.push(rule::horizontal(1));
         rows = rows.push(switch(
-            "Persistent thumbnails",
+            fl!("settings-disk-thumbs"),
             config.standard.browsing.disk_thumbs,
             true,
             |_| SettingsMessage::ToggleDiskThumbs,
@@ -101,10 +104,10 @@ pub fn settings<'a>(
             .unwrap_or_else(|| "…".to_string());
         rows = rows.push(
             row![
-                text(format!("Thumbnail store: {size_label}"))
+                text(fl!("settings-thumb-store", size = size_label))
                     .size(13)
                     .width(Length::Fill),
-                button(text("Clear").size(13))
+                button(text(fl!("settings-thumb-store-clear")).size(13))
                     .on_press(SettingsMessage::ClearDiskThumbs)
                     .padding([3, 12])
                     .style(button::secondary),
@@ -117,7 +120,7 @@ pub fn settings<'a>(
     {
         rows = rows.push(rule::horizontal(1));
         rows = rows.push(switch(
-            "Hardware video decode",
+            fl!("settings-hardware-decode"),
             config.standard.video.hardware_decode,
             true,
             |_| SettingsMessage::ToggleHardwareDecode,
@@ -127,9 +130,15 @@ pub fn settings<'a>(
     // Windows "Open with" needs a one-time per-user registration.
     if cfg!(target_os = "windows") {
         let (caption, action) = if associations_registered {
-            ("scryglass is in the Open with menu for images", "Remove")
+            (
+                fl!("settings-associations-on"),
+                fl!("settings-associations-remove"),
+            )
         } else {
-            ("Offer scryglass when opening images", "Set up")
+            (
+                fl!("settings-associations-off"),
+                fl!("settings-associations-add"),
+            )
         };
         rows = rows.push(rule::horizontal(1));
         rows = rows.push(
@@ -146,7 +155,7 @@ pub fn settings<'a>(
 
     rows = rows.push(rule::horizontal(1));
     rows = rows.push(
-        button(text("Advanced settings").size(12))
+        button(text(fl!("settings-advanced")).size(12))
             .on_press(SettingsMessage::OpenAdvanced)
             .padding([2, 6])
             .style(theme::link_button),
@@ -175,7 +184,7 @@ fn update_section<'a>(
     use crate::update_check::UpdateStatus;
 
     let checking = matches!(status, Some(UpdateStatus::Checking));
-    let check = button(text("Check for updates").size(13))
+    let check = button(text(fl!("update-check")).size(13))
         // Disabled mid-check so a double press can't fire two requests.
         .on_press_maybe((!checking).then_some(SettingsMessage::CheckForUpdates))
         .padding([3, 12])
@@ -185,13 +194,15 @@ fn update_section<'a>(
         return check.into();
     };
     let result: Element<'a, SettingsMessage> = match status {
-        UpdateStatus::Checking => text("Checking…")
+        UpdateStatus::Checking => text(fl!("update-checking"))
             .size(13)
             .style(theme::secondary_text)
             .into(),
         UpdateStatus::UpToDate => row![
             icons::check_lg().size(13).style(theme::success_text),
-            text("Up to date").size(13).style(theme::success_text),
+            text(fl!("update-current"))
+                .size(13)
+                .style(theme::success_text),
         ]
         .spacing(5)
         .align_y(iced::Alignment::Center)
@@ -199,7 +210,7 @@ fn update_section<'a>(
         UpdateStatus::Available { version, url } => button(
             row![
                 icons::arrow_repeat().size(13),
-                text(format!("v{version} available")).size(13),
+                text(fl!("update-available", version = version.as_str())).size(13),
             ]
             .spacing(5)
             .align_y(iced::Alignment::Center),
@@ -208,7 +219,7 @@ fn update_section<'a>(
         .padding([2, 6])
         .style(theme::link_button)
         .into(),
-        UpdateStatus::Failed => text("Couldn't check for updates")
+        UpdateStatus::Failed => text(fl!("update-failed"))
             .size(13)
             .style(theme::secondary_text)
             .into(),

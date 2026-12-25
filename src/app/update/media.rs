@@ -2,13 +2,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::i18n::fl;
 use crate::media::MediaError;
 use crate::media::animation::AnimatedImage;
 use crate::media::pipeline::{ThumbUrgency, thumb_key};
 use crate::media::store::{AnimRam, ImageKey, RamImage, Tier};
 use crate::ui::image_surface::Keepalive;
 
-use crate::app::state::{Session, Thumb, Viewer};
+use crate::app::state::{LoadFailure, Session, Thumb, Viewer};
 
 /// How one tile production ended.
 #[derive(Debug, Clone)]
@@ -90,7 +91,7 @@ pub enum Message {
         result: Result<Thumb, MediaError>,
     },
     FileSizeProbed(PathBuf, u64),
-    ExifLoaded(PathBuf, Vec<(String, String)>),
+    ExifLoaded(PathBuf, Vec<(exif::Tag, String)>),
     /// Debounced after navigation settles on a view-res neighbor: promote its
     /// lease to a full-res texture so zoom is crisp, unless navigation moved on.
     PromoteCurrent(PathBuf),
@@ -295,7 +296,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     win,
                     shared,
                     crate::components::toasts::ToastKind::Error,
-                    format!("Animation is too large to display ({}x{})", dims.0, dims.1),
+                    fl!(
+                        "animation-too-large",
+                        width = dims.0.to_string(),
+                        height = dims.1.to_string()
+                    ),
                 )
             } else {
                 Task::none()
@@ -358,12 +363,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             // The file exists but won't decode (a video renamed to .png, a
             // truncated image). Remember it and show the error in place.
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let message = format!("{name}\n\n{err}");
-            viewer.failed_loads.insert(path.clone(), message.clone());
+            let failure = LoadFailure::new(&path, err);
+            viewer.failed_loads.insert(path.clone(), failure.clone());
 
             if is_pending && let Some((index, _)) = pending {
                 return Task::batch([retry_jobs, complete_navigation(win, shared, index, false)]);
@@ -373,7 +374,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let already_shown = matches!(viewer.displayed, DisplayedImage::Full { .. })
                 && viewer.displayed_path.as_deref() == Some(&*path);
             if !already_shown {
-                viewer.displayed = DisplayedImage::Error { message };
+                viewer.displayed = DisplayedImage::Error(failure);
                 viewer.displayed_path = Some(path.clone());
             }
             retry_jobs
@@ -1011,10 +1012,10 @@ mod tests {
         for scan_needed in [false, true] {
             for reversed in [false, true] {
                 let mut app = viewing_app(&["a.png", "b.png"], 0);
-                app.viewer_mut()
-                    .unwrap()
-                    .failed_loads
-                    .insert("b.png".into(), "broken".into());
+                app.viewer_mut().unwrap().failed_loads.insert(
+                    "b.png".into(),
+                    LoadFailure::new(Path::new("b.png"), MediaError::Unsupported),
+                );
                 app.viewer().unwrap().scan_needed.set(scan_needed);
                 let _ = super::super::fire_resort(&app.window, &app.shared);
                 let request = app.viewer().unwrap().sort_request.get();
@@ -1047,10 +1048,10 @@ mod tests {
     #[test]
     fn failed_filesystem_refresh_keeps_decode_errors_and_the_pending_scan() {
         let mut app = viewing_app(&["a.png"], 0);
-        app.viewer_mut()
-            .unwrap()
-            .failed_loads
-            .insert("a.png".into(), "broken".into());
+        app.viewer_mut().unwrap().failed_loads.insert(
+            "a.png".into(),
+            LoadFailure::new(Path::new("a.png"), MediaError::Unsupported),
+        );
         app.viewer().unwrap().scan_needed.set(true);
         let _ = super::super::fire_resort(&app.window, &app.shared);
         let request = app.viewer().unwrap().sort_request.get();
@@ -1077,10 +1078,10 @@ mod tests {
     fn external_changes_keep_scroll_and_clear_failed_loads_through_the_shared_queue() {
         let mut app = viewing_app(&["folder/a.png"], 0);
         app.viewer_mut().unwrap().filmstrip_scroll_x = 240.0;
-        app.viewer_mut()
-            .unwrap()
-            .failed_loads
-            .insert("folder/a.png".into(), "failed".into());
+        app.viewer_mut().unwrap().failed_loads.insert(
+            "folder/a.png".into(),
+            LoadFailure::new(Path::new("folder/a.png"), MediaError::Unsupported),
+        );
         let _ = super::super::open::update(
             &mut app.window,
             &mut app.shared,
@@ -1390,7 +1391,7 @@ mod tests {
         // The cursor crossed onto the broken file rather than stalling before it,
         // and the file now shows an error instead of nothing.
         assert_eq!(v.nav.cursor(), 1);
-        assert!(matches!(v.displayed, DisplayedImage::Error { .. }));
+        assert!(matches!(v.displayed, DisplayedImage::Error(_)));
         assert!(v.failed_loads.contains_key(b.as_path()));
         // `dir` (a TempDir) removes itself on drop.
     }
@@ -1504,7 +1505,7 @@ mod tests {
         // stay listed and show an error stop, not silently vanish.
         assert_eq!(v.nav.len(), 2);
         assert!(v.failed_loads.contains_key(entry.as_path()));
-        assert!(matches!(v.displayed, DisplayedImage::Error { .. }));
+        assert!(matches!(v.displayed, DisplayedImage::Error(_)));
     }
 
     #[test]

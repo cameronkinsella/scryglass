@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::fl;
+
 /// Which color theme the UI uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeChoice {
@@ -32,11 +34,11 @@ impl SortKey {
     pub const ALL: &'static [SortKey] = &[SortKey::Name, SortKey::DateModified, SortKey::Size];
 
     /// Human-readable label for menu display.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            SortKey::Name => "Name",
-            SortKey::DateModified => "Date modified",
-            SortKey::Size => "Size",
+            SortKey::Name => fl!("sort-name"),
+            SortKey::DateModified => fl!("sort-date-modified"),
+            SortKey::Size => fl!("sort-size"),
         }
     }
 }
@@ -71,14 +73,14 @@ impl ZoomMode {
     ];
 
     /// Human-readable label for menu display.
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
-            ZoomMode::Auto => "Auto",
-            ZoomMode::LockZoomRatio => "Lock Zoom Ratio",
-            ZoomMode::ScaleToWidth => "Scale to Width",
-            ZoomMode::ScaleToHeight => "Scale to Height",
-            ZoomMode::ScaleToFit => "Scale to Fit",
-            ZoomMode::ScaleToFill => "Scale to Fill",
+            ZoomMode::Auto => fl!("zoom-auto"),
+            ZoomMode::LockZoomRatio => fl!("zoom-lock-ratio"),
+            ZoomMode::ScaleToWidth => fl!("zoom-to-width"),
+            ZoomMode::ScaleToHeight => fl!("zoom-to-height"),
+            ZoomMode::ScaleToFit => fl!("zoom-to-fit"),
+            ZoomMode::ScaleToFill => fl!("zoom-to-fill"),
         }
     }
 }

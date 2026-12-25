@@ -6,6 +6,7 @@ use iced::widget::image::Handle;
 
 use crate::components::modal::VideoResume;
 use crate::components::toasts::ToastKind;
+use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 
 use super::push_toast;
@@ -26,7 +27,7 @@ pub(crate) fn file_op_target(
             win,
             shared,
             ToastKind::Info,
-            "Archive entries can't be modified".into(),
+            fl!("archive-read-only"),
         ));
     }
     if shared.config.standard.files.read_only {
@@ -34,7 +35,7 @@ pub(crate) fn file_op_target(
             win,
             shared,
             ToastKind::Info,
-            "Read-only mode is on".into(),
+            fl!("read-only-on"),
         ));
     }
     Ok(win
@@ -89,7 +90,7 @@ pub(crate) fn copy_bitmap(handle: &Handle, turns: u8) -> Result<(), String> {
         ..
     } = handle
     else {
-        return Err("no pixel data available".into());
+        return Err(fl!("error-no-pixels"));
     };
     if !turns.is_multiple_of(4) {
         return copy_rgba_bitmap(*width, *height, pixels.as_ref().into(), turns);
@@ -113,7 +114,7 @@ pub(crate) fn copy_rgba_bitmap(
     turns: u8,
 ) -> Result<(), String> {
     let (width, height, pixels) = crate::media::turn_rgba(width, height, pixels, turns)
-        .ok_or("pixel data does not match its size")?;
+        .ok_or_else(|| fl!("error-pixel-size"))?;
     let mut clipboard = arboard::Clipboard::new().map_err(|e| e.to_string())?;
     clipboard
         .set_image(arboard::ImageData {
@@ -146,17 +147,17 @@ pub(crate) fn purge_disk_thumb(pipeline: &Pipeline, path: &std::path::Path) -> T
 pub(crate) fn validate_rename(input: &str) -> Result<String, String> {
     let name = input.trim();
     if name.is_empty() {
-        return Err("Name can't be empty".into());
+        return Err(fl!("error-name-empty"));
     }
     if name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) {
-        return Err("Name contains invalid characters".into());
+        return Err(fl!("error-name-invalid"));
     }
     let supported = std::path::Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(crate::config::AppConfig::is_supported_extension);
     if !supported {
-        return Err("Name must keep a supported image extension".into());
+        return Err(fl!("error-name-extension"));
     }
     Ok(name.to_string())
 }

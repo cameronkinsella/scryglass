@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::i18n::fl;
 use crate::media::archive::ArchiveIndex;
 
 #[derive(Debug, Clone)]
@@ -105,7 +106,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             win.opening_since = None;
             match Nav::new(files, &start_file) {
                 Ok(nav) => open_viewer(win, shared, nav, Source::Fs, opened_dir, None, watch),
-                Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
+                Err(e) => push_toast(
+                    win,
+                    shared,
+                    ToastKind::Error,
+                    fl!("failed-open", reason = e.to_string()),
+                ),
             }
         }
 
@@ -150,7 +156,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     Some(explorer_active),
                     watch,
                 ),
-                Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't open: {e}")),
+                Err(e) => push_toast(
+                    win,
+                    shared,
+                    ToastKind::Error,
+                    fl!("failed-open", reason = e.to_string()),
+                ),
             }
         }
 
@@ -160,7 +171,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 win,
                 shared,
                 ToastKind::Error,
-                format!("Couldn't open: {err}"),
+                fl!("failed-open", reason = err),
             )
         }
 
@@ -176,9 +187,9 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     win,
                     shared,
                     ToastKind::Error,
-                    format!(
-                        "{}: archive contains no supported images",
-                        archive_path
+                    fl!(
+                        "error-empty-archive",
+                        archive = archive_path
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_default()
@@ -193,7 +204,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 win,
                 shared,
                 ToastKind::Error,
-                format!("Couldn't open archive: {err}"),
+                fl!("failed-open-archive", reason = err),
             )
         }
 
@@ -203,15 +214,16 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>();
+            let (images, archives) = (fl!("filter-images"), fl!("filter-archives"));
             Task::perform(
                 async move {
                     let handle = rfd::AsyncFileDialog::new()
                         .add_filter(
-                            "Images",
+                            images,
                             &extensions.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
                         )
                         .add_filter(
-                            "Archives",
+                            archives,
                             &["zip", "cbz", "tar", "gz", "tgz", "7z", "cb7", "rar", "cbr"],
                         )
                         .pick_file()

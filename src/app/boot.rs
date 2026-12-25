@@ -7,6 +7,7 @@ use iced::{Point, Size, Task, window};
 
 use crate::components::toasts::ToastKind;
 use crate::config::{AppConfig, ConfigLoad};
+use crate::i18n::fl;
 use crate::media::disk_thumbs::DiskThumbs;
 use crate::media::pipeline::Pipeline;
 
@@ -77,9 +78,7 @@ pub fn boot(
                     &mut win,
                     &mut shared,
                     ToastKind::Error,
-                    "config.toml couldn't be parsed. Running on defaults. \
-                     Your file was kept as config.toml.bak."
-                        .into(),
+                    fl!("config-unparsable"),
                 ),
             )
         }
@@ -98,9 +97,7 @@ pub fn boot(
                 &mut win,
                 &mut shared,
                 ToastKind::Error,
-                "The data folder next to scryglass isn't writable. \
-                 Using the system config location instead."
-                    .into(),
+                fl!("data-folder-read-only"),
             ),
         )
     } else {
@@ -121,7 +118,7 @@ pub fn boot(
                             initial_open_path(Some(path))
                                 .expect("a path was supplied")
                                 .map_err(|path| {
-                                    format!("{}: no such file or folder", path.display())
+                                    fl!("error-no-such-path", path = path.display().to_string())
                                 })
                         })
                         .await

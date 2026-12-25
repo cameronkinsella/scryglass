@@ -7,6 +7,7 @@ use iced::widget::{center, container, image, text};
 use iced::{ContentFit, Element, Length, Rectangle};
 
 use crate::app::Message;
+use crate::i18n::fl;
 use crate::ui::geometry::display_geometry;
 
 /// Render a thumbnail blur into exactly the rect the resident content will occupy.
@@ -94,7 +95,7 @@ pub fn image_display<'a>(
 /// Render the empty/waiting state drop prompt.
 pub fn drop_prompt<'a>() -> Element<'a, Message> {
     center(
-        text("Drop an image here to begin")
+        text(fl!("drop-prompt"))
             .size(24)
             .width(Length::Fill)
             .center()

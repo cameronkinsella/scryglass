@@ -52,6 +52,7 @@ use crate::app::{
 };
 use crate::components::toasts::ToastKind;
 use crate::config::ZoomMode;
+use crate::i18n::fl;
 use crate::media::store::ImageKey;
 use crate::ui::geometry::turned_size;
 
@@ -366,12 +367,7 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
                 return Task::none();
             };
             if too_large_to_turn(viewer, shared) {
-                return push_toast(
-                    win,
-                    shared,
-                    ToastKind::Info,
-                    "This image is too large to rotate.".into(),
-                );
+                return push_toast(win, shared, ToastKind::Info, fl!("too-large-to-rotate"));
             }
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
@@ -389,7 +385,7 @@ fn update_view(win: &mut Window, shared: &mut Shared, message: Message) -> Task<
                 }
                 DisplayedImage::None
                 | DisplayedImage::Placeholder(_)
-                | DisplayedImage::Error { .. } => Task::none(),
+                | DisplayedImage::Error(_) => Task::none(),
             }
         }
         Message::ToggleCheckerboard => {

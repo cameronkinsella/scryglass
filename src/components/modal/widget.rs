@@ -6,6 +6,7 @@ use iced::widget::{button, center, column, container, row, text, text_input};
 use iced::{Element, Length};
 
 use crate::app::ModalMessage;
+use crate::i18n::fl;
 use crate::ui::theme;
 
 /// Per-window ID so the rename input can be focused when the dialog opens,
@@ -17,16 +18,16 @@ pub fn rename_input_id(window: iced::window::Id) -> iced::widget::Id {
 /// "Move to Recycle Bin?" confirmation.
 pub fn confirm_delete<'a>(file_name: &str) -> Element<'a, ModalMessage> {
     let card = column![
-        text("Move to Recycle Bin?").size(15),
+        text(fl!("delete-title")).size(15),
         text(file_name.to_string())
             .size(13)
             .style(theme::secondary_text),
         row![
-            button(text("Delete").size(13))
+            button(text(fl!("delete-confirm")).size(13))
                 .on_press(ModalMessage::ConfirmDeleteNow)
                 .padding([5, 14])
                 .style(button::danger),
-            button(text("Cancel").size(13))
+            button(text(fl!("dialog-cancel")).size(13))
                 .on_press(ModalMessage::Cancel)
                 .padding([5, 14])
                 .style(button::secondary),
@@ -46,7 +47,7 @@ pub fn rename_dialog<'a>(
     input: &str,
     warning: Option<&str>,
 ) -> Element<'a, ModalMessage> {
-    let field = text_input("File name", input)
+    let field = text_input(&fl!("rename-placeholder"), input)
         .id(rename_input_id(window))
         .on_input(ModalMessage::RenameInput)
         .on_submit(ModalMessage::CommitRename)
@@ -54,11 +55,11 @@ pub fn rename_dialog<'a>(
         .width(Length::Fixed(280.0));
 
     let buttons = row![
-        button(text("Rename").size(13))
+        button(text(fl!("rename-confirm")).size(13))
             .on_press(ModalMessage::CommitRename)
             .padding([5, 14])
             .style(button::primary),
-        button(text("Cancel").size(13))
+        button(text(fl!("dialog-cancel")).size(13))
             .on_press(ModalMessage::Cancel)
             .padding([5, 14])
             .style(button::secondary),
@@ -66,7 +67,7 @@ pub fn rename_dialog<'a>(
     .spacing(8);
 
     let mut items: Vec<Element<'a, ModalMessage>> =
-        vec![text("Rename").size(15).into(), field.into()];
+        vec![text(fl!("rename-title")).size(15).into(), field.into()];
     if let Some(w) = warning {
         items.push(
             text(w.to_string())

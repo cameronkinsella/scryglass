@@ -23,6 +23,8 @@ pub mod store;
 pub mod thumbs;
 pub mod tiles;
 
+use crate::i18n::fl;
+
 /// Longest side of generated thumbnails, in pixels.
 pub const THUMB_DIM: u32 = 256;
 
@@ -65,14 +67,17 @@ pub enum DecodedMedia {
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum MediaError {
     /// A newer navigation made this load irrelevant before it finished.
-    #[error("load cancelled")]
+    #[error("{}", fl!("error-load-cancelled"))]
     Cancelled,
-    #[error("unsupported format")]
+    #[error("{}", fl!("error-unsupported-format"))]
     Unsupported,
-    #[error("could not read file: {0}")]
+    #[error("{}", fl!("error-read", reason = .0.as_str()))]
     Read(String),
-    #[error("could not decode image: {0}")]
+    #[error("{}", fl!("error-decode", reason = .0.as_str()))]
     Decode(String),
+    /// A video that would not open, in the player's own words.
+    #[error("{0}")]
+    Playback(String),
 }
 
 /// A file's true format, sniffed from its leading bytes. Used to warn when a

@@ -17,6 +17,7 @@ use crate::app::update::{copy_bitmap, copy_rgba_bitmap, push_toast};
 use crate::app::{ContextMenuMessage, Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
+use crate::i18n::fl;
 use crate::media::pipeline::Source;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -42,8 +43,13 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     match message {
         Message::CopyImageFinished(result) => match result {
-            Ok(()) => push_toast(win, shared, ToastKind::Info, "Image copied".into()),
-            Err(e) => push_toast(win, shared, ToastKind::Error, format!("Couldn't copy: {e}")),
+            Ok(()) => push_toast(win, shared, ToastKind::Info, fl!("copied-image")),
+            Err(e) => push_toast(
+                win,
+                shared,
+                ToastKind::Error,
+                fl!("failed-copy", reason = e),
+            ),
         },
 
         Message::Show => {
@@ -85,15 +91,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 }),
                 DisplayedImage::None
                 | DisplayedImage::Placeholder(_)
-                | DisplayedImage::Error { .. } => None,
+                | DisplayedImage::Error(_) => None,
             };
             let Some(task) = task else {
-                return push_toast(
-                    win,
-                    shared,
-                    ToastKind::Info,
-                    "Image is still loading".into(),
-                );
+                return push_toast(win, shared, ToastKind::Info, fl!("still-loading"));
             };
             Task::perform(
                 async move { task.await.map_err(|e| e.to_string()).and_then(|r| r) },
@@ -113,7 +114,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             .discard();
             Task::batch([
                 copy,
-                push_toast(win, shared, ToastKind::Info, "File copied".to_string()),
+                push_toast(win, shared, ToastKind::Info, fl!("copied-file")),
             ])
         }
 
@@ -132,7 +133,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             };
             Task::batch([
                 iced::clipboard::write(path_str),
-                push_toast(win, shared, ToastKind::Info, "Path copied".to_string()),
+                push_toast(win, shared, ToastKind::Info, fl!("copied-path")),
             ])
         }
 
@@ -149,7 +150,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 .unwrap_or_default();
             Task::batch([
                 iced::clipboard::write(name),
-                push_toast(win, shared, ToastKind::Info, "Filename copied".to_string()),
+                push_toast(win, shared, ToastKind::Info, fl!("copied-filename")),
             ])
         }
 

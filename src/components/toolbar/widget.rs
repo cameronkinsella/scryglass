@@ -6,6 +6,7 @@ use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{Message, OpenMessage, SettingsMessage, ToolbarMessage, ViewerMessage};
 use crate::config::{SortKey, ZoomMode};
+use crate::i18n::fl;
 use crate::ui::{icons, theme};
 
 /// Layout visibility state passed into dropdown rendering.
@@ -39,7 +40,7 @@ pub enum OpenMenu {
 
 /// Render just the menu bar row (always visible at the top).
 pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
-    let tab = |label: &'a str, menu: OpenMenu, msg: Message| {
+    let tab = |label: String, menu: OpenMenu, msg: Message| {
         button(text(label).size(13))
             .on_press(msg)
             .padding([4, 10])
@@ -52,22 +53,22 @@ pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
 
     let bar = row![
         tab(
-            "File",
+            fl!("menu-file"),
             OpenMenu::File,
             Message::Toolbar(ToolbarMessage::ToggleFileMenu),
         ),
         tab(
-            "Zoom",
+            fl!("menu-zoom"),
             OpenMenu::Zoom,
             Message::Toolbar(ToolbarMessage::ToggleZoomMenu),
         ),
         tab(
-            "Sort",
+            fl!("menu-sort"),
             OpenMenu::Sort,
             Message::Toolbar(ToolbarMessage::ToggleSortMenu),
         ),
         tab(
-            "Layout",
+            fl!("menu-layout"),
             OpenMenu::Layout,
             Message::Toolbar(ToolbarMessage::ToggleLayoutMenu),
         ),
@@ -105,8 +106,8 @@ pub fn dropdown<'a>(
     };
 
     // A plain action item: label only, aligned with checkable items.
-    let item = |label: &str, msg: Message| {
-        button(text(label.to_string()).size(13))
+    let item = |label: String, msg: Message| {
+        button(text(label).size(13))
             .on_press(msg)
             .padding([6, 12])
             .width(Length::Fill)
@@ -115,12 +116,12 @@ pub fn dropdown<'a>(
 
     // A checkable item: a fixed-width checkmark slot keeps labels aligned
     // whether or not the entry is selected.
-    let checkable = |label: &str, selected: bool, msg: Message| {
+    let checkable = |label: String, selected: bool, msg: Message| {
         let check = icons::check_lg()
             .size(12)
             .width(Length::Fixed(18.0))
             .style(theme::check_indicator(selected));
-        let content = row![check, text(label.to_string()).size(13)]
+        let content = row![check, text(label).size(13)]
             .spacing(4)
             .align_y(Alignment::Center);
         button(content)
@@ -134,12 +135,15 @@ pub fn dropdown<'a>(
         OpenMenu::File => {
             let panel = container(
                 column![
-                    item("Open…", Message::Open(OpenMessage::OpenFile)),
-                    item("Close", Message::Open(OpenMessage::CloseFile)),
+                    item(fl!("file-open"), Message::Open(OpenMessage::OpenFile)),
+                    item(fl!("file-close"), Message::Open(OpenMessage::CloseFile)),
                     rule::horizontal(1),
-                    item("Settings…", Message::Settings(SettingsMessage::Open)),
+                    item(
+                        fl!("file-settings"),
+                        Message::Settings(SettingsMessage::Open)
+                    ),
                     rule::horizontal(1),
-                    item("Quit", Message::Open(OpenMessage::Quit)),
+                    item(fl!("file-quit"), Message::Open(OpenMessage::Quit)),
                 ]
                 .width(160),
             )
@@ -170,7 +174,7 @@ pub fn dropdown<'a>(
             items.push(rule::horizontal(1).into());
             items.push(
                 checkable(
-                    "Nearest-neighbor zoom",
+                    fl!("zoom-nearest-neighbor"),
                     nearest_neighbor,
                     Message::Toolbar(ToolbarMessage::ToggleNearestNeighbor),
                 )
@@ -209,7 +213,7 @@ pub fn dropdown<'a>(
             items.push(rule::horizontal(1).into());
             items.push(
                 checkable(
-                    "Descending",
+                    fl!("sort-descending"),
                     sort.descending,
                     Message::Toolbar(ToolbarMessage::ToggleSortDirection),
                 )
@@ -225,7 +229,7 @@ pub fn dropdown<'a>(
                 items.push(rule::horizontal(1).into());
                 items.push(
                     checkable(
-                        "File Explorer sort order",
+                        fl!("sort-explorer"),
                         sort.explorer_enabled,
                         Message::Toolbar(ToolbarMessage::ToggleExplorerSort),
                     )
@@ -248,7 +252,7 @@ pub fn dropdown<'a>(
             Some(positioned.into())
         }
         OpenMenu::Layout => {
-            let toggle = |label: &'a str, active: bool, msg: fn(bool) -> Message| {
+            let toggle = |label: String, active: bool, msg: fn(bool) -> Message| {
                 toggler(active)
                     .label(label)
                     .on_toggle(msg)
@@ -258,22 +262,24 @@ pub fn dropdown<'a>(
 
             let panel = container(
                 column![
-                    toggle("Filmstrip", layout_vis.show_filmstrip, |_| {
+                    toggle(fl!("layout-filmstrip"), layout_vis.show_filmstrip, |_| {
                         Message::Toolbar(ToolbarMessage::ToggleFilmstrip)
                     }),
-                    toggle("Slider", layout_vis.show_slider, |_| {
+                    toggle(fl!("layout-slider"), layout_vis.show_slider, |_| {
                         Message::Toolbar(ToolbarMessage::ToggleSlider)
                     }),
-                    toggle("Footer", layout_vis.show_footer, |_| {
+                    toggle(fl!("layout-footer"), layout_vis.show_footer, |_| {
                         Message::Toolbar(ToolbarMessage::ToggleFooter)
                     }),
-                    toggle("Info panel", layout_vis.show_info, |_| {
+                    toggle(fl!("layout-info-panel"), layout_vis.show_info, |_| {
                         Message::Viewer(ViewerMessage::ToggleInfo)
                     }),
-                    toggle("Checkerboard", layout_vis.show_checkerboard, |_| {
-                        Message::Viewer(ViewerMessage::ToggleCheckerboard)
-                    }),
-                    toggle("Light theme", light_theme, |_| {
+                    toggle(
+                        fl!("layout-checkerboard"),
+                        layout_vis.show_checkerboard,
+                        |_| { Message::Viewer(ViewerMessage::ToggleCheckerboard) }
+                    ),
+                    toggle(fl!("layout-light-theme"), light_theme, |_| {
                         Message::Toolbar(ToolbarMessage::ToggleTheme)
                     }),
                 ]

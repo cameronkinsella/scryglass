@@ -12,6 +12,8 @@ pub mod video_surface;
 
 use iced::{Element, Length};
 
+use crate::i18n::fl;
+
 /// Present `content` as a click-away modal: an opaque backdrop that keeps the
 /// app behind inert and dismisses on any outside click, the content framed,
 /// centered, and scrollable, with a close X pinned to the top-right corner.
@@ -59,7 +61,11 @@ pub fn overlay_card<'a, M: Clone + 'a>(
 
 /// Format image dimensions for display (e.g. "256 × 512 pixels").
 pub fn format_dimensions(width: u32, height: u32) -> String {
-    format!("{width} × {height} pixels")
+    fl!(
+        "dimensions",
+        width = width.to_string(),
+        height = height.to_string()
+    )
 }
 
 /// Format a byte count into a human-readable size string.
@@ -68,14 +74,17 @@ pub fn format_file_size(bytes: u64) -> String {
     const MB: u64 = 1024 * KB;
     const GB: u64 = 1024 * MB;
 
+    let decimal = |unit: u64| {
+        format!("{:.1}", bytes as f64 / unit as f64).replace('.', &fl!("decimal-separator"))
+    };
     if bytes >= GB {
-        format!("{:.1} GB", bytes as f64 / GB as f64)
+        fl!("size-gb", size = decimal(GB))
     } else if bytes >= MB {
-        format!("{:.1} MB", bytes as f64 / MB as f64)
+        fl!("size-mb", size = decimal(MB))
     } else if bytes >= KB {
-        format!("{:.1} KB", bytes as f64 / KB as f64)
+        fl!("size-kb", size = decimal(KB))
     } else {
-        format!("{bytes} B")
+        fl!("size-bytes", size = bytes.to_string())
     }
 }
 

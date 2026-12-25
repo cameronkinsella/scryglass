@@ -1,12 +1,13 @@
 //! Session and viewer state.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use iced::time::Instant;
 use iced::widget::image::Handle;
 
 use crate::anim::AnimPlayer;
+use crate::media::MediaError;
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Source, thumb_key};
 use crate::media::store::Lease;
@@ -74,6 +75,25 @@ impl From<crate::media::ThumbData> for Thumb {
     }
 }
 
+/// A file that wouldn't load, kept as data so the message follows the
+/// interface language.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{name}\n\n{error}")]
+pub struct LoadFailure {
+    name: String,
+    error: MediaError,
+}
+
+impl LoadFailure {
+    pub fn new(path: &Path, error: MediaError) -> Self {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self { name, error }
+    }
+}
+
 /// What the image area is currently showing.
 #[derive(Default)]
 pub enum DisplayedImage {
@@ -99,7 +119,7 @@ pub enum DisplayedImage {
     Video { original_size: (u32, u32) },
     /// The file couldn't be decoded, so the image area shows this message
     /// instead of an image.
-    Error { message: String },
+    Error(LoadFailure),
 }
 
 impl DisplayedImage {
@@ -111,7 +131,7 @@ impl DisplayedImage {
             DisplayedImage::Full { original_size, .. } => Some(*original_size),
             DisplayedImage::Animated { original_size, .. } => Some(*original_size),
             DisplayedImage::Video { original_size } => Some(*original_size),
-            DisplayedImage::Error { .. } => None,
+            DisplayedImage::Error(_) => None,
         }
     }
 }
@@ -178,7 +198,7 @@ pub struct Viewer {
     pub failed_thumbs: HashSet<PathBuf>,
     /// Paths whose full decode failed, mapped to the error to show. Keeps a
     /// broken file navigable (it displays the message) instead of a dead end.
-    pub failed_loads: HashMap<PathBuf, String>,
+    pub failed_loads: HashMap<PathBuf, LoadFailure>,
     /// Which file the image area currently shows (full or placeholder).
     /// `None` until the first image appears.
     pub displayed_path: Option<PathBuf>,
@@ -231,7 +251,7 @@ pub struct Viewer {
     /// tell scrolling has stopped.
     pub filmstrip_scrolled_at: Instant,
     /// EXIF fields for the info panel, tagged with the file they describe.
-    pub exif: Option<(PathBuf, Vec<(String, String)>)>,
+    pub exif: Option<(PathBuf, Vec<(exif::Tag, String)>)>,
     /// Desired view rotation in quarter turns clockwise (0-3).
     /// Non-destructive, reset when navigating to another image.
     pub rotation: u8,
@@ -734,9 +754,10 @@ mod tests {
     fn a_failed_load_is_displayable_so_the_cursor_can_land() {
         let mut viewer = test_viewer(&["a.png", "b.png"], 0);
         assert!(!viewer.displayable(&ImageCache::new(0), Path::new("b.png")));
-        viewer
-            .failed_loads
-            .insert("b.png".into(), "could not decode".into());
+        viewer.failed_loads.insert(
+            "b.png".into(),
+            LoadFailure::new(Path::new("b.png"), MediaError::Unsupported),
+        );
         assert!(viewer.displayable(&ImageCache::new(0), Path::new("b.png")));
     }
 

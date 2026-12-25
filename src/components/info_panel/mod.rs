@@ -9,7 +9,7 @@ pub(crate) use view::WIDTH;
 pub(crate) fn view<'a>(
     file_name: &str,
     details: &[(String, String)],
-    exif: Option<&'a [(String, String)]>,
+    exif: Option<&'a [(exif::Tag, String)]>,
 ) -> Element<'a, Message> {
     view::info_panel(file_name, details, exif)
 }

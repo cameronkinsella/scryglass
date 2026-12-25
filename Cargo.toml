@@ -91,6 +91,10 @@ arc-swap = "1.9.2"
 rayon = "1.12.0"
 scryglass-shader-common = { version = "0.1.1", path = "shaders/common" }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+# Interface text in Fluent files, checked against the code at build time.
+i18n-embed = { version = "0.16.0", features = ["fluent-system"] }
+i18n-embed-fl = "0.10.1"
+rust-embed = "8.14.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Com_StructuredStorage", "Win32_System_SystemServices", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }

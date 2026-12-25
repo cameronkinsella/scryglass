@@ -36,6 +36,7 @@ use crate::app::update::{
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
+use crate::i18n::fl;
 
 pub(crate) fn view<'a>(win: &'a Window, _shared: &'a Shared) -> Element<'a, AppMessage> {
     match &win.modal {
@@ -92,7 +93,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     win,
                     shared,
                     ToastKind::Error,
-                    format!("Couldn't delete: {e}"),
+                    fl!("failed-delete", reason = e),
                 )
             }
             Ok(()) => {
@@ -110,13 +111,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
                 if !viewer.nav.remove(&path) {
                     win.session = Session::Empty;
-                    let toast =
-                        push_toast(win, shared, ToastKind::Info, "Moved to Recycle Bin".into());
+                    let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
                     return Task::batch([purge, toast]);
                 }
                 let cursor = viewer.nav.cursor();
                 let nav = complete_navigation(win, shared, cursor, true);
-                let toast = push_toast(win, shared, ToastKind::Info, "Moved to Recycle Bin".into());
+                let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
                 Task::batch([purge, nav, toast])
             }
         },
@@ -167,12 +167,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 return Task::none();
             }
             if new.exists() {
-                return push_toast(
-                    win,
-                    shared,
-                    ToastKind::Error,
-                    "a file with that name already exists".to_string(),
-                );
+                return push_toast(win, shared, ToastKind::Error, fl!("error-name-taken"));
             }
             // Renaming the open video means FFmpeg is holding its file handle,
             // so tear the session down (remembering how to resume) first.
@@ -196,7 +191,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     win,
                     shared,
                     ToastKind::Error,
-                    format!("Couldn't rename: {e}"),
+                    fl!("failed-rename", reason = e),
                 )
             }
             Ok(()) => {
@@ -370,9 +365,10 @@ fn rename_warning(name: &str, format: crate::media::FileFormat) -> Option<String
     if format.extensions.contains(&ext.as_str()) {
         return None;
     }
-    Some(format!(
-        "Saving as .{ext}, but the contents are {}.",
-        format.label
+    Some(fl!(
+        "rename-mismatch",
+        extension = ext,
+        format = format.label
     ))
 }
 

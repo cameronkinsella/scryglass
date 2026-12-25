@@ -1,9 +1,12 @@
 //! Info panel: file details and EXIF metadata beside the image.
 
+use exif::Tag;
 use iced::widget::{column, container, rule, scrollable, text};
 use iced::{Element, Length};
 
 use crate::app::Message;
+use crate::i18n::fl;
+use crate::media::info::exif_label;
 use crate::ui::theme;
 
 /// Width of the panel in logical pixels (the viewport math subtracts it).
@@ -13,7 +16,7 @@ pub const WIDTH: f32 = 280.0;
 pub fn info_panel<'a>(
     file_name: &str,
     details: &[(String, String)],
-    exif: Option<&'a [(String, String)]>,
+    exif: Option<&'a [(Tag, String)]>,
 ) -> Element<'a, Message> {
     let entry = |label: &str, value: &str| {
         column![
@@ -41,14 +44,14 @@ pub fn info_panel<'a>(
         }
         Some([]) => {
             rows = rows.push(
-                text("No camera metadata")
+                text(fl!("info-no-metadata"))
                     .size(13)
                     .style(theme::secondary_text),
             );
         }
         Some(fields) => {
-            for (label, value) in fields {
-                rows = rows.push(entry(label, value));
+            for (tag, value) in fields {
+                rows = rows.push(entry(&exif_label(*tag), value));
             }
         }
     }
@@ -61,7 +64,7 @@ pub fn info_panel<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::info_panel;
+    use super::{Tag, info_panel};
     use iced_test::simulator;
 
     fn details() -> Vec<(String, String)> {
@@ -83,8 +86,9 @@ mod tests {
 
     #[test]
     fn lists_exif_fields_when_present() {
-        let exif = [("Camera".to_string(), "Acme One".to_string())];
+        let exif = [(Tag::Model, "Acme One".to_string())];
         let mut ui = simulator(info_panel("photo.jpg", &details(), Some(&exif)));
+        assert!(ui.find("Camera model").is_ok());
         assert!(ui.find("Acme One").is_ok());
     }
 }

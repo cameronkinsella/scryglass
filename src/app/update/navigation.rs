@@ -8,6 +8,7 @@ use crate::anim::AnimPlayer;
 use crate::app::state::{Direction, DisplayedImage, Session, Viewer};
 use crate::app::{MediaMessage, Message, OpenMessage, Shared, Window};
 use crate::config::{AppConfig, ZoomMode};
+use crate::i18n::fl;
 use crate::media::archive::{self, ArchiveIndex};
 use crate::media::pipeline::{Source, ThumbUrgency, thumb_key};
 use crate::media::store::{ImageKey, Tier};
@@ -390,11 +391,11 @@ pub(crate) fn open_viewer(
 fn unsupported_file_message(path: &Path) -> Option<String> {
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) if AppConfig::is_supported_extension(ext) => None,
-        Some(ext) => Some(format!(
-            "unsupported file type (.{})",
-            ext.to_ascii_lowercase()
+        Some(ext) => Some(fl!(
+            "error-unsupported-extension",
+            extension = ext.to_ascii_lowercase()
         )),
-        None => Some(String::from("unsupported file type")),
+        None => Some(fl!("error-unsupported-type")),
     }
 }
 
@@ -770,10 +771,10 @@ pub(crate) fn complete_navigation(
     let current = viewer.nav.current().to_path_buf();
     let mut tasks = vec![probe_size(viewer, current.clone())];
 
-    if let Some(message) = viewer.failed_loads.get(&current).cloned() {
+    if let Some(failure) = viewer.failed_loads.get(&current).cloned() {
         // Known-bad file: land on it showing the error, never re-decode.
         viewer.pending_since = None;
-        viewer.displayed = DisplayedImage::Error { message };
+        viewer.displayed = DisplayedImage::Error(failure);
         viewer.displayed_path = Some(current.clone());
     } else if crate::video::is_video(&current) {
         // Video: blur-free spinner until the first frame arrives. The

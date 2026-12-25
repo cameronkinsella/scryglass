@@ -4,11 +4,13 @@ use std::sync::{Arc, Mutex};
 use iced::Task;
 use iced::time::Instant;
 
-use crate::app::state::{DisplayedImage, Viewer};
+use crate::app::state::{DisplayedImage, LoadFailure, Viewer};
 use crate::app::viewer_math::compute_zoom;
 use crate::app::{Message, VIDEO_CONTROLS_TIMEOUT, VideoMessage};
 use crate::components::toasts::ToastKind;
 use crate::config::ZoomMode;
+use crate::i18n::fl;
+use crate::media::MediaError;
 use crate::media::archive::ArchiveIndex;
 use crate::media::pipeline::Source;
 use crate::ui::geometry::turned_size;
@@ -137,13 +139,9 @@ fn tick_frame(win: &mut Window, shared: &mut Shared) -> Task<Message> {
     // threads and audio sink every tick.
     if let Some(err) = session.failed() {
         let path = viewer.nav.current().to_path_buf();
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let message = format!("{name}\n\n{err}");
-        viewer.failed_loads.insert(path.clone(), message.clone());
-        viewer.displayed = DisplayedImage::Error { message };
+        let failure = LoadFailure::new(&path, MediaError::Playback(err));
+        viewer.failed_loads.insert(path.clone(), failure.clone());
+        viewer.displayed = DisplayedImage::Error(failure);
         viewer.displayed_path = Some(path);
         viewer.pending_since = None;
         viewer.video.reset();
@@ -228,7 +226,7 @@ pub(crate) fn extracted(
                 win,
                 shared,
                 ToastKind::Error,
-                format!("Couldn't play video: {e}"),
+                fl!("failed-play", reason = e),
             )
         }
         Ok(temp) => {
@@ -550,7 +548,7 @@ mod tests {
         // (the stub reopen carries none). The zero-frame guard keeps it.
         let v = app.viewer().unwrap();
         assert!(v.video.session.as_ref().unwrap().temp.is_some());
-        assert!(!matches!(v.displayed, DisplayedImage::Error { .. }));
+        assert!(!matches!(v.displayed, DisplayedImage::Error(_)));
     }
 
     // Real decode threads: opening a file that does not exist must record a
@@ -596,7 +594,7 @@ mod tests {
         // cleared, and the file shows an error like a broken still would.
         assert!(v.video.session.is_none());
         assert!(v.pending_since.is_none());
-        assert!(matches!(v.displayed, DisplayedImage::Error { .. }));
+        assert!(matches!(v.displayed, DisplayedImage::Error(_)));
         assert!(v.failed_loads.contains_key(missing.as_path()));
     }
 

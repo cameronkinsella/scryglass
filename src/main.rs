@@ -8,6 +8,7 @@ mod components;
 mod config;
 #[cfg(feature = "video")]
 mod gpu_keepalive;
+mod i18n;
 mod ipc;
 mod media;
 mod nav;

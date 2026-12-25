@@ -3,16 +3,17 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::{AppConfig, SortKey};
+use crate::i18n::fl;
 
 pub(crate) mod metadata;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NavError {
-    #[error("directory contains no supported images")]
+    #[error("{}", fl!("error-empty-folder"))]
     EmptyDirectory,
-    #[error("start file not found in directory listing")]
+    #[error("{}", fl!("error-start-missing"))]
     StartFileNotFound,
-    #[error("I/O error scanning directory: {0}")]
+    #[error("{}", fl!("error-scan", reason = .0.to_string()))]
     Io(#[from] std::io::Error),
 }
 

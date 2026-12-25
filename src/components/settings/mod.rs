@@ -30,6 +30,7 @@ use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
 use crate::config::AppConfig;
+use crate::i18n::fl;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
     match win.modal {
@@ -73,12 +74,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
         Message::OpenAdvanced => {
             let Some(path) = AppConfig::path() else {
-                return push_toast(
-                    win,
-                    shared,
-                    ToastKind::Error,
-                    "No config location is available.".into(),
-                );
+                return push_toast(win, shared, ToastKind::Error, fl!("config-no-location"));
             };
             // Ensure the file exists for the editor, writing the current settings
             // if it is missing. The open (and any write) runs off the UI thread;
@@ -103,17 +99,17 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 Ok(registered) => {
                     shared.associations_registered = registered;
                     let note = if registered {
-                        "Done. To make scryglass the default, pick it under Windows Settings > Default apps."
+                        fl!("associations-added")
                     } else {
-                        "scryglass no longer appears in the Open with menu."
+                        fl!("associations-removed")
                     };
-                    push_toast(win, shared, ToastKind::Info, note.into())
+                    push_toast(win, shared, ToastKind::Info, note)
                 }
                 Err(e) => push_toast(
                     win,
                     shared,
                     ToastKind::Error,
-                    format!("Couldn't update: {e}"),
+                    fl!("failed-update", reason = e.to_string()),
                 ),
             }
         }
@@ -135,12 +131,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     let _ = tokio::task::spawn_blocking(move || disk.clear()).await;
                 })
                 .then(move |_| probe_disk_cache_size(&pipeline)),
-                push_toast(
-                    win,
-                    shared,
-                    ToastKind::Info,
-                    "Thumbnail store cleared".into(),
-                ),
+                push_toast(win, shared, ToastKind::Info, fl!("thumb-store-cleared")),
             ])
         }
 

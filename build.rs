@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    // The message check and the built-in files both come from here.
+    println!("cargo:rerun-if-changed=i18n");
 
     let windows = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
 

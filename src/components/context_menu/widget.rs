@@ -7,6 +7,7 @@ use iced::widget::{button, column, container, row, rule, text, toggler};
 use iced::{Element, Length, Padding, Point, Size};
 
 use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
+use crate::i18n::fl;
 use crate::ui::theme;
 
 const MENU_WIDTH: f32 = 224.0;
@@ -60,12 +61,12 @@ pub fn context_menu<'a>(
     use crate::ui::icons;
 
     let item = |icon_fn: fn() -> iced::widget::Text<'a>,
-                label: &str,
+                label: String,
                 msg: Message|
      -> Element<'a, Message> {
         let content = row![
             icon_fn().size(14).width(Length::Fixed(20.0)),
-            text(label.to_string()).size(13),
+            text(label).size(13),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center);
@@ -79,7 +80,7 @@ pub fn context_menu<'a>(
     };
 
     let toolbar_toggle: Element<'a, Message> = toggler(show_toolbar)
-        .label("Toolbar")
+        .label(fl!("context-toolbar"))
         .on_toggle(|_| Message::Toolbar(ToolbarMessage::ToggleToolbar))
         .size(14)
         .text_size(13)
@@ -92,33 +93,33 @@ pub fn context_menu<'a>(
         rule::horizontal(1),
         item(
             icons::image,
-            "Copy image",
+            fl!("context-copy-image"),
             Message::ContextMenu(ContextMenuMessage::CopyImage),
         ),
         item(
             icons::file_earmark,
-            "Copy file",
+            fl!("context-copy-file"),
             Message::ContextMenu(ContextMenuMessage::CopyFile),
         ),
         item(
             icons::clipboard,
-            "Copy file path",
+            fl!("context-copy-path"),
             Message::ContextMenu(ContextMenuMessage::CopyFilePath),
         ),
         item(
             icons::file_earmark,
-            "Copy filename",
+            fl!("context-copy-filename"),
             Message::ContextMenu(ContextMenuMessage::CopyFilename),
         ),
         rule::horizontal(1),
         item(
             icons::folder,
-            "Open image location",
+            fl!("context-open-location"),
             Message::ContextMenu(ContextMenuMessage::OpenImageLocation),
         ),
         item(
             icons::info_circle,
-            "Image properties",
+            fl!("context-properties"),
             Message::ContextMenu(ContextMenuMessage::ImageProperties),
         ),
     ]
@@ -130,12 +131,12 @@ pub fn context_menu<'a>(
             .push(rule::horizontal(1))
             .push(item(
                 icons::pencil_square,
-                "Rename",
+                fl!("context-rename"),
                 Message::Modal(ModalMessage::RequestRename),
             ))
             .push(item(
                 icons::trash,
-                "Delete",
+                fl!("context-delete"),
                 Message::Modal(ModalMessage::RequestDelete),
             ));
     }

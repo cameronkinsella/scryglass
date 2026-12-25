@@ -4,32 +4,35 @@ use std::io::Cursor;
 
 use exif::{In, Tag};
 
+use crate::i18n::fl;
+
 /// Extract a curated set of human-readable EXIF fields from a file prefix.
-/// Returns label/value pairs in display order, empty when there's no EXIF.
-pub fn exif_fields(prefix: &[u8]) -> Vec<(String, String)> {
+/// Returns them in display order, empty when there's no EXIF. The position
+/// comes back as one field under `GPSLatitude`.
+pub fn exif_fields(prefix: &[u8]) -> Vec<(Tag, String)> {
     let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(prefix)) else {
         return Vec::new();
     };
 
-    // (label, tag) in the order they should appear.
-    const FIELDS: &[(&str, Tag)] = &[
-        ("Camera make", Tag::Make),
-        ("Camera model", Tag::Model),
-        ("Lens", Tag::LensModel),
-        ("Exposure", Tag::ExposureTime),
-        ("Aperture", Tag::FNumber),
-        ("ISO", Tag::PhotographicSensitivity),
-        ("Focal length", Tag::FocalLength),
-        ("Taken", Tag::DateTimeOriginal),
+    // In the order they should appear.
+    const FIELDS: &[Tag] = &[
+        Tag::Make,
+        Tag::Model,
+        Tag::LensModel,
+        Tag::ExposureTime,
+        Tag::FNumber,
+        Tag::PhotographicSensitivity,
+        Tag::FocalLength,
+        Tag::DateTimeOriginal,
     ];
 
-    let mut out: Vec<(String, String)> = FIELDS
+    let mut out: Vec<(Tag, String)> = FIELDS
         .iter()
-        .filter_map(|(label, tag)| {
+        .filter_map(|tag| {
             let field = exif.get_field(*tag, In::PRIMARY)?;
             let value = field.display_value().with_unit(&exif).to_string();
             let value = value.trim_matches('"').trim().to_string();
-            (!value.is_empty()).then(|| (label.to_string(), value))
+            (!value.is_empty()).then_some((*tag, value))
         })
         .collect();
 
@@ -50,10 +53,26 @@ pub fn exif_fields(prefix: &[u8]) -> Vec<(String, String)> {
         gps(Tag::GPSLatitude, Tag::GPSLatitudeRef),
         gps(Tag::GPSLongitude, Tag::GPSLongitudeRef),
     ) {
-        out.push(("Location".to_string(), format!("{lat}, {lon}")));
+        out.push((Tag::GPSLatitude, format!("{lat}, {lon}")));
     }
 
     out
+}
+
+/// The info panel's name for a field from [`exif_fields`].
+pub fn exif_label(tag: Tag) -> String {
+    match tag {
+        Tag::Make => fl!("exif-camera-make"),
+        Tag::Model => fl!("exif-camera-model"),
+        Tag::LensModel => fl!("exif-lens"),
+        Tag::ExposureTime => fl!("exif-exposure"),
+        Tag::FNumber => fl!("exif-aperture"),
+        Tag::PhotographicSensitivity => fl!("exif-iso"),
+        Tag::FocalLength => fl!("exif-focal-length"),
+        Tag::DateTimeOriginal => fl!("exif-taken"),
+        Tag::GPSLatitude => fl!("exif-location"),
+        other => other.to_string(),
+    }
 }
 
 #[cfg(test)]

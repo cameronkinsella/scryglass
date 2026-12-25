@@ -23,6 +23,7 @@ use iced::Task;
 
 use crate::components::toasts::{Message as ToastMessage, Toast, ToastKind};
 use crate::config::AppConfig;
+use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 
 pub(crate) use file_ops::{
@@ -269,7 +270,7 @@ fn config_invalid_toast(app: &mut App) -> Task<Envelope> {
             win,
             &mut app.shared,
             ToastKind::Error,
-            "config.toml has a syntax error. Keeping the current settings.".into(),
+            fl!("config-invalid"),
         ),
     )
 }

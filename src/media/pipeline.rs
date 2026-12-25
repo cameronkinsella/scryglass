@@ -496,7 +496,7 @@ impl Pipeline {
 }
 
 /// Read curated EXIF fields for the info panel from the file prefix.
-pub async fn load_info(source: Source, path: PathBuf) -> Vec<(String, String)> {
+pub async fn load_info(source: Source, path: PathBuf) -> Vec<(exif::Tag, String)> {
     let Ok(prefix) = source.read_start(&path, thumbs::PREFIX_LEN).await else {
         return Vec::new();
     };
