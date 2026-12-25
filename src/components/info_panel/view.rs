@@ -1,13 +1,13 @@
 //! Info panel: file details and EXIF metadata beside the image.
 
 use exif::Tag;
-use iced::widget::{column, container, rule, scrollable, text};
+use iced::widget::{column, container, rule, scrollable};
 use iced::{Element, Length};
 
 use crate::app::Message;
 use crate::i18n::fl;
 use crate::media::info::exif_label;
-use crate::ui::theme;
+use crate::ui::{text, theme};
 
 /// Width of the panel in logical pixels (the viewport math subtracts it).
 pub const WIDTH: f32 = 280.0;

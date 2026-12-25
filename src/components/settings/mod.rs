@@ -7,6 +7,7 @@ pub enum Message {
     DiskCacheSize(u64),
     #[cfg(feature = "disk-thumbs")]
     ClearDiskThumbs,
+    SetLanguage(LanguageChoice),
     SetPrefetchDepth(usize),
     ToggleReadOnly,
     ToggleConfirmDelete,
@@ -30,6 +31,7 @@ use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
 use crate::config::AppConfig;
+use crate::config::LanguageChoice;
 use crate::i18n::fl;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -135,6 +137,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             ])
         }
 
+        Message::SetLanguage(language) => {
+            shared.config.standard.display.language = language;
+            crate::i18n::set(language);
+            save_config(win, shared)
+        }
+
         Message::SetPrefetchDepth(depth) => {
             shared.config.standard.browsing.prefetch_depth = depth.min(10);
             save_config(win, shared)
@@ -207,6 +215,18 @@ mod widget;
 mod tests {
     use super::*;
     use crate::app::test_support::empty_app;
+
+    #[test]
+    fn choosing_a_language_records_it() {
+        let mut app = empty_app();
+        let english = LanguageChoice::Fixed(&crate::i18n::LANGUAGES[0]);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::SetLanguage(english),
+        );
+        assert_eq!(app.shared.config.standard.display.language, english);
+    }
 
     #[test]
     fn toggle_read_only_flips_the_flag() {

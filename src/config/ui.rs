@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::i18n::fl;
+use crate::i18n::{LANGUAGES, Language, fl};
 
 /// Which color theme the UI uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -13,6 +13,58 @@ pub enum ThemeChoice {
     Dark,
     /// Bright chrome for well-lit environments.
     Light,
+}
+
+/// Which language the interface is in: `"system"` in the file, or a tag from
+/// [`LANGUAGES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub enum LanguageChoice {
+    /// The best match for the system's display language.
+    #[default]
+    System,
+    Fixed(&'static Language),
+}
+
+impl LanguageChoice {
+    /// Every choice in dropdown order.
+    pub fn all() -> Vec<Self> {
+        std::iter::once(Self::System)
+            .chain(LANGUAGES.iter().map(Self::Fixed))
+            .collect()
+    }
+}
+
+impl TryFrom<String> for LanguageChoice {
+    type Error = String;
+
+    fn try_from(tag: String) -> Result<Self, Self::Error> {
+        if tag == "system" {
+            return Ok(Self::System);
+        }
+        Language::from_tag(&tag)
+            .map(Self::Fixed)
+            .ok_or_else(|| format!("unknown language {tag:?}"))
+    }
+}
+
+impl From<LanguageChoice> for String {
+    fn from(choice: LanguageChoice) -> Self {
+        match choice {
+            LanguageChoice::System => "system".into(),
+            LanguageChoice::Fixed(language) => language.tag.into(),
+        }
+    }
+}
+
+/// The name shown in the dropdown.
+impl std::fmt::Display for LanguageChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::System => f.write_str(&fl!("language-system")),
+            Self::Fixed(language) => f.write_str(language.name),
+        }
+    }
 }
 
 /// How the file list is ordered.
@@ -146,6 +198,26 @@ mod tests {
             AppConfig::default().standard.display.theme,
             ThemeChoice::Dark
         );
+    }
+
+    #[test]
+    fn every_language_choice_survives_a_save() {
+        for language in LanguageChoice::all() {
+            let mut cfg = AppConfig::default();
+            cfg.standard.display.language = language;
+            assert_eq!(AppConfig::from_toml(&cfg.to_toml()), cfg);
+        }
+    }
+
+    #[test]
+    fn a_config_without_a_language_follows_the_system() {
+        let cfg = AppConfig::from_toml("[standard.display]\n");
+        assert_eq!(cfg.standard.display.language, LanguageChoice::System);
+    }
+
+    #[test]
+    fn an_unknown_language_is_reported() {
+        assert!(AppConfig::try_from_toml("[standard.display]\nlanguage = \"xx\"\n").is_err());
     }
 
     #[test]

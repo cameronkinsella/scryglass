@@ -1,13 +1,13 @@
 //! Toolbar: "File", "Zoom", and "Layout" dropdown menus, styled to look
 //! like a native menu bar.
 
-use iced::widget::{button, column, container, mouse_area, row, rule, text, toggler};
+use iced::widget::{button, column, container, mouse_area, row, rule, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{Message, OpenMessage, SettingsMessage, ToolbarMessage, ViewerMessage};
 use crate::config::{SortKey, ZoomMode};
-use crate::i18n::fl;
-use crate::ui::{fit_labels, icons, text_width, theme};
+use crate::i18n::{fl, font};
+use crate::ui::{fit_labels, icons, text, text_width, theme};
 
 /// Layout visibility state passed into dropdown rendering.
 #[derive(Debug, Clone, Copy)]
@@ -280,6 +280,7 @@ pub fn dropdown<'a>(
                     .on_toggle(msg)
                     .size(16)
                     .text_size(13)
+                    .font(font())
             };
 
             container(

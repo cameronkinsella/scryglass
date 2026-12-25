@@ -3,12 +3,12 @@
 //! Renders a floating panel at the cursor position with options:
 //! toolbar toggle, copy image/path/filename, open location, properties.
 
-use iced::widget::{button, column, container, row, rule, text, toggler};
+use iced::widget::{button, column, container, row, rule, toggler};
 use iced::{Element, Length, Padding, Point, Size};
 
 use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
-use crate::i18n::fl;
-use crate::ui::{fit_labels, theme};
+use crate::i18n::{fl, font};
+use crate::ui::{fit_labels, text, theme};
 
 const MIN_WIDTH: f32 = 220.0;
 const LABEL_SIZE: f32 = 13.0;
@@ -110,6 +110,7 @@ pub fn context_menu<'a>(
         .on_toggle(|_| Message::Toolbar(ToolbarMessage::ToggleToolbar))
         .size(14)
         .text_size(13)
+        .font(font())
         .into();
 
     let toolbar_row = container(toolbar_toggle).padding([4, 12]);

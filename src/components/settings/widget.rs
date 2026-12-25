@@ -1,12 +1,12 @@
 //! Settings dialog: the persisted knobs that don't have a menu home.
 
-use iced::widget::{button, column, container, row, rule, text, toggler};
+use iced::widget::{button, column, container, pick_list, row, rule, toggler};
 use iced::{Element, Length};
 
 use crate::app::SettingsMessage;
-use crate::config::AppConfig;
-use crate::i18n::fl;
-use crate::ui::{fit_labels, text_width, theme};
+use crate::config::{AppConfig, LanguageChoice};
+use crate::i18n::{fl, font};
+use crate::ui::{fit_labels, text, text_width, theme};
 
 /// Wide enough for the longest row, up to what the smallest window can show.
 /// Anything longer wraps.
@@ -74,6 +74,7 @@ pub fn settings<'a>(
             .on_toggle_maybe(enabled.then_some(msg))
             .size(15)
             .text_size(13)
+            .font(font())
             .width(Length::Fill)
     };
 
@@ -111,6 +112,21 @@ pub fn settings<'a>(
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center),
+        row![
+            crate::ui::icons::translate().size(15),
+            text(fl!("settings-language")).size(13).width(Length::Fill),
+            pick_list(
+                LanguageChoice::all(),
+                Some(config.standard.display.language),
+                SettingsMessage::SetLanguage,
+            )
+            .text_size(13)
+            .font(font())
+            .padding([3, 10]),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+        rule::horizontal(1),
         switch(
             fl!("settings-read-only"),
             config.standard.files.read_only,
@@ -287,7 +303,7 @@ fn update_section<'a>(
 mod tests {
     use super::settings;
     use crate::app::SettingsMessage;
-    use crate::config::AppConfig;
+    use crate::config::{AppConfig, LanguageChoice};
     use iced::Element;
     use iced_test::simulator;
 
@@ -306,6 +322,16 @@ mod tests {
         let mut ui = simulator(card(None));
         assert!(ui.find("Settings").is_ok());
         assert!(ui.find("Prefetch depth").is_ok());
+    }
+
+    #[test]
+    fn the_language_dropdown_offers_the_system_default_and_each_language() {
+        let mut ui = simulator(card(None));
+        assert!(ui.find("Language").is_ok());
+        let choices = LanguageChoice::all();
+        assert_eq!(choices[0].to_string(), "System default");
+        assert_eq!(choices[1].to_string(), "English");
+        assert_eq!(choices.len(), crate::i18n::LANGUAGES.len() + 1);
     }
 
     // Toggler labels aren't surfaced to `find`, so the disk-thumbs section is

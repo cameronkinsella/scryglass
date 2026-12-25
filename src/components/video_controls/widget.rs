@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use iced::widget::{button, container, row, slider, text};
+use iced::widget::{button, container, row, slider};
 use iced::{Alignment, Element, Length};
 
 use super::Message;
-use crate::ui::{icons, theme};
+use crate::ui::{icons, text, theme};
 
 /// Inputs for the control bar.
 pub struct VideoControls {

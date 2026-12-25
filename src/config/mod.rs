@@ -31,7 +31,7 @@ pub use resource::EvictPolicy;
 #[allow(unused_imports)]
 pub use startup::PresentMode;
 pub use startup::StartupConfig;
-pub use ui::{DownscaleKernel, SortKey, ThemeChoice, ZoomMode};
+pub use ui::{DownscaleKernel, LanguageChoice, SortKey, ThemeChoice, ZoomMode};
 
 /// Supported image file extensions (lowercase, no dot), collected from
 /// the decoder registry so feature flags add/remove formats everywhere
@@ -111,6 +111,8 @@ impl Default for BrowsingConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct DisplayConfig {
+    /// Interface language.
+    pub language: LanguageChoice,
     /// Active color theme.
     pub theme: ThemeChoice,
     /// Zoom mode applied when opening/navigating images.
@@ -526,6 +528,7 @@ mod tests {
                     disk_thumbs: false,
                 },
                 display: DisplayConfig {
+                    language: LanguageChoice::Fixed(&crate::i18n::LANGUAGES[0]),
                     theme: ThemeChoice::Light,
                     zoom_mode: ZoomMode::ScaleToFit,
                     sort_key: SortKey::DateModified,

@@ -3,12 +3,13 @@
 //! and error placeholders for the image area.
 
 use iced::widget::image::{FilterMethod, Handle};
-use iced::widget::{center, container, image, text};
+use iced::widget::{center, container, image};
 use iced::{ContentFit, Element, Length, Rectangle};
 
 use crate::app::Message;
 use crate::i18n::fl;
 use crate::ui::geometry::display_geometry;
+use crate::ui::text;
 
 /// Render a thumbnail blur into exactly the rect the resident content will occupy.
 ///

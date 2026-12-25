@@ -4,12 +4,12 @@
 //! Semi-modal: an `opaque` backdrop blocks the image and filmstrip below, but
 //! the footer stays live and scroll still zooms.
 
-use iced::widget::{button, column, container, mouse_area, opaque, space, text, vertical_slider};
+use iced::widget::{button, column, container, mouse_area, opaque, space, vertical_slider};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{Message, Shared, ViewerMessage, Window, ZOOM_MAX, ZOOM_MIN};
 use crate::components::empty;
-use crate::ui::theme;
+use crate::ui::{text, theme};
 
 /// Fixed width, sized for the widest readout ("5000%") so the panel doesn't
 /// resize as the percentage changes.

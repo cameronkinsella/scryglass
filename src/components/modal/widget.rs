@@ -2,12 +2,12 @@
 //! card over a scrim. Keyboard viewer interactions are gated off in
 //! `update()` while one is open.
 
-use iced::widget::{button, center, column, container, row, text, text_input};
+use iced::widget::{button, center, column, container, row, text_input};
 use iced::{Element, Length};
 
 use crate::app::ModalMessage;
-use crate::i18n::fl;
-use crate::ui::theme;
+use crate::i18n::{fl, font};
+use crate::ui::{text, theme};
 
 /// Per-window ID so the rename input can be focused when the dialog opens,
 /// without focusing other windows' rename fields.
@@ -51,6 +51,7 @@ pub fn rename_dialog<'a>(
         .id(rename_input_id(window))
         .on_input(ModalMessage::RenameInput)
         .on_submit(ModalMessage::CommitRename)
+        .font(font())
         .size(13)
         .width(Length::Fixed(280.0));
 

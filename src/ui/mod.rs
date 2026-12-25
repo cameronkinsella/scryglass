@@ -12,7 +12,7 @@ pub mod video_surface;
 
 use iced::{Element, Length};
 
-use crate::i18n::fl;
+use crate::i18n::{fl, font};
 
 /// Present `content` as a click-away modal: an opaque backdrop that keeps the
 /// app behind inert and dismisses on any outside click, the content framed,
@@ -59,6 +59,11 @@ pub fn overlay_card<'a, M: Clone + 'a>(
     )
 }
 
+/// A text label in the current language's font.
+pub fn text<'a>(content: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    iced::widget::text(content).font(font())
+}
+
 /// The width `content` takes on one line at `size`.
 pub fn text_width(content: &str, size: f32) -> f32 {
     use iced::advanced::text::{self, Paragraph as _};
@@ -68,7 +73,7 @@ pub fn text_width(content: &str, size: f32) -> f32 {
         bounds: iced::Size::INFINITE,
         size: size.into(),
         line_height: text::LineHeight::default(),
-        font: iced::Font::DEFAULT,
+        font: font(),
         align_x: text::Alignment::Default,
         align_y: iced::alignment::Vertical::Top,
         shaping: text::Shaping::default(),

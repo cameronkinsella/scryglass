@@ -1,11 +1,11 @@
 //! Keyboard shortcut help overlay, toggled with `?`.
 
-use iced::widget::{column, row, text};
+use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use crate::app::{Message, ViewerMessage};
 use crate::i18n::fl;
-use crate::ui::{fit_labels, theme};
+use crate::ui::{fit_labels, text, theme};
 
 /// Every shortcut as its keys and what they do.
 fn shortcuts() -> Vec<(String, String)> {

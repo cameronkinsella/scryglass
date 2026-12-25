@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use iced::widget::{button, container, row, space, text};
+use iced::widget::{button, container, row, space};
 use iced::{Alignment, Element, Length};
 
 use crate::app::{Message, ViewerMessage};
-use crate::ui::{fit_labels, theme};
+use crate::ui::{fit_labels, text, theme};
 
 /// Render the footer bar. Items have minimum widths so positions stay
 /// stable as values change.

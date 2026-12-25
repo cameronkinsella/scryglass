@@ -235,7 +235,7 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
 }
 
 /// Push the config's resource knobs (large-image RAM budget, prefetch scaler and
-/// parallelism) into the live pipeline. Boot and a live config reload adopt them
+/// parallelism) into the live pipeline, and switch to its language. Boot and a live config reload adopt them
 /// the same way.
 pub(crate) fn adopt_runtime_config(pipeline: &Pipeline, config: &AppConfig) {
     pipeline.set_ram_budget(
@@ -247,6 +247,7 @@ pub(crate) fn adopt_runtime_config(pipeline: &Pipeline, config: &AppConfig) {
     );
     set_prefetch_scaler(config.advanced.resource.prefetch_scaler);
     pipeline.set_prefetch_parallelism(config.advanced.resource.prefetch_parallelism);
+    crate::i18n::set(config.standard.display.language);
 }
 
 /// Warn that a live config edit no longer parses, on the focused window (or any

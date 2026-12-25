@@ -71,6 +71,9 @@ filter-archives = Archives
 ## Settings
 
 settings-title = Settings
+settings-language = Language
+# Follow the language of the operating system.
+language-system = System default
 settings-read-only = Read-only mode (no delete or rename)
 settings-confirm-delete = Confirm before deleting
 # Clicking the left or right edge of the image goes to the previous or next one.

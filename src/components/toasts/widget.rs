@@ -3,11 +3,11 @@
 //! Errors that previously vanished silently (decode failures, unreadable
 //! directories) surface here without interrupting the viewer.
 
-use iced::widget::{column, container, text};
+use iced::widget::{column, container};
 use iced::{Alignment, Element, Length};
 
 use crate::app::Message;
-use crate::ui::theme;
+use crate::ui::{text, theme};
 
 /// What flavor of message a toast carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
