@@ -35,7 +35,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Source: "{#BinPath}"; DestDir: "{app}"; DestName: "scryglass.exe"; Flags: ignoreversion
 Source: "{#SrcRoot}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SrcRoot}\THIRD-PARTY.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SrcRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\scryglass"; Filename: "{app}\scryglass.exe"
