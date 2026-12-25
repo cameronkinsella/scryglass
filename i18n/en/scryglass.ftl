@@ -86,7 +86,7 @@ settings-thumb-store = Thumbnail store: { $size }
 settings-thumb-store-clear = Clear
 settings-hardware-decode = Hardware video decode
 # "Open with" is the Windows menu of that name.
-settings-associations-on = scryglass is in the Open with menu for images
+settings-associations-on = scryglass is in the "Open with" menu for images
 settings-associations-off = Offer scryglass when opening images
 settings-associations-remove = Remove
 settings-associations-add = Set up
@@ -182,7 +182,7 @@ still-loading = Image is still loading
 moved-to-bin = Moved to Recycle Bin
 thumb-store-cleared = Thumbnail store cleared
 associations-added = Done. To make scryglass the default, pick it under Windows Settings > Default apps.
-associations-removed = scryglass no longer appears in the Open with menu.
+associations-removed = scryglass no longer appears in the "Open with" menu.
 archive-read-only = Archive entries can't be modified
 read-only-on = Read-only mode is on
 too-large-to-rotate = This image is too large to rotate.
