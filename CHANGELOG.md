@@ -16,6 +16,8 @@ Notable changes to scryglass, newest first. The format follows
 ### Changed
 
 - Menus and panels widen to fit their text.
+- Windows shows the app as "scryglass" instead of "scryglass image viewer" in
+  "Open with" and Task Manager.
 
 ## 0.4.3
 

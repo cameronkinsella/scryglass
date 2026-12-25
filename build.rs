@@ -16,7 +16,7 @@ fn main() {
         let mut res = winresource::WindowsResource::new();
         res.set_icon("assets/icon.ico");
         res.set("ProductName", "scryglass");
-        res.set("FileDescription", "scryglass image viewer");
+        res.set("FileDescription", "scryglass");
         // Explorer has been seen leaving an app with no company out of its
         // "Open with" menu, though the app is registered and recommended.
         res.set("CompanyName", "Cameron Kinsella");
