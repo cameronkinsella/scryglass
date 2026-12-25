@@ -3,6 +3,12 @@
 Notable changes to scryglass, newest first. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 0.4.2
+
+### Changed
+
+- The first window opens faster on Windows.
+
 ## 0.4.1
 
 ### Fixed

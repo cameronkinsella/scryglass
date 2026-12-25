@@ -23,6 +23,9 @@ mod video;
 
 use std::path::PathBuf;
 
+/// Set when relaunching after the remembered backend failed.
+const ALL_BACKENDS_ENV: &str = "SCRYGLASS_ALL_BACKENDS";
+
 fn main() -> anyhow::Result<()> {
     #[cfg(windows)]
     let explorer_source = platform::explorer_sort::foreground_window();
@@ -33,18 +36,29 @@ fn main() -> anyhow::Result<()> {
     // Off Windows there is no driver probe, so the present mode is applied
     // up front, before any thread exists, keeping the env write sound.
     #[cfg(not(target_os = "windows"))]
-    apply_present_mode();
+    apply_present_mode(|mode| mode);
 
     // If another instance is running, hand it the path and exit. It opens the
     // file as a new window.
-    if let ipc::Role::Forwarded = ipc::establish(initial_path.as_deref()) {
+    let all_backends = std::env::var_os(ALL_BACKENDS_ENV).is_some();
+    if let ipc::Role::Forwarded = ipc::establish(initial_path.as_deref(), all_backends) {
         return Ok(());
     }
 
     // On Windows the mode may need a GPU driver probe, so it runs only in
     // the process that will own windows. A forwarding launch stays snappy.
     #[cfg(target_os = "windows")]
-    apply_present_mode();
+    let mut one_backend = false;
+    // iced fails to start on a mode the driver lacks.
+    #[cfg(target_os = "windows")]
+    apply_present_mode(|mode| {
+        if !mode.needs_probe() {
+            return mode;
+        }
+        let probe = platform::graphics_probe();
+        one_backend = !all_backends && probe.as_ref().is_some_and(use_backend);
+        mode.resolve(probe.as_ref().map(|probe| probe.modes.as_slice()))
+    });
 
     let boot = move || {
         // Boot runs once winit owns the application and before its event loop
@@ -60,7 +74,7 @@ fn main() -> anyhow::Result<()> {
 
     // A daemon owns its windows: boot opens the first, and the app keeps
     // running until the last one closes (see update's Closed handler).
-    iced::daemon(boot, app::update, app::view)
+    let result = iced::daemon(boot, app::update, app::view)
         .title(app::title)
         .theme(app::theme)
         .subscription(app::subscription)
@@ -74,8 +88,50 @@ fn main() -> anyhow::Result<()> {
             ..Default::default()
         })
         .font(iced_fonts::BOOTSTRAP_FONT_BYTES)
-        .run()?;
-    Ok(())
+        .run();
+
+    #[cfg(target_os = "windows")]
+    if one_backend && matches!(result, Err(iced::Error::GraphicsCreationFailed(_))) {
+        platform::forget_graphics_probe();
+        all_backends_command(&std::env::current_exe()?, std::env::args_os().skip(1)).spawn()?;
+        return Ok(());
+    }
+    Ok(result?)
+}
+
+/// Load only the probed backend, unless the environment already picks one.
+/// Returns whether it did.
+#[cfg(target_os = "windows")]
+fn use_backend(probe: &platform::GraphicsProbe) -> bool {
+    if ["WGPU_BACKEND", "ICED_BACKEND"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some())
+    {
+        return false;
+    }
+    // SAFETY: Windows synchronizes environment access.
+    unsafe {
+        std::env::set_var("WGPU_BACKEND", &probe.backend);
+        // Fail instead of falling back to software, which can't draw images.
+        std::env::set_var("ICED_BACKEND", "wgpu");
+    }
+    true
+}
+
+/// The same launch with every backend.
+#[cfg(target_os = "windows")]
+fn all_backends_command(
+    exe: &std::path::Path,
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> std::process::Command {
+    let mut command = std::process::Command::new(exe);
+    command
+        .args(args)
+        .env(ALL_BACKENDS_ENV, "1")
+        .env_remove("WGPU_BACKEND")
+        .env_remove("ICED_BACKEND")
+        .env_remove("ICED_PRESENT_MODE");
+    command
 }
 
 /// Hand iced the configured `[advanced.startup]` present mode through
@@ -83,7 +139,7 @@ fn main() -> anyhow::Result<()> {
 /// modes. A value already set in the environment wins, unvalidated, exactly
 /// as iced would read it. The config is re-read with error reporting in
 /// `boot`. This early read only feeds the env var.
-fn apply_present_mode() {
+fn apply_present_mode(resolve: impl FnOnce(config::PresentMode) -> config::PresentMode) {
     if std::env::var_os("ICED_PRESENT_MODE").is_some() {
         return;
     }
@@ -92,19 +148,29 @@ fn apply_present_mode() {
         .advanced
         .startup
         .present_mode;
-    // iced treats configuring a mode the driver lacks as fatal, so a mode
-    // that can be missing is checked against the driver first. Only Windows
-    // has probe glue. Other platforms pass the configured mode through.
-    #[cfg(target_os = "windows")]
-    let mode = if mode.needs_probe() {
-        mode.resolve(platform::supported_present_modes().as_deref())
-    } else {
-        mode
-    };
-    let Some(value) = mode.env_value() else {
+    let Some(value) = resolve(mode).env_value() else {
         return;
     };
     // SAFETY: on Windows environment access goes through OS calls that the
     // kernel synchronizes. Elsewhere this runs before any thread is spawned.
     unsafe { std::env::set_var("ICED_PRESENT_MODE", value) };
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    #[test]
+    fn the_retry_keeps_the_file_and_drops_our_graphics_choices() {
+        let command =
+            all_backends_command("scryglass.exe".as_ref(), ["a photo.png".into()].into_iter());
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["a photo.png"]);
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new(ALL_BACKENDS_ENV), Some(OsStr::new("1")))));
+        for key in ["WGPU_BACKEND", "ICED_BACKEND", "ICED_PRESENT_MODE"] {
+            assert!(envs.contains(&(OsStr::new(key), None)), "{key} is cleared");
+        }
+    }
 }

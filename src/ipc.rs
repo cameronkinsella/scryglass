@@ -92,7 +92,9 @@ fn awaits_finder_open(initial_path: Option<&Path>, exe: &Path) -> bool {
 
 /// Forward the launch path to a running instance, or claim the role of primary.
 /// On the primary, spawns the accept loop that feeds forwarded paths through.
-pub fn establish(initial_path: Option<&Path>) -> Role {
+///
+/// With `replacing`, wait for the exiting primary instead of forwarding to it.
+pub fn establish(initial_path: Option<&Path>, replacing: bool) -> Role {
     let name = socket_name();
     // Resolve against this launch's working directory before forwarding.
     // The primary's differs, so a relative path would open the wrong file
@@ -106,13 +108,15 @@ pub fn establish(initial_path: Option<&Path>) -> Role {
         !std::env::current_exe().is_ok_and(|exe| awaits_finder_open(initial_path, &exe));
     #[cfg(not(target_os = "macos"))]
     let may_forward = true;
+    let may_forward = may_forward && !replacing;
+    let max_attempts = if replacing { 40 } else { 3 };
     let mut attempts = 0;
     loop {
         // Cap the handoff dance so a socket that stays claimed but keeps
         // failing cannot spin forever. Standalone still opens the file, it
         // only gives up on receiving future forwards.
         attempts += 1;
-        if attempts > 3 {
+        if attempts > max_attempts {
             return Role::Primary;
         }
         // A running instance answers the socket: hand it the path and exit.
@@ -131,6 +135,7 @@ pub fn establish(initial_path: Option<&Path>) -> Role {
                 spawn_accept_loop(listener);
                 return Role::Primary;
             }
+            Err(_) if replacing => std::thread::sleep(Duration::from_millis(50)),
             // Lost the bind race: loop back and forward to whoever won.
             Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => continue,
             // Any other bind failure: run standalone, no forwarding.

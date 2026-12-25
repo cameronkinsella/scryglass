@@ -1,15 +1,24 @@
-//! Present-mode support probe.
+//! Graphics driver probe: the backend iced will pick and its present modes.
 
-/// The explicit wgpu present modes the GPU driver offers, queried against an
-/// invisible throwaway window before iced boots. iced treats configuring a
-/// mode the driver lacks as fatal, and drivers differ (AMD's Windows Vulkan
-/// driver has no mailbox), so an `[advanced.startup]` mode that can be
-/// missing is verified here first. `None` means the probe failed and nothing
-/// can be assumed. The answer is cached against the graphics identity, so every
-/// launch after the first is a file read.
+/// Ask the driver which backend and present modes it offers, or read the cached
+/// answer. `None` means the probe failed.
 #[cfg(target_os = "windows")]
-pub fn supported_present_modes() -> Option<Vec<crate::config::PresentMode>> {
-    windows::supported_present_modes()
+pub fn graphics_probe() -> Option<GraphicsProbe> {
+    windows::graphics_probe()
+}
+
+/// Drop the cached answer, so the next launch probes again.
+#[cfg(target_os = "windows")]
+pub fn forget_graphics_probe() {
+    windows::forget_graphics_probe();
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct GraphicsProbe {
+    /// A `WGPU_BACKEND` value.
+    pub backend: String,
+    pub modes: Vec<crate::config::PresentMode>,
 }
 
 /// A cached probe answer, valid while the graphics identity (every display
@@ -22,17 +31,15 @@ pub fn supported_present_modes() -> Option<Vec<crate::config::PresentMode>> {
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct PresentProbeCache {
     graphics_identity: String,
-    modes: Vec<crate::config::PresentMode>,
+    #[serde(flatten)]
+    probe: GraphicsProbe,
 }
 
-/// The cached modes, if the cache was written under the same identity.
+/// The cached answer, if it was written under the same identity.
 #[cfg(any(target_os = "windows", test))]
-fn cached_present_modes(
-    identity: Option<&str>,
-    cache: Option<PresentProbeCache>,
-) -> Option<Vec<crate::config::PresentMode>> {
+fn cached_probe(identity: Option<&str>, cache: Option<PresentProbeCache>) -> Option<GraphicsProbe> {
     let cache = cache?;
-    (identity? == cache.graphics_identity).then_some(cache.modes)
+    (identity? == cache.graphics_identity).then_some(cache.probe)
 }
 
 #[cfg(test)]
@@ -42,19 +49,20 @@ mod tests {
     #[test]
     fn probe_cache_hits_only_on_matching_identity() {
         use crate::config::PresentMode;
+        let probe = GraphicsProbe {
+            backend: "vulkan".into(),
+            modes: vec![PresentMode::Mailbox],
+        };
         let cache = || {
             Some(PresentProbeCache {
                 graphics_identity: "gpu 1.0".into(),
-                modes: vec![PresentMode::Mailbox],
+                probe: probe.clone(),
             })
         };
-        assert_eq!(
-            cached_present_modes(Some("gpu 1.0"), cache()),
-            Some(vec![PresentMode::Mailbox])
-        );
-        assert_eq!(cached_present_modes(Some("gpu 2.0"), cache()), None);
-        assert_eq!(cached_present_modes(None, cache()), None);
-        assert_eq!(cached_present_modes(Some("gpu 1.0"), None), None);
+        assert_eq!(cached_probe(Some("gpu 1.0"), cache()), Some(probe.clone()));
+        assert_eq!(cached_probe(Some("gpu 2.0"), cache()), None);
+        assert_eq!(cached_probe(None, cache()), None);
+        assert_eq!(cached_probe(Some("gpu 1.0"), None), None);
     }
 
     #[test]
@@ -62,10 +70,19 @@ mod tests {
         use crate::config::PresentMode;
         let cache = PresentProbeCache {
             graphics_identity: "NVIDIA X 32.0.15\nIntel Y 31.0".into(),
-            modes: vec![PresentMode::FifoRelaxed, PresentMode::Mailbox],
+            probe: GraphicsProbe {
+                backend: "dx12".into(),
+                modes: vec![PresentMode::FifoRelaxed, PresentMode::Mailbox],
+            },
         };
         let text = toml::to_string(&cache).unwrap();
         assert_eq!(toml::from_str::<PresentProbeCache>(&text).unwrap(), cache);
+    }
+
+    #[test]
+    fn a_probe_cache_without_a_backend_is_a_miss() {
+        let text = "graphics_identity = \"gpu 1.0\"\nmodes = [\"mailbox\"]\n";
+        assert!(toml::from_str::<PresentProbeCache>(text).is_err());
     }
 }
 
@@ -150,26 +167,37 @@ mod windows {
         }
     }
 
-    pub fn supported_present_modes() -> Option<Vec<crate::config::PresentMode>> {
-        let identity = graphics_identity();
-        if let Some(modes) = super::cached_present_modes(identity.as_deref(), load_probe_cache()) {
+    pub fn graphics_probe() -> Option<super::GraphicsProbe> {
+        // Don't cache an answer the user's WGPU_BACKEND forced.
+        let identity = if std::env::var_os("WGPU_BACKEND").is_none() {
+            graphics_identity()
+        } else {
+            None
+        };
+        if let Some(probe) = super::cached_probe(identity.as_deref(), load_probe_cache()) {
             #[cfg(debug_assertions)]
-            eprintln!("present-mode probe: cache hit {modes:?}");
-            return Some(modes);
+            eprintln!("graphics probe: cache hit {probe:?}");
+            return Some(probe);
         }
         #[cfg(debug_assertions)]
         let start = std::time::Instant::now();
         let window = ProbeWindow::create()?;
-        let modes = query_present_modes(&window)?;
+        let probe = query_driver(&window)?;
         #[cfg(debug_assertions)]
-        eprintln!("present-mode probe: {modes:?} in {:.1?}", start.elapsed());
+        eprintln!("graphics probe: {probe:?} in {:.1?}", start.elapsed());
         if let Some(graphics_identity) = identity {
             save_probe_cache(&super::PresentProbeCache {
                 graphics_identity,
-                modes: modes.clone(),
+                probe: probe.clone(),
             });
         }
-        Some(modes)
+        Some(probe)
+    }
+
+    pub fn forget_graphics_probe() {
+        if let Some(path) = probe_cache_path() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 
     /// Every display adapter's name and driver version from the display
@@ -233,7 +261,7 @@ mod windows {
         let _ = std::fs::write(path, text);
     }
 
-    fn query_present_modes(window: &ProbeWindow) -> Option<Vec<crate::config::PresentMode>> {
+    fn query_driver(window: &ProbeWindow) -> Option<super::GraphicsProbe> {
         use crate::config::PresentMode;
 
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
@@ -281,10 +309,7 @@ mod windows {
             .ok()?;
         let info = adapter.get_info();
         #[cfg(debug_assertions)]
-        eprintln!(
-            "present-mode probe adapter: {} ({:?})",
-            info.name, info.backend
-        );
+        eprintln!("graphics probe adapter: {} ({:?})", info.name, info.backend);
         // iced picks across every backend including GL, which this probe
         // skips. A hardware GPU always outranks GL in that pick (wgpu sorts
         // by device type), so only a hardware winner here is guaranteed to
@@ -295,18 +320,21 @@ mod windows {
         ) {
             return None;
         }
-        let modes = surface.get_capabilities(&adapter).present_modes;
-        Some(
-            modes
-                .iter()
-                .filter_map(|mode| match mode {
-                    wgpu::PresentMode::Mailbox => Some(PresentMode::Mailbox),
-                    wgpu::PresentMode::FifoRelaxed => Some(PresentMode::FifoRelaxed),
-                    wgpu::PresentMode::Immediate => Some(PresentMode::Immediate),
-                    // The guaranteed modes never consult the probe.
-                    _ => None,
-                })
-                .collect(),
-        )
+        let modes = surface
+            .get_capabilities(&adapter)
+            .present_modes
+            .iter()
+            .filter_map(|mode| match mode {
+                wgpu::PresentMode::Mailbox => Some(PresentMode::Mailbox),
+                wgpu::PresentMode::FifoRelaxed => Some(PresentMode::FifoRelaxed),
+                wgpu::PresentMode::Immediate => Some(PresentMode::Immediate),
+                // The guaranteed modes never consult the probe.
+                _ => None,
+            })
+            .collect();
+        Some(super::GraphicsProbe {
+            backend: info.backend.to_str().into(),
+            modes,
+        })
     }
 }

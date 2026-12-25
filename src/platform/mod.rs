@@ -15,7 +15,7 @@ pub use shell::{
 };
 
 #[cfg(target_os = "windows")]
-pub use present_probe::supported_present_modes;
+pub use present_probe::{GraphicsProbe, forget_graphics_probe, graphics_probe};
 
 // ---------------------------------------------------------------------------
 // Copy image to clipboard

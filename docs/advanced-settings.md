@@ -205,6 +205,10 @@ platforms the value is passed through as-is. The probe's answer is cached
 (`present-probe.toml`, stored like the thumbnail cache) and refreshed whenever the
 GPU or its driver changes, so it costs one launch per driver, not every launch.
 
+The probe also remembers which graphics backend to load, so the first window opens
+faster. If that backend fails, scryglass restarts and tries them all. Set
+`WGPU_BACKEND` to choose one yourself.
+
 The `ICED_PRESENT_MODE` environment variable (values `vsync`, `no_vsync`,
 `immediate`, `fifo`, `fifo_relaxed`, `mailbox`) overrides this setting without
 validation, which is handy for a quick experiment.
