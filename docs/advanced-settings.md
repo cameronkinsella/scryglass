@@ -33,7 +33,7 @@ same values.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `language` | `"system"` or a language tag | `"system"` | Interface language. `"system"` follows the operating system's display language and uses English when it isn't available. |
+| `language` | `"system"` or a tag from [`i18n/`](../i18n) | `"system"` | Interface language. `"system"` follows the operating system's display language and uses English when it isn't available. |
 | `theme` | `"Dark"` \| `"Light"` | `"Dark"` | UI color theme. |
 | `zoom_mode` | enum | `"Auto"` | How zoom is chosen on open/navigate (`Auto`, `LockZoomRatio`, `ScaleToWidth`, `ScaleToHeight`, `ScaleToFit`, `ScaleToFill`). |
 | `sort_key` | `"Name"` \| `"DateModified"` \| `"Size"` | `"Name"` | File ordering. |
