@@ -320,7 +320,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             Task::batch(super::fire_thumbnailer(
                 &shared.pipeline,
-                &shared.thumbs,
+                &mut shared.thumbs,
                 viewer,
                 3,
                 window_w,

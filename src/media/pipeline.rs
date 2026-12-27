@@ -469,6 +469,50 @@ impl Pipeline {
         }
     }
 
+    /// Make sure a background thumbnail for `path` is on disk, without
+    /// reading back one that already is.
+    pub fn prepare_thumb(
+        &self,
+        source: Source,
+        path: PathBuf,
+        generation: u64,
+    ) -> impl Future<Output = Result<(), MediaError>> + Send + 'static {
+        let pipeline = self.clone();
+
+        async move {
+            // Queue like a load, so a jump cancels the checks still waiting.
+            let permit = pipeline
+                .thumb_lane
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| MediaError::Cancelled)?;
+            if pipeline.thumb_generation() != generation {
+                return Err(MediaError::Cancelled);
+            }
+            if let Some(disk) = pipeline.disk() {
+                let (container, name) = cache_key(&source, &path);
+                let on_disk = tokio::task::spawn_blocking(move || disk.refresh(&container, &name))
+                    .await
+                    .unwrap_or(false);
+                if on_disk {
+                    return Ok(());
+                }
+            }
+            // The load below takes its own turn.
+            drop(permit);
+            let urgency = ThumbUrgency::Background;
+            if crate::video::is_video(&path) {
+                pipeline.load_video_thumb(path, urgency, generation).await?;
+            } else {
+                pipeline
+                    .load_thumb(source, path, urgency, generation, false)
+                    .await?;
+            }
+            Ok(())
+        }
+    }
+
     /// Produce a video thumbnail from an already-extracted `file`, cached and
     /// persisted under `source`/`entry`. An archive video has no real path of
     /// its own, so its first open writes this temp file and the first frame is
@@ -846,6 +890,48 @@ mod tests {
             .await
             .expect("fallback should produce a thumbnail");
         assert_eq!(thumb.original_size, (600, 300));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn preparing_a_thumb_stores_it_and_then_skips_the_source() {
+        let dir = TempDir::new().unwrap();
+        let path = write_png(&dir, "a.png", 600, 300);
+        let disk = DiskThumbs::at(dir.path().join("thumbs"));
+        let pipeline = Pipeline::new(Some(disk.clone()));
+        let prepare = || pipeline.prepare_thumb(Source::Fs, path.clone(), 0);
+        prepare().await.unwrap();
+        let (container, name) = cache_key(&Source::Fs, &path);
+        assert_eq!(
+            disk.load(&container, &name).unwrap().original_size,
+            (600, 300)
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        prepare().await.expect("the source is not read again");
+        disk.clear();
+        assert!(prepare().await.is_err());
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn a_stale_preparation_never_asks_the_disk() {
+        let dir = TempDir::new().unwrap();
+        let path = write_png(&dir, "a.png", 600, 300);
+        let disk = DiskThumbs::at(dir.path().join("thumbs"));
+        let pipeline = Pipeline::new(Some(disk));
+        let prepare = || pipeline.prepare_thumb(Source::Fs, path.clone(), 0);
+        prepare().await.unwrap();
+
+        // The saved copy would answer at once, but the job waits its turn.
+        let held: Vec<_> = (0..2)
+            .map(|_| pipeline.thumb_lane.clone().try_acquire_owned().unwrap())
+            .collect();
+        let queued = tokio::spawn(prepare());
+        tokio::task::yield_now().await;
+        pipeline.bump_thumb_generation();
+        drop(held);
+        assert!(matches!(queued.await.unwrap(), Err(MediaError::Cancelled)));
     }
 
     #[tokio::test]

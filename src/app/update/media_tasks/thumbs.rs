@@ -6,7 +6,7 @@ use std::pin::Pin;
 
 use iced::Task;
 
-use crate::app::state::{Thumb, Viewer};
+use crate::app::state::{Thumb, ThumbJob, Viewer};
 use crate::app::{MediaMessage, Message};
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Pipeline, Source, ThumbUrgency, thumb_key};
@@ -125,29 +125,42 @@ pub(crate) fn fire_archive_video_thumb(
     )
 }
 
+/// Put `path`'s thumbnail on disk without keeping it in memory.
+fn prepare_thumb(pipeline: &Pipeline, viewer: &mut Viewer, path: PathBuf) -> Task<Message> {
+    viewer.in_flight_thumbs.insert(path.clone());
+    let generation = pipeline.thumb_generation();
+    let prepare = pipeline.prepare_thumb(viewer.source.clone(), path.clone(), generation);
+    Task::perform(prepare, move |result| {
+        Message::Media(MediaMessage::ThumbPrepared {
+            path: path.clone(),
+            result,
+        })
+    })
+}
+
 /// Start (or continue) background thumbnailing: up to `chains` jobs from the
 /// current [`thumb_focus`].
 pub(crate) fn fire_thumbnailer(
     pipeline: &Pipeline,
-    thumbs: &ImageCache<Thumb>,
+    thumbs: &mut ImageCache<Thumb>,
     viewer: &mut Viewer,
     chains: usize,
     viewport_w: f32,
     filmstrip_shown: bool,
 ) -> Vec<Task<Message>> {
+    let has_disk = pipeline.disk().is_some();
     let mut tasks = Vec::new();
     for _ in 0..chains {
         let (center, range) = thumb_focus(viewer, viewport_w, filmstrip_shown);
-        let Some(path) = viewer.next_unthumbed_in(thumbs, center, range) else {
+        let Some(job) = viewer.next_thumb_job(thumbs, center, range, has_disk) else {
             break;
         };
-        tasks.push(fire_thumb(
-            pipeline,
-            thumbs,
-            viewer,
-            path,
-            ThumbUrgency::Background,
-        ));
+        tasks.push(match job {
+            ThumbJob::Load(path) => {
+                fire_thumb(pipeline, thumbs, viewer, path, ThumbUrgency::Background)
+            }
+            ThumbJob::Prepare(path) => prepare_thumb(pipeline, viewer, path),
+        });
     }
     tasks
 }
@@ -155,11 +168,11 @@ pub(crate) fn fire_thumbnailer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::viewing_app;
+    use crate::app::test_support::{TestApp, viewing_app};
 
     #[test]
     fn archive_video_thumb_claims_the_slot_then_skips_when_present() {
-        use crate::app::test_support::{cache_thumb, viewing_app};
+        use crate::app::test_support::cache_thumb;
 
         let mut app = viewing_app(&["clip.mp4"], 0);
         let entry = PathBuf::from("clip.mp4");
@@ -199,7 +212,7 @@ mod tests {
         (0..n).map(|i| format!("{i:04}.png")).collect()
     }
 
-    fn at_scroll(cursor: usize, scroll_x: f32) -> crate::app::test_support::TestApp {
+    fn at_scroll(cursor: usize, scroll_x: f32) -> TestApp {
         let ns = names(50);
         let refs: Vec<&str> = ns.iter().map(String::as_str).collect();
         let mut app = viewing_app(&refs, cursor);
@@ -227,5 +240,177 @@ mod tests {
     fn thumb_focus_ignores_the_scroll_when_the_filmstrip_is_hidden() {
         let app = at_scroll(2, 3000.0);
         assert_eq!(thumb_focus(app.viewer().unwrap(), 800.0, false), (2, 0..50));
+    }
+
+    /// Thumbnails the small test cache holds.
+    const ROOM: usize = 40;
+    const SIDE: u32 = crate::media::THUMB_DIM;
+
+    /// A folder of `len` files on `cursor`, with a [`ROOM`] thumb cache.
+    fn walking_app(len: usize, cursor: usize) -> TestApp {
+        let ns = names(len);
+        let refs: Vec<&str> = ns.iter().map(String::as_str).collect();
+        let mut app = viewing_app(&refs, cursor);
+        app.shared.thumbs = ImageCache::new(ROOM * (SIDE * SIDE * 4) as usize);
+        app.viewer_mut().unwrap().filmstrip_scroll_x =
+            crate::components::filmstrip::open_offset(cursor, app.window.strip_width(), len);
+        app
+    }
+
+    /// Run the walk until it has nothing left, completing each job at once.
+    /// Returns the files loaded into memory and the ones only put on disk.
+    fn finish_walk(app: &mut TestApp, has_disk: bool) -> (Vec<usize>, Vec<usize>) {
+        let index = |p: &PathBuf| p.file_stem().unwrap().to_str().unwrap().parse().unwrap();
+        let (mut loaded, mut prepared) = (Vec::new(), Vec::new());
+        let strip_w = app.window.strip_width();
+        let viewer = app.window.viewer_mut().unwrap();
+        viewer.in_flight_thumbs.clear();
+        loop {
+            let (center, range) = thumb_focus(viewer, strip_w, true);
+            let thumbs = &mut app.shared.thumbs;
+            match viewer.next_thumb_job(thumbs, center, range, has_disk) {
+                Some(ThumbJob::Load(path)) => {
+                    loaded.push(index(&path));
+                    let thumb = Thumb {
+                        size: (SIDE, SIDE),
+                        ..crate::app::test_support::thumb(1, 1)
+                    };
+                    let cost = thumb.byte_cost();
+                    thumbs.insert(path, thumb, cost);
+                }
+                Some(ThumbJob::Prepare(path)) => {
+                    prepared.push(index(&path));
+                    viewer.prepared_thumbs.insert(path);
+                }
+                None => return (loaded, prepared),
+            }
+        }
+    }
+
+    fn go_to(app: &mut TestApp, index: usize) {
+        let _ =
+            crate::app::update::complete_navigation(&mut app.window, &mut app.shared, index, true);
+    }
+
+    fn cached(app: &TestApp) -> Vec<usize> {
+        let files = app.viewer().unwrap().nav.files();
+        (0..files.len())
+            .filter(|i| app.shared.thumbs.contains(&files[*i]))
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_past_the_budget_keeps_the_nearest_thumbs() {
+        let mut app = walking_app(200, 100);
+        let (loaded, prepared) = finish_walk(&mut app, false);
+        assert_eq!(loaded.len(), ROOM);
+        assert!(prepared.is_empty(), "nowhere to put the rest");
+        assert_eq!(cached(&app), (81..=120).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn switching_images_loads_only_what_comes_into_range() {
+        let mut app = walking_app(200, 100);
+        finish_walk(&mut app, false);
+        for cursor in 101..=110 {
+            go_to(&mut app, cursor);
+            assert_eq!(finish_walk(&mut app, false).0, [cursor + 20]);
+            assert_eq!(
+                cached(&app),
+                (cursor - 19..=cursor + 20).collect::<Vec<_>>(),
+                "the farthest goes first"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_within_the_budget_loads_once() {
+        let mut app = walking_app(ROOM, 5);
+        assert_eq!(finish_walk(&mut app, true).0.len(), ROOM);
+        go_to(&mut app, 30);
+        assert_eq!(finish_walk(&mut app, true), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_far_jump_refills_around_the_new_image() {
+        let mut app = walking_app(200, 20);
+        finish_walk(&mut app, false);
+        go_to(&mut app, 150);
+        finish_walk(&mut app, false);
+        assert_eq!(cached(&app), (131..=170).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn scrolling_away_drops_the_farthest_thumbs_first() {
+        let mut app = walking_app(200, 100);
+        finish_walk(&mut app, false);
+        app.viewer_mut().unwrap().filmstrip_scroll_x = 0.0;
+        let row = finish_walk(&mut app, false).0.len();
+        let kept = cached(&app);
+        let reach = (ROOM - row) / 2 - 1;
+        assert!((0..row).all(|i| kept.contains(&i)), "{kept:?}");
+        assert!(
+            (100 - reach..=100 + reach).all(|i| kept.contains(&i)),
+            "{kept:?}"
+        );
+    }
+
+    #[test]
+    fn every_file_is_prepared_once() {
+        let mut app = walking_app(200, 100);
+        let (loaded, mut prepared) = finish_walk(&mut app, true);
+        assert_eq!(loaded.len(), ROOM);
+        prepared.sort_unstable();
+        assert_eq!(prepared, (0..200).collect::<Vec<_>>());
+
+        go_to(&mut app, 101);
+        assert_eq!(finish_walk(&mut app, true), (vec![121], vec![]));
+        go_to(&mut app, 10);
+        assert!(finish_walk(&mut app, true).1.is_empty());
+    }
+
+    #[test]
+    fn moving_midway_does_not_repeat_prepared_files() {
+        let mut app = walking_app(200, 100);
+        let viewer = app.viewer_mut().unwrap();
+        viewer
+            .prepared_thumbs
+            .extend((100..200).map(|i| PathBuf::from(format!("{i:04}.png"))));
+        let mut prepared = finish_walk(&mut app, true).1;
+        prepared.sort_unstable();
+        assert_eq!(prepared, (0..100).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn thumbs_loaded_before_the_store_was_on_get_saved() {
+        let mut app = walking_app(200, 100);
+        assert!(finish_walk(&mut app, false).1.is_empty());
+        go_to(&mut app, 101);
+        let prepared = finish_walk(&mut app, true).1;
+        assert!((82..=121).all(|i| prepared.contains(&i)), "{prepared:?}");
+    }
+
+    #[test]
+    fn files_added_later_are_prepared_too() {
+        let mut app = walking_app(200, 100);
+        finish_walk(&mut app, true);
+        let mut files = app.viewer().unwrap().nav.files().to_vec();
+        files.push("0200.png".into());
+        app.viewer_mut().unwrap().nav.replace_files(files);
+        assert_eq!(finish_walk(&mut app, true), (vec![], vec![200]));
+    }
+
+    #[test]
+    fn jobs_in_flight_hold_their_room() {
+        let mut app = walking_app(200, 100);
+        let viewer = app.window.viewer_mut().unwrap();
+        let mut picked = Vec::new();
+        while let Some(ThumbJob::Load(path)) =
+            viewer.next_thumb_job(&mut app.shared.thumbs, 100, 0..200, true)
+        {
+            viewer.in_flight_thumbs.insert(path.clone());
+            picked.push(path);
+        }
+        assert_eq!(picked.len(), ROOM);
     }
 }

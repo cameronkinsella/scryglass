@@ -107,6 +107,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     .remove(&crate::media::pipeline::thumb_key(&viewer.source, &path));
                 viewer.anim_player.remove(&path);
                 viewer.failed_thumbs.remove(&path);
+                viewer.prepared_thumbs.remove(&path);
                 viewer.failed_loads.remove(&path);
 
                 if !viewer.nav.remove(&path) {
@@ -217,6 +218,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     }
                     viewer.anim_player.remove(&old);
                     viewer.failed_loads.remove(&old);
+                    viewer.prepared_thumbs.remove(&old);
                     if viewer.displayed_path.as_deref() == Some(&*old) {
                         viewer.displayed_path = Some(new.clone());
                     }
@@ -501,6 +503,21 @@ mod tests {
             app.viewer().unwrap().nav.current().to_string_lossy(),
             "b.png"
         );
+    }
+
+    #[tokio::test]
+    async fn a_deleted_or_renamed_file_no_longer_counts_as_saved() {
+        for message in [
+            Message::DeleteFinished("a.png".into(), Ok(()), None),
+            Message::RenameFinished("a.png".into(), "renamed.png".into(), Ok(()), None),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            let prepared = &mut app.viewer_mut().unwrap().prepared_thumbs;
+            prepared.extend(["a.png".into(), "b.png".into()]);
+            let _ = update(&mut app.window, &mut app.shared, message);
+            let prepared = &app.viewer().unwrap().prepared_thumbs;
+            assert_eq!(prepared.iter().collect::<Vec<_>>(), [Path::new("b.png")]);
+        }
     }
 
     #[tokio::test]

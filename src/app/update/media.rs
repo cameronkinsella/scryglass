@@ -90,6 +90,11 @@ pub enum Message {
         urgency: ThumbUrgency,
         result: Result<Thumb, MediaError>,
     },
+    /// A thumbnail too far away to keep in memory is on disk, or failed.
+    ThumbPrepared {
+        path: PathBuf,
+        result: Result<(), MediaError>,
+    },
     FileSizeProbed(PathBuf, u64),
     ExifLoaded(PathBuf, Vec<(exif::Tag, String)>),
     /// Debounced after navigation settles on a view-res neighbor: promote its
@@ -109,6 +114,7 @@ use iced::Task;
 
 use crate::anim::AnimMessage;
 use crate::app::state::DisplayedImage;
+use crate::app::update::media_tasks::fire_thumb;
 use crate::app::update::{
     complete_navigation, fire_thumbnailer, resolve_pending_nav, run_jobs, show_loaded,
     show_placeholder,
@@ -353,6 +359,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 shared.thumbs.remove(&thumb_key(&viewer.source, &path));
                 viewer.anim_player.remove(&path);
                 viewer.failed_thumbs.remove(&path);
+                viewer.prepared_thumbs.remove(&path);
                 viewer.failed_loads.remove(&path);
                 if !viewer.nav.remove(&path) {
                     win.session = Session::Empty;
@@ -431,13 +438,48 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
             let mut tasks = fire_thumbnailer(
                 &pipeline,
-                &shared.thumbs,
+                &mut shared.thumbs,
                 viewer,
                 1,
                 window_w,
                 show_filmstrip,
             );
             tasks.push(resolve_pending_nav(win, shared));
+            Task::batch(tasks)
+        }
+
+        Message::ThumbPrepared { path, result } => {
+            let window_w = win.strip_width();
+            let show_filmstrip = shared.config.standard.chrome.filmstrip;
+            let pipeline = shared.pipeline.clone();
+            let Some(viewer) = win.viewer_mut() else {
+                return Task::none();
+            };
+            viewer.in_flight_thumbs.remove(&path);
+            match result {
+                Ok(()) => {
+                    viewer.prepared_thumbs.insert(path.clone());
+                }
+                Err(MediaError::Cancelled) => {}
+                Err(_) => {
+                    viewer.failed_thumbs.insert(path.clone());
+                }
+            }
+            let mut tasks = Vec::new();
+            let target = viewer.pending_nav.and_then(|i| viewer.nav.files().get(i));
+            if target == Some(&path) {
+                // The jump found this file's slot taken and still needs a blur.
+                let urgency = ThumbUrgency::Urgent;
+                tasks.push(fire_thumb(&pipeline, &shared.thumbs, viewer, path, urgency));
+            }
+            tasks.extend(fire_thumbnailer(
+                &pipeline,
+                &mut shared.thumbs,
+                viewer,
+                1,
+                window_w,
+                show_filmstrip,
+            ));
             Task::batch(tasks)
         }
 
@@ -554,7 +596,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 tasks.push(filmstrip::scroll_strip(viewer, window_id, offset));
                 tasks.extend(fire_thumbnailer(
                     &pipeline,
-                    &shared.thumbs,
+                    &mut shared.thumbs,
                     viewer,
                     3,
                     window_w,
@@ -914,6 +956,76 @@ mod tests {
                 .failed_thumbs
                 .contains(Path::new("b.png"))
         );
+    }
+
+    #[test]
+    fn a_prepared_thumb_settles_only_when_it_finished() {
+        use crate::media::MediaError;
+        // With no room in memory and no disk store, nothing refires.
+        for (result, prepared, failed) in [
+            (Ok(()), true, false),
+            (Err(MediaError::Unsupported), false, true),
+            (Err(MediaError::Cancelled), false, false),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
+            app.shared.thumbs = crate::media::cache::ImageCache::new(0);
+            let path = PathBuf::from("c.png");
+            app.viewer_mut()
+                .unwrap()
+                .in_flight_thumbs
+                .insert(path.clone());
+            let _ = update(
+                &mut app.window,
+                &mut app.shared,
+                Message::ThumbPrepared {
+                    path: path.clone(),
+                    result,
+                },
+            );
+            let v = app.viewer().unwrap();
+            assert!(!v.in_flight_thumbs.contains(&path));
+            assert_eq!(v.prepared_thumbs.contains(&path), prepared);
+            assert_eq!(v.failed_thumbs.contains(&path), failed);
+        }
+    }
+
+    #[test]
+    fn a_jump_to_a_file_being_prepared_asks_for_its_blur() {
+        let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
+        // With no room in memory, only the jump can want the file.
+        app.shared.thumbs = crate::media::cache::ImageCache::new(0);
+        let path = PathBuf::from("c.png");
+        let v = app.viewer_mut().unwrap();
+        v.in_flight_thumbs.insert(path.clone());
+        v.pending_nav = Some(2);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ThumbPrepared {
+                path: path.clone(),
+                result: Ok(()),
+            },
+        );
+        assert!(app.viewer().unwrap().in_flight_thumbs.contains(&path));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn a_loaded_thumb_does_not_count_as_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let disk = crate::media::disk_thumbs::DiskThumbs::at(dir.path().to_path_buf());
+        app.shared.pipeline = crate::media::pipeline::Pipeline::new(Some(disk));
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ThumbLoaded {
+                path: "b.png".into(),
+                urgency: ThumbUrgency::Background,
+                result: Ok(crate::app::test_support::thumb(2, 2)),
+            },
+        );
+        assert!(app.viewer().unwrap().prepared_thumbs.is_empty());
     }
 
     #[test]

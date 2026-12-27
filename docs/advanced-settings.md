@@ -27,7 +27,7 @@ same values.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `prefetch_depth` | integer | `5` | How many images to decode ahead/behind the current one in each direction, so navigation is instant. `0` turns prefetch off. |
-| `disk_thumbs` | bool | `true` | Persist thumbnails to disk so the filmstrip is instant on re-open. |
+| `disk_thumbs` | bool | `true` | Save thumbnails to disk so the filmstrip is instant on re-open. When off, very large folders only show thumbnails near the current image (up to 128 MiB in RAM). |
 
 ### Display (`[standard.display]`)
 

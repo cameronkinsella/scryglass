@@ -349,7 +349,7 @@ pub(crate) fn open_viewer(
 
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         &mut viewer,
         3,
         window_w,
@@ -687,7 +687,7 @@ pub(crate) fn scrub_to(
     // Follow the cursor with the outward fan.
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         viewer,
         3,
         window_w,
@@ -901,7 +901,7 @@ pub(crate) fn complete_navigation(
     // files already being full-loaded, so prefetch-first leaves no blur.
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         viewer,
         3,
         window_w,
