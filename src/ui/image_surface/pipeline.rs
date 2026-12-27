@@ -19,7 +19,7 @@ use super::uniforms::{
     UNIFORM_SIZE, UNIFORM_SLOTS, UNIFORM_STRIDE, build_uniforms, tile_placement,
 };
 use super::upload::{
-    UPLOAD_CONTEXT, UploadContext, UploadThread, sampler_desc, spawn_upload_thread,
+    UPLOAD_CONTEXT, UPLOAD_READY, UploadContext, UploadThread, sampler_desc, spawn_upload_thread,
 };
 
 /// Persistent GPU state shared by every still-image draw.
@@ -202,6 +202,7 @@ impl shader::Pipeline for ImagePipeline {
             kernel: AtomicU8::new(DownscaleKernel::default().to_u8()),
             scale_factor: AtomicU32::new(1.0f32.to_bits()),
         });
+        let _ = UPLOAD_READY.set(());
 
         Self {
             pipeline,

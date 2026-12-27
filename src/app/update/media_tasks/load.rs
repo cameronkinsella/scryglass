@@ -234,43 +234,18 @@ fn run_job(
             // restamped the latest-anywhere fallback.
             let scale_factor = crate::ui::image_surface::scale_factor_for(window);
             Task::future(async move {
-                // The upload thread exists once any window draws a frame, which a
-                // window revealed late (a maximized relaunch) delays well past any
-                // fixed retry count. Wait for it, bounded only as a backstop.
-                for _ in 0..3750 {
-                    if crate::ui::image_surface::upload_ready() {
-                        break;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-                }
-                // Retry briefly past readiness for the transient failure modes.
-                for _ in 0..30 {
-                    let zoom = zoom_override.unwrap_or_else(|| fit_zoom(ram.original_size, view));
-                    let texture = if tier >= Tier::Full {
-                        full_texture(
-                            &ram.handle,
-                            ram.original_size,
-                            source.clone(),
-                            zoom,
-                            scale_factor,
-                        )
+                crate::ui::image_surface::upload_ready().await;
+                let zoom = zoom_override.unwrap_or_else(|| fit_zoom(ram.original_size, view));
+                let texture = if tier >= Tier::Full {
+                    full_texture(&ram.handle, ram.original_size, source, zoom, scale_factor).await
+                } else {
+                    view_res_texture(source, &ram.handle, ram.original_size, zoom, scale_factor)
                         .await
-                    } else {
-                        view_res_texture(
-                            source.clone(),
-                            &ram.handle,
-                            ram.original_size,
-                            zoom,
-                            scale_factor,
-                        )
-                        .await
-                    };
-                    if let Some(texture) = texture {
-                        return Message::Media(MediaMessage::TextureReady { key, tier, texture });
-                    }
-                    tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-                }
-                Message::Media(MediaMessage::MintFailed { key })
+                };
+                Message::Media(match texture {
+                    Some(texture) => MediaMessage::TextureReady { key, tier, texture },
+                    None => MediaMessage::MintFailed { key },
+                })
             })
         }
     }
@@ -291,8 +266,7 @@ async fn full_texture(
     if let Handle::Rgba { width, height, .. } = handle
         && width.max(height) > &crate::media::registry::MAX_TEXTURE_DIM
     {
-        // A failed base upload fails the mint, so the caller's retry loop
-        // covers the upload-thread warmup race and a pyramid is never minted
+        // A failed base upload fails the mint, so a pyramid is never minted
         // without its never-blank layer.
         let base = match source {
             Some(view) => view,

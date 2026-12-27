@@ -455,10 +455,9 @@ impl<M: Medium> Drop for Lease<M> {
 }
 
 /// Consecutive mint failures after which an entry parks instead of re-emitting
-/// its upload. The upload task already retries the GPU handshake internally, so
-/// a failure that reaches the store is persistent (e.g. the image exceeds the
-/// device texture limit) and reconciling would loop the same doomed upload
-/// forever. A fresh request resets the count, so renewed interest retries.
+/// its upload. The upload task waits for the upload thread first, so a failure
+/// that reaches the store is persistent (e.g. the image exceeds the device
+/// texture limit) and reconciling would loop the same doomed upload forever. A fresh request resets the count, so renewed interest retries.
 const MAX_MINT_FAILURES: u32 = 3;
 
 struct Entry<M: Medium> {

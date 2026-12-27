@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use iced::wgpu;
 use iced::widget::image::Handle;
+use tokio::sync::SetOnce;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::config::DownscaleKernel;
@@ -63,6 +64,10 @@ pub(super) enum Job {
 }
 
 pub(super) static UPLOAD_CONTEXT: OnceLock<UploadContext> = OnceLock::new();
+
+/// Set right after [`UPLOAD_CONTEXT`]. Kept apart from it because a task that
+/// waits on the context itself has wgpu's types in its own, too deep to compile.
+pub(super) static UPLOAD_READY: SetOnce<()> = SetOnce::const_new();
 
 /// Create an empty RGBA texture sized `width` x `height`. `render` adds the
 /// render-attachment usage for a view-res downscale target (which is drawn into
@@ -216,10 +221,10 @@ fn stage_copy(
     submission
 }
 
-/// Whether the upload thread exists yet. It is built by the first frame any
-/// window draws, which a window revealed late (a maximized relaunch) delays.
-pub fn upload_ready() -> bool {
-    UPLOAD_CONTEXT.get().is_some()
+/// Wait for the upload thread. The first frame any window draws starts it. An
+/// upload that fails after this can't succeed later either, so don't retry it.
+pub async fn upload_ready() {
+    UPLOAD_READY.wait().await;
 }
 
 /// The device's texture size limit, once the upload thread exists.

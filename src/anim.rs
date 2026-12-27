@@ -313,53 +313,29 @@ fn should_reuse(existing_size: Option<(u32, u32)>, dims: (u32, u32)) -> bool {
 }
 
 /// Upload a composited frame through the still-image worker (off the render
-/// thread) and report its keepalive token. Waits for the worker first: a
-/// window revealed late (a maximized relaunch) builds it well past any fixed
-/// retry count, the same wait the still path does.
+/// thread) and report its keepalive token.
 fn upload_frame(handle: Handle, path: PathBuf) -> Task<AnimMessage> {
     Task::future(async move {
-        for _ in 0..3750 {
-            if crate::ui::image_surface::upload_ready() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-        }
-        for _ in 0..50 {
-            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-            if crate::ui::image_surface::submit_upload(handle.clone(), ready_tx) {
-                return AnimMessage::FrameAllocated(path, ready_rx.await.ok());
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        AnimMessage::FrameAllocated(path, None)
+        crate::ui::image_surface::upload_ready().await;
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        crate::ui::image_surface::submit_upload(handle, ready_tx);
+        AnimMessage::FrameAllocated(path, ready_rx.await.ok())
     })
 }
 
 /// Write a composited frame into the animation's existing texture in place (no
-/// allocation) and report the same keepalive back. Modeled on `upload_frame`,
-/// waiting and retrying for the same reasons. `FrameAllocated` then re-stores
-/// the returned keepalive and drives the redraw exactly as a fresh upload does.
+/// allocation) and report the same keepalive back. `FrameAllocated` then
+/// re-stores the returned keepalive and drives the redraw exactly as a fresh
+/// upload does.
 fn write_frame(
     handle: Handle,
     into: crate::ui::image_surface::Keepalive,
     path: PathBuf,
 ) -> Task<AnimMessage> {
     Task::future(async move {
-        for _ in 0..3750 {
-            if crate::ui::image_surface::upload_ready() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(16)).await;
-        }
-        for _ in 0..50 {
-            let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
-            if crate::ui::image_surface::submit_write_frame(handle.clone(), into.clone(), ready_tx)
-            {
-                return AnimMessage::FrameAllocated(path, ready_rx.await.ok());
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        AnimMessage::FrameAllocated(path, None)
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        crate::ui::image_surface::submit_write_frame(handle, into, ready_tx);
+        AnimMessage::FrameAllocated(path, ready_rx.await.ok())
     })
 }
 
