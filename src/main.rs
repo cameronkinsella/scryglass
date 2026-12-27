@@ -24,7 +24,9 @@ mod video;
 
 use std::path::PathBuf;
 
-/// Set when relaunching after the remembered backend failed.
+/// Set when relaunching after the remembered backend failed, to a handle on the
+/// process being replaced.
+#[cfg(target_os = "windows")]
 const ALL_BACKENDS_ENV: &str = "SCRYGLASS_ALL_BACKENDS";
 
 fn main() -> anyhow::Result<()> {
@@ -39,10 +41,12 @@ fn main() -> anyhow::Result<()> {
     #[cfg(not(target_os = "windows"))]
     apply_present_mode(|mode| mode);
 
+    #[cfg(target_os = "windows")]
+    let all_backends = wait_for_replaced_process();
+
     // If another instance is running, hand it the path and exit. It opens the
     // file as a new window.
-    let all_backends = std::env::var_os(ALL_BACKENDS_ENV).is_some();
-    if let ipc::Role::Forwarded = ipc::establish(initial_path.as_deref(), all_backends) {
+    if let ipc::Role::Forwarded = ipc::establish(initial_path.as_deref()) {
         return Ok(());
     }
 
@@ -94,7 +98,13 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "windows")]
     if one_backend && matches!(result, Err(iced::Error::GraphicsCreationFailed(_))) {
         platform::forget_graphics_probe();
-        all_backends_command(&std::env::current_exe()?, std::env::args_os().skip(1)).spawn()?;
+        let this = platform::relaunch::own_process()?;
+        all_backends_command(
+            &std::env::current_exe()?,
+            std::env::args_os().skip(1),
+            &platform::relaunch::to_value(&this),
+        )
+        .spawn()?;
         return Ok(());
     }
     Ok(result?)
@@ -119,16 +129,31 @@ fn use_backend(probe: &platform::GraphicsProbe) -> bool {
     true
 }
 
-/// The same launch with every backend.
+/// Whether this process replaces one whose backend failed. If so, returns once
+/// that one has exited, since it would otherwise still answer as the primary.
+#[cfg(target_os = "windows")]
+fn wait_for_replaced_process() -> bool {
+    let Some(replaced) = std::env::var_os(ALL_BACKENDS_ENV) else {
+        return false;
+    };
+    // The handle means nothing to processes started from here.
+    // SAFETY: Windows synchronizes environment access.
+    unsafe { std::env::remove_var(ALL_BACKENDS_ENV) };
+    platform::relaunch::wait_for_exit(&replaced.to_string_lossy());
+    true
+}
+
+/// The same launch with every backend, replacing the process behind `replaced`.
 #[cfg(target_os = "windows")]
 fn all_backends_command(
     exe: &std::path::Path,
     args: impl Iterator<Item = std::ffi::OsString>,
+    replaced: &str,
 ) -> std::process::Command {
     let mut command = std::process::Command::new(exe);
     command
         .args(args)
-        .env(ALL_BACKENDS_ENV, "1")
+        .env(ALL_BACKENDS_ENV, replaced)
         .env_remove("WGPU_BACKEND")
         .env_remove("ICED_BACKEND")
         .env_remove("ICED_PRESENT_MODE");
@@ -165,11 +190,14 @@ mod tests {
 
     #[test]
     fn the_retry_keeps_the_file_and_drops_our_graphics_choices() {
-        let command =
-            all_backends_command("scryglass.exe".as_ref(), ["a photo.png".into()].into_iter());
+        let command = all_backends_command(
+            "scryglass.exe".as_ref(),
+            ["a photo.png".into()].into_iter(),
+            "42",
+        );
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["a photo.png"]);
         let envs: Vec<_> = command.get_envs().collect();
-        assert!(envs.contains(&(OsStr::new(ALL_BACKENDS_ENV), Some(OsStr::new("1")))));
+        assert!(envs.contains(&(OsStr::new(ALL_BACKENDS_ENV), Some(OsStr::new("42")))));
         for key in ["WGPU_BACKEND", "ICED_BACKEND", "ICED_PRESENT_MODE"] {
             assert!(envs.contains(&(OsStr::new(key), None)), "{key} is cleared");
         }

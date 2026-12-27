@@ -9,6 +9,8 @@ pub mod explorer_sort;
 #[cfg(target_os = "macos")]
 pub mod macos_open;
 mod present_probe;
+#[cfg(windows)]
+pub mod relaunch;
 mod shell;
 
 pub use shell::{
