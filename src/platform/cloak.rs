@@ -11,7 +11,8 @@ use iced::window::raw_window_handle::RawWindowHandle;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, ReleaseDC,
+    CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, RDW_INTERNALPAINT, RedrawWindow,
+    ReleaseDC,
 };
 use windows_sys::Win32::UI::Controls::{
     BPBF_TOPDOWNDIB, BeginBufferedPaint, BufferedPaintInit, BufferedPaintSetAlpha,
@@ -33,7 +34,8 @@ pub fn uncloak(window: &dyn iced::window::Window) {
     }
 }
 
-/// Paint a shown window with `color`. A resize brings the white back.
+/// Paint a shown window with `color` until the app draws its next frame, which
+/// this asks for. A resize brings the white back.
 pub fn fill(window: &dyn iced::window::Window, color: Color) {
     if let Some(hwnd) = hwnd(window) {
         fill_hwnd(hwnd, color);
@@ -88,6 +90,8 @@ fn fill_hwnd(hwnd: HWND, color: Color) {
         ReleaseDC(hwnd, dc);
         // Windows batches drawing calls, so make sure these are done.
         GdiFlush();
+        // This may have covered a frame the app already drew.
+        RedrawWindow(hwnd, null(), null_mut(), RDW_INTERNALPAINT);
     }
 }
 
@@ -96,10 +100,11 @@ mod tests {
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
     use windows_sys::Win32::Graphics::Gdi::{
         BITMAPINFO, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
-        SRCCOPY, SelectObject,
+        RDW_NOINTERNALPAINT, RDW_VALIDATE, SRCCOPY, SelectObject,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WS_EX_TOOLWINDOW, WS_POPUP,
+        CreateWindowExW, DestroyWindow, MSG, PM_NOREMOVE, PeekMessageW, SW_SHOWNOACTIVATE,
+        ShowWindow, WM_PAINT, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows_sys::w;
 
@@ -139,6 +144,15 @@ mod tests {
             };
             assert_eq!(result, 0);
             value != 0
+        }
+
+        /// Whether Windows is about to ask the window to draw.
+        fn redraw_pending(&self) -> bool {
+            // SAFETY: `message` is a valid place for the result.
+            unsafe {
+                let mut message: MSG = std::mem::zeroed();
+                PeekMessageW(&mut message, self.0, WM_PAINT, WM_PAINT, PM_NOREMOVE) != 0
+            }
         }
 
         /// A pixel of the window as blue, green, red and alpha.
@@ -198,5 +212,20 @@ mod tests {
         fill_hwnd(window.0, Color::from_rgb8(12, 34, 56));
         assert_eq!(window.pixel(), [56, 34, 12, 255]);
         assert!(window.is_cloaked());
+    }
+
+    #[test]
+    fn painting_asks_the_app_to_draw_again() {
+        let window = TestWindow::new();
+        // SAFETY: a live window of this thread.
+        unsafe {
+            ShowWindow(window.0, SW_SHOWNOACTIVATE);
+            // The app has drawn, so nothing is due.
+            let drawn = RDW_VALIDATE | RDW_NOINTERNALPAINT;
+            RedrawWindow(window.0, null(), null_mut(), drawn);
+        }
+        assert!(!window.redraw_pending());
+        fill_hwnd(window.0, Color::BLACK);
+        assert!(window.redraw_pending());
     }
 }
