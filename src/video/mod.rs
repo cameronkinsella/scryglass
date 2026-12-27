@@ -10,11 +10,12 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ffmpeg_next as ffmpeg;
 
+use crate::media::MediaError;
 use crate::ui::geometry::turned_size;
 
 mod audio;
@@ -27,7 +28,7 @@ mod session;
 pub use frame::{VideoFrame, YuvFormat, YuvMatrix, YuvRange};
 #[cfg(all(test, windows))]
 pub use open_files::OpenFile;
-pub use open_files::wait_until_closed;
+pub use open_files::close;
 pub use session::{
     SuspendedVideo, TempFileGuard, VideoSession, clean_extraction_dir, extraction_dir,
 };
@@ -64,12 +65,32 @@ pub struct FirstFrame {
 /// Decode the first video frame of `path` as RGBA, optionally scaled to
 /// fit `max_dim`. Blocking, run on a worker. Also serves AVIF stills,
 /// which are AV1 keyframes in a HEIF container.
-pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Option<FirstFrame> {
+///
+/// # Errors
+///
+/// [`MediaError::Cancelled`] if the file is about to be deleted or renamed, and
+/// [`MediaError::Unsupported`] if it has no frame to show.
+pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Result<FirstFrame, MediaError> {
+    let open = open_files::OpenFile::thumbnail(path);
+    decode_first_frame(path, max_dim, open.stop().clone()).ok_or_else(|| {
+        if open.stop().load(Ordering::Relaxed) {
+            MediaError::Cancelled
+        } else {
+            MediaError::Unsupported
+        }
+    })
+}
+
+fn decode_first_frame(
+    path: &Path,
+    max_dim: Option<u32>,
+    stop: Arc<AtomicBool>,
+) -> Option<FirstFrame> {
     init_ffmpeg().ok()?;
-    // Declared before `input`, so it drops after it. This read always finishes
-    // on its own, so it counts as stopping from the start.
-    let _open = open_files::OpenFile::new(path, Arc::new(AtomicBool::new(true)));
-    let mut input = ffmpeg::format::input(path).ok()?;
+    // FFmpeg asks before every read, so a file that never decodes doesn't have
+    // to be read to its end.
+    let mut input =
+        ffmpeg::format::input_with_interrupt(path, move || stop.load(Ordering::Relaxed)).ok()?;
     let stream = input.streams().best(ffmpeg::media::Type::Video)?;
     let index = stream.index();
     let turns = rotation::stream_rotation(&stream);
@@ -134,9 +155,9 @@ pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Option<FirstFrame> {
 
 /// Decode the first frame, scaled to fit `max_dim`, for the filmstrip.
 /// Blocking, run on a worker.
-pub fn first_frame_thumb(path: &Path, max_dim: u32) -> Option<crate::media::ThumbData> {
+pub fn first_frame_thumb(path: &Path, max_dim: u32) -> Result<crate::media::ThumbData, MediaError> {
     let frame = first_frame(path, Some(max_dim))?;
-    Some(crate::media::ThumbData {
+    Ok(crate::media::ThumbData {
         width: frame.width,
         height: frame.height,
         pixels: frame.pixels,

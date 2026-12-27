@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::audio::{AudioCmd, spawn_audio_output};
 use super::decode::spawn_decode_thread;
-use super::open_files::wait_until_closed;
+use super::open_files::close;
 use super::{AUDIO_RATE, STALL, VideoFrame};
 
 /// How long the decoder may run dry before the keep-alive engages.
@@ -38,7 +38,7 @@ impl Drop for TempFileGuard {
         // (crash, hard kill) is swept by `clean_extraction_dir` at next startup.
         let path = std::mem::take(&mut self.path);
         std::thread::spawn(move || {
-            wait_until_closed(&path);
+            let _closed = close(&path);
             let _ = std::fs::remove_file(&path);
         });
     }

@@ -531,8 +531,7 @@ async fn grab_video_thumb(
         crate::video::first_frame_thumb(&file, super::THUMB_DIM)
     })
     .await
-    .map_err(|e| MediaError::Decode(e.to_string()))?
-    .ok_or(MediaError::Unsupported)?;
+    .map_err(|e| MediaError::Decode(e.to_string()))??;
     persist(disk, container, name, &thumb).await;
     Ok(thumb)
 }

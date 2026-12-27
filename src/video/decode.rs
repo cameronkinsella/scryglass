@@ -48,7 +48,7 @@ pub(crate) fn spawn_decode_thread(
 ) -> mpsc::Receiver<VideoFrame> {
     let (tx, rx) = mpsc::sync_channel::<VideoFrame>(4);
 
-    let open = OpenFile::new(&path, stop.clone());
+    let open = OpenFile::playback(&path, stop.clone());
     std::thread::spawn(move || {
         // Dropped last, once `run_pipeline` has closed the file.
         let _open = open;

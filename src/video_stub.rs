@@ -10,13 +10,20 @@ pub fn is_video(_path: &Path) -> bool {
     false
 }
 
-pub fn first_frame_thumb(_path: &Path, _max_dim: u32) -> Option<crate::media::ThumbData> {
-    None
+pub fn first_frame_thumb(
+    _path: &Path,
+    _max_dim: u32,
+) -> Result<crate::media::ThumbData, crate::media::MediaError> {
+    Err(crate::media::MediaError::Unsupported)
 }
 
 pub fn clean_extraction_dir() {}
 
-pub fn wait_until_closed(_path: &Path) {}
+pub struct Closed;
+
+pub fn close(_path: &Path) -> Closed {
+    Closed
+}
 
 pub fn extraction_dir() -> PathBuf {
     std::env::temp_dir().join("scryglass-video")

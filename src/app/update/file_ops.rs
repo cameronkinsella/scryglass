@@ -61,13 +61,13 @@ pub(crate) fn fire_delete(
 
 /// Delete or rename a file off-thread, once FFmpeg has closed it. Windows
 /// refuses both while a video is open, and it stays open for a moment after its
-/// session drops.
+/// session drops or its thumbnail is stopped.
 pub(crate) async fn change_file<E: ToString + Send + 'static>(
     path: PathBuf,
     change: impl FnOnce(&Path) -> Result<(), E> + Send + 'static,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        crate::video::wait_until_closed(&path);
+        let _closed = crate::video::close(&path);
         change(&path).map_err(|e| e.to_string())
     })
     .await
@@ -185,7 +185,7 @@ mod tests {
             .share_mode(0x1 | 0x2)
             .open(&old)
             .unwrap();
-        let open = crate::video::OpenFile::new(&old, Arc::new(AtomicBool::new(true)));
+        let open = crate::video::OpenFile::playback(&old, Arc::new(AtomicBool::new(true)));
         assert!(std::fs::rename(&old, &new).is_err());
 
         let (started, early) = std::sync::mpsc::channel();

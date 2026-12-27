@@ -3,80 +3,182 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 struct Reader {
     id: u64,
     path: PathBuf,
-    stopping: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    /// A thumbnail, which can be stopped at any time and made again later.
+    thumbnail: bool,
 }
 
-static READERS: Mutex<Vec<Reader>> = Mutex::new(Vec::new());
-static CLOSED: Condvar = Condvar::new();
+struct Files {
+    readers: Vec<Reader>,
+    /// Files about to be deleted or renamed.
+    changing: Vec<PathBuf>,
+}
+
+static FILES: Mutex<Files> = Mutex::new(Files {
+    readers: Vec::new(),
+    changing: Vec::new(),
+});
+/// A reader closed its file, or a change finished.
+static RELEASED: Condvar = Condvar::new();
+
+fn files() -> MutexGuard<'static, Files> {
+    FILES.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Marks a file as open until dropped. Must outlive FFmpeg's own handle.
-pub struct OpenFile(u64);
+pub struct OpenFile {
+    id: u64,
+    stop: Arc<AtomicBool>,
+}
 
 impl OpenFile {
-    /// `stopping` is set once the reader has been told to finish.
-    pub fn new(path: &Path, stopping: Arc<AtomicBool>) -> Self {
+    /// Playback of `path`, which sets `stop` when it ends.
+    pub fn playback(path: &Path, stop: Arc<AtomicBool>) -> Self {
+        Self::register(files(), path, stop, false)
+    }
+
+    /// A thumbnail read of `path`, to give up on once [`stop`](Self::stop) is
+    /// set. Blocks while the file is being changed.
+    pub fn thumbnail(path: &Path) -> Self {
+        let files = RELEASED
+            .wait_while(files(), |files| files.changing.iter().any(|p| p == path))
+            .unwrap_or_else(PoisonError::into_inner);
+        Self::register(files, path, Arc::default(), true)
+    }
+
+    fn register(
+        mut files: MutexGuard<'_, Files>,
+        path: &Path,
+        stop: Arc<AtomicBool>,
+        thumbnail: bool,
+    ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = path.to_path_buf();
-        let mut readers = READERS.lock().unwrap_or_else(PoisonError::into_inner);
-        readers.push(Reader { id, path, stopping });
-        Self(id)
+        files.readers.push(Reader {
+            id,
+            path: path.to_path_buf(),
+            stop: stop.clone(),
+            thumbnail,
+        });
+        Self { id, stop }
+    }
+
+    pub fn stop(&self) -> &Arc<AtomicBool> {
+        &self.stop
     }
 }
 
 impl Drop for OpenFile {
     fn drop(&mut self) {
-        let mut readers = READERS.lock().unwrap_or_else(PoisonError::into_inner);
-        readers.retain(|reader| reader.id != self.0);
-        CLOSED.notify_all();
+        files().readers.retain(|reader| reader.id != self.id);
+        RELEASED.notify_all();
     }
 }
 
-/// Block until every reader of `path` that is finishing has closed it. One that
-/// is still playing, in another window say, is not waited for.
-pub fn wait_until_closed(path: &Path) {
-    let readers = READERS.lock().unwrap_or_else(PoisonError::into_inner);
-    let _readers = CLOSED
-        .wait_while(readers, |readers| {
-            readers
+/// Keeps new thumbnails off a file until dropped.
+pub struct Closed(PathBuf);
+
+/// Stop the thumbnails of `path`, then block until they and any ended playback
+/// have closed it. A video still playing, in another window say, is not waited
+/// for.
+#[must_use = "thumbnails can open the file again once this is dropped"]
+pub fn close(path: &Path) -> Closed {
+    let mut files = files();
+    files.changing.push(path.to_path_buf());
+    for reader in &files.readers {
+        if reader.thumbnail && reader.path == path {
+            reader.stop.store(true, Ordering::Relaxed);
+        }
+    }
+    let _files = RELEASED
+        .wait_while(files, |files| {
+            files
+                .readers
                 .iter()
-                .any(|reader| reader.path == path && reader.stopping.load(Ordering::Relaxed))
+                .any(|reader| reader.path == path && reader.stop.load(Ordering::Relaxed))
         })
         .unwrap_or_else(PoisonError::into_inner);
+    Closed(path.to_path_buf())
+}
+
+impl Drop for Closed {
+    fn drop(&mut self) {
+        let mut files = files();
+        if let Some(index) = files.changing.iter().position(|path| *path == self.0) {
+            files.changing.swap_remove(index);
+        }
+        drop(files);
+        RELEASED.notify_all();
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::Duration;
+
     use super::*;
 
-    fn open(path: &str, stopping: bool) -> OpenFile {
-        OpenFile::new(Path::new(path), Arc::new(AtomicBool::new(stopping)))
+    fn ended_playback(path: &str) -> OpenFile {
+        OpenFile::playback(Path::new(path), Arc::new(AtomicBool::new(true)))
+    }
+
+    /// Run a blocking call on a thread, and report what it returns.
+    fn start<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> Receiver<T> {
+        let (sender, receiver) = channel();
+        std::thread::spawn(move || sender.send(call()));
+        receiver
+    }
+
+    fn assert_blocked<T>(call: &Receiver<T>) {
+        assert!(call.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    fn assert_returns<T>(call: &Receiver<T>) -> T {
+        call.recv_timeout(Duration::from_secs(10)).unwrap()
     }
 
     #[test]
-    fn waits_for_every_finishing_reader() {
-        let (first, second) = (open("wait.mp4", true), open("wait.mp4", true));
-        let (returned, early) = std::sync::mpsc::channel();
-        let waiter = std::thread::spawn(move || {
-            wait_until_closed(Path::new("wait.mp4"));
-            let _ = returned.send(());
-        });
+    fn waits_for_every_ended_playback() {
+        let (first, second) = (ended_playback("wait.mp4"), ended_playback("wait.mp4"));
+        let closed = start(|| close(Path::new("wait.mp4")));
         drop(first);
-        let quiet = std::time::Duration::from_millis(100);
-        assert!(early.recv_timeout(quiet).is_err(), "one is still open");
+        assert_blocked(&closed);
         drop(second);
-        waiter.join().unwrap();
+        assert_returns(&closed);
     }
 
     #[test]
     fn ignores_files_still_playing_and_other_files() {
-        let _playing = open("playing.mp4", false);
-        let _other = open("other.mp4", true);
-        wait_until_closed(Path::new("playing.mp4"));
+        let playing = OpenFile::playback(Path::new("playing.mp4"), Arc::default());
+        let _other = ended_playback("other.mp4");
+        assert_returns(&start(|| close(Path::new("playing.mp4"))));
+        assert!(!playing.stop().load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn stops_the_thumbnails_of_that_file_only() {
+        let thumbnail = OpenFile::thumbnail(Path::new("thumb.mp4"));
+        let other = OpenFile::thumbnail(Path::new("other-thumb.mp4"));
+        let closed = start(|| close(Path::new("thumb.mp4")));
+        assert_blocked(&closed);
+        assert!(thumbnail.stop().load(Ordering::Relaxed));
+        assert!(!other.stop().load(Ordering::Relaxed));
+        drop(thumbnail);
+        assert_returns(&closed);
+    }
+
+    #[test]
+    fn a_new_thumbnail_waits_for_the_change_to_finish() {
+        let closed = close(Path::new("change.mp4"));
+        let thumbnail = start(|| OpenFile::thumbnail(Path::new("change.mp4")));
+        assert_blocked(&thumbnail);
+        drop(closed);
+        assert!(!assert_returns(&thumbnail).stop().load(Ordering::Relaxed));
     }
 }

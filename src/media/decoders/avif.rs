@@ -36,7 +36,7 @@ impl ImageFormat for Avif {
 
         let frame = crate::video::first_frame(&path, None);
         let _ = std::fs::remove_file(&path);
-        let frame = frame.ok_or_else(|| MediaError::Decode("ffmpeg rejected AVIF".into()))?;
+        let frame = frame.map_err(|_| MediaError::Decode("ffmpeg rejected AVIF".into()))?;
 
         let img = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
             .ok_or_else(|| MediaError::Decode("bad frame dimensions".into()))?;
