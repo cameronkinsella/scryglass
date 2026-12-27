@@ -1,7 +1,6 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -31,7 +30,8 @@ use iced::{Element, Task};
 
 use crate::app::state::Session;
 use crate::app::update::{
-    complete_navigation, file_op_target, fire_delete, purge_disk_thumb, push_toast, validate_rename,
+    change_file, complete_navigation, file_op_target, fire_delete, purge_disk_thumb, push_toast,
+    validate_rename,
 };
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
@@ -82,7 +82,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         Message::DeleteFinished(path, result, resume) => match result {
             Err(e) => {
                 // Deletion failed, so put the torn-down video back as it was,
-                // unless navigation moved on during the retries. Resuming then
+                // unless navigation moved on meanwhile. Resuming then
                 // would paint the old video over the file now on screen.
                 if let Some(resume) = resume
                     && win.viewer().is_some_and(|v| v.nav.current() == path)
@@ -173,15 +173,16 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             // so tear the session down (remembering how to resume) first.
             let resume = take_open_video(win, &old);
             let (from, to) = (old.clone(), new.clone());
-            Task::perform(rename_with_retry(from, to), move |result| {
-                AppMessage::Modal(Message::RenameFinished(old, new, result, resume))
-            })
+            Task::perform(
+                change_file(from, move |from| std::fs::rename(from, to)),
+                move |result| AppMessage::Modal(Message::RenameFinished(old, new, result, resume)),
+            )
         }
 
         Message::RenameFinished(old, new, result, resume) => match result {
             Err(e) => {
                 // The rename failed, so put the torn-down video back as it
-                // was, unless navigation moved on during the retries.
+                // was, unless navigation moved on meanwhile.
                 if let Some(resume) = resume
                     && win.viewer().is_some_and(|v| v.nav.current() == old)
                 {
@@ -267,22 +268,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::none()
         }
     }
-}
-
-/// Rename, retrying briefly: the video decoder can keep the old file open for
-/// a moment on Windows after its session drops.
-async fn rename_with_retry(old: PathBuf, new: PathBuf) -> Result<(), String> {
-    let mut err = String::new();
-    for attempt in 0..5 {
-        match tokio::fs::rename(&old, &new).await {
-            Ok(()) => return Ok(()),
-            Err(e) => err = e.to_string(),
-        }
-        if attempt < 4 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-    Err(err)
 }
 
 /// If `path` is the open video, drop its session (releasing the file handle)
@@ -376,6 +361,8 @@ mod widget;
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::app::test_support::{empty_app, viewing_app};
 

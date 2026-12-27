@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use super::audio::{AudioCmd, spawn_audio_output};
 use super::decode::spawn_decode_thread;
+use super::open_files::wait_until_closed;
 use super::{AUDIO_RATE, STALL, VideoFrame};
 
 /// How long the decoder may run dry before the keep-alive engages.
@@ -28,22 +29,17 @@ impl TempFileGuard {
 
 impl Drop for TempFileGuard {
     fn drop(&mut self) {
-        // Try inline first since the retry thread dies with the process on
+        // Try inline first since the waiting thread dies with the process on
         // exit, so this is the only attempt guaranteed to run.
         if std::fs::remove_file(&self.path).is_ok() {
             return;
         }
-        // Decoder threads may still hold the file open for a moment on
-        // Windows, so retry off-thread. Anything that survives (crash,
-        // hard kill) is swept by `clean_extraction_dir` at next startup.
-        let path = self.path.clone();
+        // The decoder may still be closing the file. Anything that survives
+        // (crash, hard kill) is swept by `clean_extraction_dir` at next startup.
+        let path = std::mem::take(&mut self.path);
         std::thread::spawn(move || {
-            for _ in 0..10 {
-                std::thread::sleep(Duration::from_millis(300));
-                if std::fs::remove_file(&path).is_ok() {
-                    return;
-                }
-            }
+            wait_until_closed(&path);
+            let _ = std::fs::remove_file(&path);
         });
     }
 }

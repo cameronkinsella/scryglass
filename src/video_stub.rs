@@ -16,6 +16,8 @@ pub fn first_frame_thumb(_path: &Path, _max_dim: u32) -> Option<crate::media::Th
 
 pub fn clean_extraction_dir() {}
 
+pub fn wait_until_closed(_path: &Path) {}
+
 pub fn extraction_dir() -> PathBuf {
     std::env::temp_dir().join("scryglass-video")
 }

@@ -27,7 +27,8 @@ use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 
 pub(crate) use file_ops::{
-    copy_bitmap, copy_rgba_bitmap, file_op_target, fire_delete, purge_disk_thumb, validate_rename,
+    change_file, copy_bitmap, copy_rgba_bitmap, file_op_target, fire_delete, purge_disk_thumb,
+    validate_rename,
 };
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{

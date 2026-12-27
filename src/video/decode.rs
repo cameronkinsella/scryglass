@@ -14,6 +14,7 @@ use ffmpeg_next as ffmpeg;
 use super::audio::send_audio_frame;
 use super::frame::copy_plane;
 use super::hw::{download_frame, is_hw_frame, try_init_hw};
+use super::open_files::OpenFile;
 use super::rotation::stream_rotation;
 use super::{VideoFrame, YuvFormat, YuvMatrix, YuvRange, init_ffmpeg};
 use crate::media::registry::MAX_TEXTURE_DIM;
@@ -47,7 +48,10 @@ pub(crate) fn spawn_decode_thread(
 ) -> mpsc::Receiver<VideoFrame> {
     let (tx, rx) = mpsc::sync_channel::<VideoFrame>(4);
 
+    let open = OpenFile::new(&path, stop.clone());
     std::thread::spawn(move || {
+        // Dropped last, once `run_pipeline` has closed the file.
+        let _open = open;
         // The video decode thread marks `video_done` after its flush. A
         // setup error here must mark it too or the UI waits forever.
         // `run_pipeline` only errors during setup (open, stream lookup,

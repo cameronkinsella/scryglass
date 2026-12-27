@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
 
 use iced::Task;
 use iced::widget::image::Handle;
@@ -54,30 +53,25 @@ pub(crate) fn fire_delete(
 ) -> Task<Message> {
     win.modal = None;
     let target = path.clone();
-    Task::perform(trash_with_retry(target), move |result| {
-        Message::Modal(ModalMessage::DeleteFinished(path, result, resume))
-    })
+    Task::perform(
+        change_file(target, |path| trash::delete(path)),
+        move |result| Message::Modal(ModalMessage::DeleteFinished(path, result, resume)),
+    )
 }
 
-/// Recycle a file, retrying briefly: the video decoder can keep it open for a
-/// moment on Windows after its session drops.
-async fn trash_with_retry(path: PathBuf) -> Result<(), String> {
-    let mut err = String::new();
-    for attempt in 0..5 {
-        let p = path.clone();
-        let result = tokio::task::spawn_blocking(move || trash::delete(&p))
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.map_err(|e| e.to_string()));
-        match result {
-            Ok(()) => return Ok(()),
-            Err(e) => err = e,
-        }
-        if attempt < 4 {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
-    Err(err)
+/// Delete or rename a file off-thread, once FFmpeg has closed it. Windows
+/// refuses both while a video is open, and it stays open for a moment after its
+/// session drops.
+pub(crate) async fn change_file<E: ToString + Send + 'static>(
+    path: PathBuf,
+    change: impl FnOnce(&Path) -> Result<(), E> + Send + 'static,
+) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        crate::video::wait_until_closed(&path);
+        change(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Put the displayed image on the clipboard as bitmap data, turned by `turns`
@@ -165,6 +159,40 @@ pub(crate) fn validate_rename(input: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::validate_rename;
+
+    #[cfg(all(windows, feature = "video"))]
+    #[tokio::test]
+    async fn a_change_waits_until_the_video_is_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("a.mp4"), dir.path().join("b.mp4"));
+        std::fs::write(&old, "video").unwrap();
+        // FFmpeg shares reading and writing, but not deleting.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x1 | 0x2)
+            .open(&old)
+            .unwrap();
+        let open = crate::video::OpenFile::new(&old, Arc::new(AtomicBool::new(true)));
+        assert!(std::fs::rename(&old, &new).is_err());
+
+        let (started, early) = std::sync::mpsc::channel();
+        let to = new.clone();
+        let rename = tokio::spawn(super::change_file(old, move |old| {
+            let _ = started.send(());
+            std::fs::rename(old, to)
+        }));
+        tokio::task::yield_now().await;
+        let quiet = std::time::Duration::from_millis(100);
+        assert!(early.recv_timeout(quiet).is_err(), "it is still open");
+        drop(file);
+        drop(open);
+        assert_eq!(rename.await.unwrap(), Ok(()));
+        assert!(new.exists());
+    }
 
     #[test]
     fn validate_rename_rejects_bad_input() {

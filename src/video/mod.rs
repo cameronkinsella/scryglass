@@ -9,6 +9,8 @@
 //! external processes are involved.
 
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use ffmpeg_next as ffmpeg;
@@ -19,9 +21,13 @@ mod audio;
 mod decode;
 mod frame;
 mod hw;
+mod open_files;
 mod rotation;
 mod session;
 pub use frame::{VideoFrame, YuvFormat, YuvMatrix, YuvRange};
+#[cfg(all(test, windows))]
+pub use open_files::OpenFile;
+pub use open_files::wait_until_closed;
 pub use session::{
     SuspendedVideo, TempFileGuard, VideoSession, clean_extraction_dir, extraction_dir,
 };
@@ -60,6 +66,9 @@ pub struct FirstFrame {
 /// which are AV1 keyframes in a HEIF container.
 pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Option<FirstFrame> {
     init_ffmpeg().ok()?;
+    // Declared before `input`, so it drops after it. This read always finishes
+    // on its own, so it counts as stopping from the start.
+    let _open = open_files::OpenFile::new(path, Arc::new(AtomicBool::new(true)));
     let mut input = ffmpeg::format::input(path).ok()?;
     let stream = input.streams().best(ffmpeg::media::Type::Video)?;
     let index = stream.index();
