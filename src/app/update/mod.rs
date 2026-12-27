@@ -28,7 +28,7 @@ use crate::media::pipeline::Pipeline;
 
 pub(crate) use file_ops::{
     change_file, copy_bitmap, copy_rgba_bitmap, file_op_target, fire_delete, purge_disk_thumb,
-    validate_rename,
+    rename_file, validate_rename,
 };
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{

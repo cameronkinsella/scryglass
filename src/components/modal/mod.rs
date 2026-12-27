@@ -31,7 +31,7 @@ use iced::{Element, Task};
 use crate::app::state::Session;
 use crate::app::update::{
     change_file, complete_navigation, file_op_target, fire_delete, purge_disk_thumb, push_toast,
-    validate_rename,
+    rename_file, validate_rename,
 };
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
@@ -174,7 +174,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let resume = take_open_video(win, &old);
             let (from, to) = (old.clone(), new.clone());
             Task::perform(
-                change_file(from, move |from| std::fs::rename(from, to)),
+                change_file(from, move |from| rename_file(from, &to)),
                 move |result| AppMessage::Modal(Message::RenameFinished(old, new, result, resume)),
             )
         }

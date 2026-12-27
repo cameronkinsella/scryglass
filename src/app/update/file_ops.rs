@@ -74,6 +74,15 @@ pub(crate) async fn change_file<E: ToString + Send + 'static>(
     .map_err(|e| e.to_string())?
 }
 
+/// Rename a file, but not over one that already has the name. Checked here
+/// since one can appear while [`change_file`] waits.
+pub(crate) fn rename_file(from: &Path, to: &Path) -> Result<(), String> {
+    if to.exists() {
+        return Err(fl!("error-name-taken"));
+    }
+    std::fs::rename(from, to).map_err(|e| e.to_string())
+}
+
 /// Put the displayed image on the clipboard as bitmap data, turned by `turns`
 /// quarter turns clockwise.
 pub(crate) fn copy_bitmap(handle: &Handle, turns: u8) -> Result<(), String> {
@@ -192,6 +201,21 @@ mod tests {
         drop(open);
         assert_eq!(rename.await.unwrap(), Ok(()));
         assert!(new.exists());
+    }
+
+    #[test]
+    fn renaming_keeps_a_file_that_already_has_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("a.png"), dir.path().join("b.png"));
+        std::fs::write(&old, "old").unwrap();
+        std::fs::write(&new, "new").unwrap();
+        assert!(super::rename_file(&old, &new).is_err());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "new");
+
+        std::fs::remove_file(&new).unwrap();
+        assert_eq!(super::rename_file(&old, &new), Ok(()));
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "old");
     }
 
     #[test]
