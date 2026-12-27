@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use crate::media::pipeline::Source;
+use crate::media::pipeline::{Source, thumb_key};
 
 use super::Window;
 
@@ -37,6 +37,11 @@ impl Target {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
+    }
+
+    /// Identifies the file across folders and archives.
+    pub fn key(&self) -> PathBuf {
+        thumb_key(&self.source, &self.path)
     }
 
     /// The file itself, or the archive containing it.
@@ -109,6 +114,7 @@ mod tests {
             format!("{}/one/a.png", archive.display())
         );
         assert!(!entry.is_fs());
+        assert_ne!(entry.key(), Path::new("one/a.png"));
     }
 
     #[test]

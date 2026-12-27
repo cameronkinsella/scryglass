@@ -1,11 +1,16 @@
+use std::path::PathBuf;
+
 use iced::{Element, Task};
 
-use crate::app::target::Target;
-use crate::app::update::{copy_image, push_toast, write, write_text};
+use crate::app::target::{Origin, Target};
+use crate::app::update::{copy_image, fire_thumb, push_toast, write, write_text};
 use crate::app::{Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
 use crate::i18n::fl;
+use crate::media::pipeline::{Source, ThumbUrgency};
+
+use header::Details;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -13,6 +18,8 @@ pub enum Message {
     Show,
     /// Open the menu on a thumbnail.
     ShowFile(Target),
+    /// The header's details for the file with this [`Target::key`].
+    DetailsRead(PathBuf, Details),
     Dismiss,
     /// A menu item. It carries its file, so nothing that happens between
     /// drawing the menu and the click can redirect it.
@@ -34,10 +41,11 @@ pub enum Action {
     Properties,
 }
 
-/// The file an open menu acts on.
+/// The file an open menu acts on, and what its header shows.
 #[derive(Debug, Clone)]
 pub struct MenuFile {
     pub target: Target,
+    details: Details,
 }
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -55,16 +63,31 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
         win.window_size.height - toolbar_offset,
     );
     let can_modify = !shared.config.standard.files.read_only && file.target.is_fs();
-    let size = widget::menu_size(can_modify);
+    let details = (file.target.origin == Origin::Thumbnail).then(|| known(win, shared, file));
+    let size = widget::menu_size(can_modify, details.is_some());
     let placed = widget::flip_menu_pos(adjusted_pos, size, bounds);
     let toolbar = shared.config.standard.chrome.toolbar;
-    widget::context_menu(placed, toolbar, can_modify, &file.target)
+    widget::context_menu(placed, toolbar, can_modify, &file.target, details)
+}
+
+/// The file's details, with the dimensions its thumbnail brings.
+fn known(win: &Window, shared: &Shared, file: &MenuFile) -> Details {
+    let thumb = shared.thumbs.peek(&file.target.key());
+    let thumb_loading = win
+        .viewer()
+        .is_some_and(|viewer| viewer.in_flight_thumbs.contains(&file.target.path));
+    let details = file.details;
+    Details {
+        dimensions: details.dimensions.or(thumb.map(|t| t.original_size)),
+        loading: details.loading || thumb_loading,
+        ..details
+    }
 }
 
 /// Open the menu on `target` at the cursor.
-fn show(win: &mut Window, target: Target) {
+fn show(win: &mut Window, target: Target, details: Details) {
     win.context_menu_pos = Some(win.last_cursor_pos);
-    win.context_menu_file = Some(MenuFile { target });
+    win.context_menu_file = Some(MenuFile { target, details });
 }
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
@@ -91,7 +114,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
         Message::Show => {
             if let Some(target) = win.current_target() {
-                show(win, target);
+                show(win, target, Details::default());
             }
             Task::none()
         }
@@ -100,7 +123,49 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             if win.modal.is_some() {
                 return Task::none();
             }
-            show(win, target);
+            let (details, read) = match &target.source {
+                Source::Fs => {
+                    let key = target.key();
+                    let read = Task::perform(header::read(target.path.clone()), move |details| {
+                        AppMessage::ContextMenu(Message::DetailsRead(key.clone(), details))
+                    });
+                    let loading = Details {
+                        loading: true,
+                        ..Details::default()
+                    };
+                    (loading, read)
+                }
+                Source::Archive(index) => {
+                    let size = index.entry_size(&target.path);
+                    let details = Details {
+                        size,
+                        ..Details::default()
+                    };
+                    (details, Task::none())
+                }
+            };
+            // A saved thumbnail has the dimensions of formats the header can't
+            // read them from.
+            let thumb = match win.viewer_mut() {
+                Some(viewer) => fire_thumb(
+                    &shared.pipeline,
+                    &shared.thumbs,
+                    viewer,
+                    target.path.clone(),
+                    ThumbUrgency::Urgent,
+                ),
+                None => Task::none(),
+            };
+            show(win, target, details);
+            Task::batch([read, thumb])
+        }
+
+        Message::DetailsRead(key, details) => {
+            if let Some(file) = &mut win.context_menu_file
+                && file.target.key() == key
+            {
+                file.details = details;
+            }
             Task::none()
         }
 
@@ -159,13 +224,15 @@ fn run(win: &mut Window, shared: &mut Shared, action: Action, target: Target) ->
     Task::batch([copy, push_toast(win, shared, ToastKind::Info, copied)])
 }
 
+pub mod header;
 mod widget;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{clipboard_texts, open_menu_on, viewing_app};
-    use crate::media::pipeline::Source;
+    use crate::app::test_support::{
+        archive_source, cache_thumb, clipboard_texts, finish, open_menu_on, viewing_app, write_png,
+    };
 
     #[test]
     fn show_places_the_menu_at_the_cursor() {
@@ -287,5 +354,63 @@ mod tests {
         let show = Message::ShowFile(thumbnail("b.png"));
         let _ = update(&mut app.window, &mut app.shared, show);
         assert!(app.window.context_menu_pos.is_none());
+    }
+
+    #[test]
+    fn details_for_another_file_are_dropped() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let show = Message::ShowFile(thumbnail("b.png"));
+        let _ = update(&mut app.window, &mut app.shared, show);
+        let details = Details {
+            size: Some(5),
+            ..Details::default()
+        };
+        for (path, expected) in [("a.png", None), ("b.png", Some(5))] {
+            let read = Message::DetailsRead(path.into(), details);
+            let _ = update(&mut app.window, &mut app.shared, read);
+            assert_eq!(app.window.menu_file().unwrap().details.size, expected);
+        }
+    }
+
+    #[test]
+    fn a_loaded_thumbnail_gives_the_dimensions_at_once() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        cache_thumb(&mut app, "b.png", 40, 30);
+        let show = Message::ShowFile(thumbnail("b.png"));
+        let _ = update(&mut app.window, &mut app.shared, show);
+        let file = app.window.menu_file().unwrap();
+        let details = known(&app.window, &app.shared, file);
+        assert_eq!(details.dimensions, Some((40, 30)));
+        assert!(details.loading, "the size is still to come");
+    }
+
+    #[test]
+    fn an_archive_entry_has_its_size_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = viewing_app(&["one.png"], 0);
+        let source = archive_source(&dir, &["one.png"]);
+        app.viewer_mut().unwrap().source = source.clone();
+        let show = Message::ShowFile(Target::thumbnail(source, "one.png".into()));
+        let _ = update(&mut app.window, &mut app.shared, show);
+        assert!(app.window.menu_file().unwrap().details.size.unwrap() > 0);
+    }
+
+    #[tokio::test]
+    async fn the_details_arrive_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_png(&dir, "b.png", 30, 20);
+        let mut app = viewing_app(&["a.png"], 0);
+        let target = Target::thumbnail(Source::Fs, path);
+        let show = Message::ShowFile(target);
+        let task = update(&mut app.window, &mut app.shared, show);
+        for message in finish(task).await {
+            if let AppMessage::ContextMenu(message) = message {
+                let _ = update(&mut app.window, &mut app.shared, message);
+            }
+        }
+        let details = app.window.menu_file().unwrap().details;
+        assert_eq!(details.dimensions, Some((30, 20)));
+        assert!(details.size.is_some());
+        assert!(!details.loading);
     }
 }

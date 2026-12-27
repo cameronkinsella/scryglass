@@ -2,11 +2,13 @@
 //!
 //! Renders a floating panel at the cursor position with options:
 //! toolbar toggle, copy image/path/filename, open location, properties.
+//! On a thumbnail it starts with a header naming the file.
 
 use iced::widget::{button, column, container, opaque, row, rule, toggler};
 use iced::{Element, Length, Padding, Point, Size};
 
 use super::Action;
+use super::header::{self, Details};
 use crate::app::target::Target;
 use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
 use crate::i18n::{fl, font};
@@ -47,15 +49,20 @@ fn entries_width() -> f32 {
 
 /// The panel's size for the current item set. The height must match what
 /// renders so flip placement anchors the cursor to a corner without a gap, and
-/// it grows when the editing actions (rename, delete) are shown.
-pub fn menu_size(can_modify: bool) -> Size {
+/// it grows when the header or the editing actions (rename, delete) are shown.
+pub fn menu_size(can_modify: bool, has_header: bool) -> Size {
     // toggler + 4 copy + 2 location rows and 2 separator rules; editing adds a
     // third rule plus the rename and delete rows.
     let rows = if can_modify { 9.0 } else { 7.0 };
     let rules = if can_modify { 3.0 } else { 2.0 };
+    let header = if has_header {
+        header::HEIGHT + RULE_HEIGHT
+    } else {
+        0.0
+    };
     Size::new(
         2.0 * PANEL_PADDING + entries_width(),
-        2.0 * PANEL_PADDING + rows * ROW_HEIGHT + rules * RULE_HEIGHT,
+        2.0 * PANEL_PADDING + header + rows * ROW_HEIGHT + rules * RULE_HEIGHT,
     )
 }
 
@@ -80,13 +87,14 @@ pub fn flip_menu_pos(pos: Point, menu_size: Size, bounds: Size) -> Point {
     )
 }
 
-/// Render the context menu for `target`.
+/// Render the context menu for `target`, headed by `details` if there are any.
 /// `pos` is relative to the overlay origin.
 pub fn context_menu<'a>(
     pos: iced::Point,
     show_toolbar: bool,
     can_modify: bool,
     target: &Target,
+    details: Option<Details>,
 ) -> Element<'a, Message> {
     use crate::ui::icons;
 
@@ -121,7 +129,13 @@ pub fn context_menu<'a>(
 
     let toolbar_row = container(toolbar_toggle).padding([4, 12]);
 
-    let mut entries = column![].width(entries_width());
+    let width = entries_width();
+    let mut entries = column![].width(width);
+    if let Some(details) = details {
+        entries = entries
+            .push(header::header(target, &details, width))
+            .push(rule::horizontal(1));
+    }
     entries = entries.extend([
         toolbar_row.into(),
         rule::horizontal(1).into(),
@@ -249,18 +263,18 @@ mod tests {
     #[test]
     fn menu_size_grows_with_editing_actions() {
         // The rename/delete rows make the editable menu taller.
-        assert!(menu_size(true).height > menu_size(false).height);
+        assert!(menu_size(true, false).height > menu_size(false, false).height);
     }
 
-    fn menu(can_modify: bool) -> iced_test::Simulator<'static, Message> {
+    fn menu(can_modify: bool, details: Option<Details>) -> iced_test::Simulator<'static, Message> {
         let target = Target::thumbnail(crate::media::pipeline::Source::Fs, "b.png".into());
         let pos = Point::new(0.0, 0.0);
-        iced_test::simulator(context_menu(pos, true, can_modify, &target))
+        iced_test::simulator(context_menu(pos, true, can_modify, &target, details))
     }
 
     #[test]
     fn lists_the_copy_and_location_actions() {
-        let mut ui = menu(false);
+        let mut ui = menu(false, None);
         assert!(ui.find("Copy image").is_ok());
         assert!(ui.find("Copy file path").is_ok());
         assert!(ui.find("Open image location").is_ok());
@@ -269,22 +283,28 @@ mod tests {
 
     #[test]
     fn shows_modify_actions_only_when_allowed() {
-        let mut with = menu(true);
+        let mut with = menu(true, None);
         assert!(with.find("Rename").is_ok());
         assert!(with.find("Delete").is_ok());
-        assert!(menu(false).find("Rename").is_err());
+        assert!(menu(false, None).find("Rename").is_err());
+    }
+
+    #[test]
+    fn the_header_shows_only_when_given_details() {
+        assert!(menu(true, Some(Details::default())).find("b.png").is_ok());
+        assert!(menu(true, None).find("b.png").is_err());
     }
 
     #[test]
     fn the_size_matches_what_is_drawn() {
-        for can_modify in [true, false] {
-            let size = menu_size(can_modify);
+        for (can_modify, details) in [(true, Some(Details::default())), (false, None)] {
+            let size = menu_size(can_modify, details.is_some());
             let last = if can_modify {
                 "Delete"
             } else {
                 "Image properties"
             };
-            let bounds = menu(can_modify).find(last).unwrap().bounds();
+            let bounds = menu(can_modify, details).find(last).unwrap().bounds();
             let row_end = bounds.y + bounds.height + (ROW_HEIGHT - bounds.height) / 2.0;
             // The toolbar row is slightly shorter than the others.
             assert!(
@@ -296,7 +316,7 @@ mod tests {
 
     #[test]
     fn items_carry_their_file() {
-        let mut ui = menu(true);
+        let mut ui = menu(true, None);
         for label in ["Copy image", "Rename", "Delete"] {
             ui.click(label).unwrap();
         }
