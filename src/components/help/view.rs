@@ -4,7 +4,7 @@ use iced::widget::{column, row};
 use iced::{Element, Length};
 
 use crate::app::{Message, Shared, ViewerMessage};
-use crate::components::favorites;
+use crate::components::{favorites, folder_panel};
 use crate::i18n::fl;
 use crate::ui::{fit_labels, text, theme};
 
@@ -33,6 +33,11 @@ fn shortcuts(shared: &Shared) -> Vec<(String, String)> {
         (ctrl(&shift("C")), fl!("help-copy-path")),
         (ctrl("O"), fl!("help-open")),
         (ctrl("N"), fl!("help-open-new-window")),
+    ];
+    if folder_panel::is_enabled(shared) {
+        shortcuts.push(("B".into(), fl!("help-folder-panel")));
+    }
+    shortcuts.extend([
         (format!("R / {}", shift("R")), fl!("help-rotate")),
         (fl!("key-delete"), fl!("help-delete")),
         ("F2".into(), fl!("help-rename")),
@@ -47,7 +52,7 @@ fn shortcuts(shared: &Shared) -> Vec<(String, String)> {
         ),
         ("?".into(), fl!("help-help")),
         (fl!("key-esc"), fl!("help-escape")),
-    ];
+    ]);
     if favorites::is_enabled(shared) {
         shortcuts.extend([
             ("S".into(), fl!("help-favorite")),
@@ -137,6 +142,18 @@ mod tests {
             for shortcut in ["S", "Shift+S", "Enter"] {
                 assert_eq!(ui.find(shortcut).is_ok(), favorites, "{shortcut}");
             }
+        }
+    }
+
+    #[cfg(feature = "folder-panel")]
+    #[test]
+    fn lists_the_folder_panel_only_when_it_is_enabled() {
+        let mut app = empty_app();
+        for enabled in [false, true] {
+            app.shared.config.advanced.folder_panel.enabled = enabled;
+            let mut ui = simulator(help_overlay(&app.shared));
+            let listed = ui.find("Browse folders").is_ok();
+            assert_eq!(listed, enabled);
         }
     }
 

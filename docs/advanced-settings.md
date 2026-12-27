@@ -92,6 +92,7 @@ unrelated automatic refreshes. Manually changing the sort rereads all metadata.
 | `filmstrip` | bool | `true` | Thumbnail filmstrip. |
 | `slider` | bool | `true` | Position slider. |
 | `footer` | bool | `true` | Footer status bar. |
+| `folder_button` | bool | `true` | Toolbar button that opens the folder panel, while it is on. `B` works either way. |
 | `info` | bool | `false` | EXIF info panel. |
 | `favorites_button` | bool | `false` | Toolbar button that opens the favorites, while they are on. `Shift+S` works either way. |
 
@@ -194,6 +195,23 @@ The list is saved as `favorites.toml` beside `config.toml`. It is read when
 scryglass starts, so close scryglass before editing it by hand. Files that can't
 be found are left out while browsing but stay in the list, since their drive may
 only be disconnected. Images inside archives can't be added.
+
+### Folder panel (`[advanced.folder_panel]`)
+
+A list of the subfolders and archives around the open image, for switching to
+another one without leaving the window. `B` or the folder name at the right of
+the toolbar opens it, and `Esc` closes it. The image stays until you pick
+something.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `false` | Offer the panel. When off, its shortcut and toolbar button are gone and it uses no resources. |
+
+`Up` and `Down` select, `Right` looks inside a folder, `Left` goes up, and
+`Enter` opens the selected folder or archive. A click on a folder in the path
+above the list goes up to it. Typing filters the list by name,
+and several words can match in any order. When an archive is open, `Left` and
+then `Enter` go back to the image you came from.
 
 ### Startup (`[advanced.startup]`)
 

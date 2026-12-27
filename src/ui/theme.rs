@@ -6,6 +6,8 @@
 
 use std::sync::LazyLock;
 
+#[cfg(feature = "folder-panel")]
+use iced::border::Radius;
 use iced::theme::Palette;
 use iced::widget::button;
 use iced::widget::container;
@@ -175,11 +177,72 @@ pub fn accent_text(theme: &Theme) -> text::Style {
     }
 }
 
-/// The gold of a star.
-#[cfg(feature = "favorites")]
+/// The gold of a star and of an archive's icon.
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
 pub fn gold(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(theme.palette().warning),
+    }
+}
+
+/// A list row, tinted while the keyboard is on it.
+#[cfg(feature = "folder-panel")]
+pub fn list_row(selected: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| container::Style {
+        background: selected.then(|| Background::Color(with_alpha(tokens(theme).accent, 0.24))),
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// `style` with other corners, for buttons that join into one shape.
+#[cfg(feature = "folder-panel")]
+pub fn with_corners(
+    style: fn(&Theme, button::Status) -> button::Style,
+    radius: Radius,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let style = style(theme, status);
+        let border = Border {
+            radius,
+            ..style.border
+        };
+        button::Style { border, ..style }
+    }
+}
+
+/// The frame of a text field on a floating panel.
+#[cfg(feature = "folder-panel")]
+pub fn field(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        background: Some(Background::Color(t.bg_surface)),
+        border: Border {
+            color: t.border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// A text input whose frame is drawn by [`field`].
+#[cfg(feature = "folder-panel")]
+pub fn bare_input(
+    theme: &Theme,
+    _status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let t = tokens(theme);
+    iced::widget::text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: t.text_secondary,
+        placeholder: t.text_secondary,
+        value: t.text_primary,
+        selection: with_alpha(t.accent, 0.4),
     }
 }
 

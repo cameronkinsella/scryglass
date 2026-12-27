@@ -12,7 +12,7 @@ mod i18n;
 mod ipc;
 mod media;
 mod nav;
-#[cfg(feature = "favorites")]
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
 mod paths;
 mod platform;
 mod ui;

@@ -194,18 +194,18 @@ pub struct FileMeta {
 /// once per entry so comparisons allocate nothing: a NUL-terminated UTF-16
 /// buffer for `StrCmpLogicalW` on Windows, lossy UTF-8 elsewhere.
 #[cfg(windows)]
-type NameKey = Vec<u16>;
+pub(crate) type NameKey = Vec<u16>;
 #[cfg(not(windows))]
-type NameKey = String;
+pub(crate) type NameKey = String;
 
 #[cfg(windows)]
-fn name_key(name: &std::ffi::OsStr) -> NameKey {
+pub(crate) fn name_key(name: &std::ffi::OsStr) -> NameKey {
     use std::os::windows::ffi::OsStrExt;
     name.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(not(windows))]
-fn name_key(name: &std::ffi::OsStr) -> NameKey {
+pub(crate) fn name_key(name: &std::ffi::OsStr) -> NameKey {
     name.to_string_lossy().into_owned()
 }
 
@@ -213,13 +213,13 @@ fn name_key(name: &std::ffi::OsStr) -> NameKey {
 /// StrCmpLogicalW on Windows (Explorer's ordering), a natural
 /// case-insensitive compare elsewhere.
 #[cfg(windows)]
-fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
+pub(crate) fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
     let order = unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(a.as_ptr(), b.as_ptr()) };
     order.cmp(&0)
 }
 
 #[cfg(not(windows))]
-fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
+pub(crate) fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
     natord::compare_ignore_case(a, b)
 }
 

@@ -31,10 +31,26 @@ layout-slider = 슬라이더
 layout-footer = 상태 표시줄
 layout-favorites-button = 즐겨찾기 단추
 layout-info-panel = 정보 패널
+layout-folder-button = 폴더 단추
 layout-checkerboard = 바둑판 무늬 배경
 layout-light-theme = 밝은 테마
 
 favorites-tip = 즐겨찾기(Shift+S)
+
+## Folder panel
+
+folder-panel-tip = 폴더 찾아보기 (B)
+folder-panel-filter = 입력하여 필터링
+folder-panel-count = { $total }개 중 { $shown }개
+folder-panel-open-now = 열려 있음
+folder-panel-no-matches = 일치하는 항목 없음
+folder-panel-empty = 폴더나 압축 파일이 없습니다
+folder-panel-unreadable = 폴더를 읽을 수 없습니다: { $reason }
+folder-panel-key-select = ↑ ↓ 선택
+folder-panel-key-inside = → 안 보기
+folder-panel-key-up = ← 위로
+folder-panel-key-open = Enter 열기
+folder-panel-key-close = Esc 닫기
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = 이름 바꾸기
 help-favorite = 즐겨찾기에 추가 / 제거
 help-favorites = 즐겨찾기 열기 / 닫기
 help-favorite-folder = 즐겨찾기 이미지의 폴더 열기
+help-folder-panel = 폴더 찾아보기
 help-context-menu = 상황에 맞는 메뉴
 help-new-window = 축소판을 새 창에서 열기
 help-help = 이 도움말

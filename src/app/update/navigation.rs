@@ -273,6 +273,7 @@ pub(crate) fn open_viewer(
     initial_sort: Option<bool>,
     watch: Option<Arc<crate::app::folder_watch::FolderWatch>>,
 ) -> Task<Message> {
+    crate::components::folder_panel::on_open(win, shared, &source);
     let window_id = win.id;
     let depth = shared.config.standard.browsing.prefetch_depth;
     let prefetch_vram = shared.config.advanced.resource.prefetch_vram;
@@ -409,7 +410,7 @@ fn unsupported_file_message(path: &Path) -> Option<String> {
 
 /// Opens the folder of `image` at that image. If it is gone, the folder opens at
 /// its first one.
-#[cfg(feature = "favorites")]
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
 pub(crate) fn open_at(win: &mut Window, shared: &Shared, image: PathBuf) -> Task<Message> {
     let opening_since = Instant::now();
     win.opening_since = Some(opening_since);

@@ -38,11 +38,30 @@ layout-slider = Slider
 layout-footer = Footer
 layout-favorites-button = Favorites button
 layout-info-panel = Info panel
+layout-folder-button = Folder button
 # The pattern shown behind transparent images.
 layout-checkerboard = Checkerboard
 layout-light-theme = Light theme
 
 favorites-tip = Favorites (Shift+S)
+
+## Folder panel
+
+# The toolbar button that opens the folder panel.
+folder-panel-tip = Browse folders (B)
+folder-panel-filter = Type to filter
+folder-panel-count = { $shown } of { $total }
+# Marks the folder or archive that is on screen.
+folder-panel-open-now = open now
+folder-panel-no-matches = No matches
+folder-panel-empty = No folders or archives in here
+folder-panel-unreadable = Couldn't read this folder: { $reason }
+# Keys and what they do, along the bottom of the panel. They share one line.
+folder-panel-key-select = ↑ ↓ select
+folder-panel-key-inside = → look inside
+folder-panel-key-up = ← up
+folder-panel-key-open = Enter go
+folder-panel-key-close = Esc close
 
 ## Right-click menu
 
@@ -147,6 +166,7 @@ help-rename = Rename
 help-favorite = Add to or remove from favorites
 help-favorites = Open or leave favorites
 help-favorite-folder = Open the folder of a favorite
+help-folder-panel = Browse folders
 help-context-menu = Context menu
 help-new-window = Open thumbnail in a new window
 help-help = This help

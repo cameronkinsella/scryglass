@@ -16,6 +16,7 @@ pub enum Message {
     ToggleSlider,
     ToggleFooter,
     ToggleFavoritesButton,
+    ToggleFolderButton,
     ToggleToolbar,
     ToggleTheme,
     ToggleNearestNeighbor,
@@ -27,13 +28,14 @@ use iced::{Element, Length, Task};
 
 use crate::app::update::{fire_resort, save_config};
 use crate::app::{Message as AppMessage, Shared, Window, recalc_viewport};
-use crate::components::{empty, favorites};
+use crate::components::{empty, favorites, folder_panel};
 use crate::config::ThemeChoice;
 use widget::LayoutVisibility;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
     let favorites_button = favorites::toolbar_button(win, shared);
-    widget::menu_bar(win.open_menu, favorites_button)
+    let bar = widget::menu_bar(win.open_menu, favorites_button);
+    folder_panel::beside_menus(bar, win, shared)
 }
 
 pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -45,6 +47,8 @@ pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, A
         show_checkerboard: shared.config.standard.display.checkerboard,
         show_favorites_button: favorites::is_enabled(shared)
             .then_some(shared.config.standard.chrome.favorites_button),
+        show_folder_button: folder_panel::is_enabled(shared)
+            .then_some(shared.config.standard.chrome.folder_button),
     };
 
     if let Some(dropdown) = widget::dropdown(
@@ -177,6 +181,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             *shown = !*shown;
             save_config(win, shared)
         }
+        Message::ToggleFolderButton => {
+            let shown = &mut shared.config.standard.chrome.folder_button;
+            *shown = !*shown;
+            save_config(win, shared)
+        }
         Message::ToggleToolbar => {
             shared.config.standard.chrome.toolbar = !shared.config.standard.chrome.toolbar;
             recalc_viewport(win, shared);
@@ -200,6 +209,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 mod widget;
 
 pub(crate) use widget::OpenMenu;
+#[cfg(feature = "folder-panel")]
+pub(crate) use widget::menus_width;
 
 #[cfg(test)]
 mod tests {
@@ -264,6 +275,12 @@ mod tests {
             Message::ToggleFavoritesButton,
         );
         assert!(app.shared.config.standard.chrome.favorites_button);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleFolderButton,
+        );
+        assert!(!app.shared.config.standard.chrome.folder_button);
         assert_eq!(app.shared.config.standard.chrome.filmstrip, !filmstrip);
         assert_eq!(app.shared.config.standard.chrome.slider, !slider);
         assert_eq!(app.shared.config.standard.chrome.footer, !footer);

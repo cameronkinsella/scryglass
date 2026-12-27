@@ -3,7 +3,7 @@ use iced::{Element, Length, window};
 
 use super::{App, Envelope, Message, Shared, Window};
 use crate::components::{
-    context_menu, empty, modal, settings, toasts, toolbar, viewer, zoom_slider,
+    context_menu, empty, folder_panel, modal, settings, toasts, toolbar, viewer, zoom_slider,
 };
 
 /// The daemon view for one window: render its UI, then tag every message it
@@ -21,6 +21,8 @@ pub fn view(app: &App, id: window::Id) -> Element<'_, Envelope> {
 fn window_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     let stacked = Stack::with_children(vec![
         viewer::view(win, shared),
+        // Under the spinner, which shows that a choice from it is opening.
+        folder_panel::view(win, shared),
         viewer::spinner(win, shared),
         zoom_slider::view(win, shared),
         toolbar::dropdown(win, shared),

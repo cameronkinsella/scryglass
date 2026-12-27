@@ -21,6 +21,8 @@ pub struct LayoutVisibility {
     pub show_checkerboard: bool,
     /// `None` leaves its toggle out.
     pub show_favorites_button: Option<bool>,
+    /// `None` leaves its toggle out.
+    pub show_folder_button: Option<bool>,
 }
 
 /// Shared sort preferences and this folder's detected Explorer state.
@@ -90,6 +92,14 @@ impl OpenMenu {
             .take_while(|menu| *menu != self)
             .fold(BAR_PADDING, |x, menu| x + menu.tab_width())
     }
+}
+
+/// How much of the bar the menus take, from its left end.
+#[cfg(feature = "folder-panel")]
+pub fn menus_width() -> f32 {
+    OpenMenu::ALL
+        .into_iter()
+        .fold(BAR_PADDING, |x, menu| x + menu.tab_width())
 }
 
 /// Render just the menu bar row (always visible at the top).
@@ -164,6 +174,10 @@ fn layout_toggles(
             Message::Toolbar(ToolbarMessage::ToggleTheme),
         ),
     ];
+    if let Some(shown) = layout_vis.show_folder_button {
+        let message = Message::Toolbar(ToolbarMessage::ToggleFolderButton);
+        toggles.insert(3, (fl!("layout-folder-button"), shown, message));
+    }
     if let Some(shown) = layout_vis.show_favorites_button {
         let message = Message::Toolbar(ToolbarMessage::ToggleFavoritesButton);
         toggles.insert(3, (fl!("layout-favorites-button"), shown, message));
@@ -376,6 +390,7 @@ mod tests {
             show_info: false,
             show_checkerboard: false,
             show_favorites_button: Some(true),
+            show_folder_button: Some(true),
         }
     }
 
@@ -448,6 +463,19 @@ mod tests {
             };
             let toggles = layout_toggles(&vis, false).into_iter();
             let mut found = toggles.filter(|(label, ..)| label == "Favorites button");
+            assert_eq!(found.next().map(|(_, active, _)| active), shown);
+        }
+    }
+
+    #[test]
+    fn the_folder_button_has_a_toggle_only_while_the_panel_is_on() {
+        for shown in [None, Some(false), Some(true)] {
+            let vis = LayoutVisibility {
+                show_folder_button: shown,
+                ..vis()
+            };
+            let toggles = layout_toggles(&vis, false).into_iter();
+            let mut found = toggles.filter(|(label, ..)| label == "Folder button");
             assert_eq!(found.next().map(|(_, active, _)| active), shown);
         }
     }

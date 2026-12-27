@@ -3,7 +3,7 @@ use iced::Task;
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
-    context_menu, favorites, filmstrip, modal, nav_slider, settings, toasts, toolbar,
+    context_menu, favorites, filmstrip, folder_panel, modal, nav_slider, settings, toasts, toolbar,
     video_controls, viewer,
 };
 
@@ -16,6 +16,7 @@ pub enum Message {
     NavSlider(nav_slider::Message),
     Filmstrip(filmstrip::Message),
     Favorites(favorites::Message),
+    FolderPanel(folder_panel::Message),
     Modal(modal::Message),
     Settings(settings::Message),
     ContextMenu(context_menu::Message),
@@ -91,6 +92,7 @@ impl_message_from! {
     nav_slider => NavSlider,
     filmstrip => Filmstrip,
     favorites => Favorites,
+    folder_panel => FolderPanel,
     modal => Modal,
     settings => Settings,
     context_menu => ContextMenu,
@@ -148,6 +150,9 @@ pub fn is_background_message(msg: &Message) -> bool {
 /// arms where the two menus genuinely differ.
 fn is_passive_message(msg: &Message) -> bool {
     if let Message::Favorites(message) = msg {
+        return message.is_passive();
+    }
+    if let Message::FolderPanel(message) = msg {
         return message.is_passive();
     }
     matches!(

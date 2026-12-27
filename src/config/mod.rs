@@ -13,12 +13,14 @@ use serde::{Deserialize, Serialize};
 
 mod byte_size;
 mod favorites;
+mod folder_panel;
 mod resource;
 pub(crate) mod save;
 mod startup;
 mod ui;
 
 pub use favorites::FavoritesConfig;
+pub use folder_panel::FolderPanelConfig;
 #[cfg(target_os = "windows")]
 pub use resource::WorkingSetTrim;
 pub use resource::{
@@ -80,6 +82,8 @@ pub struct AdvancedConfig {
     pub resource: ResourceConfig,
     /// The favorites list.
     pub favorites: FavoritesConfig,
+    /// The panel for switching to another folder or archive.
+    pub folder_panel: FolderPanelConfig,
     /// Settings applied once at launch. Changing them needs a full restart.
     pub startup: StartupConfig,
 }
@@ -198,6 +202,8 @@ pub struct ChromeConfig {
     pub slider: bool,
     /// Show the footer status bar.
     pub footer: bool,
+    /// Show the toolbar button that opens the folder panel.
+    pub folder_button: bool,
     /// Show the info panel (file details + EXIF).
     pub info: bool,
     /// Show the toolbar button that opens the favorites.
@@ -211,6 +217,7 @@ impl Default for ChromeConfig {
             filmstrip: true,
             slider: true,
             footer: true,
+            folder_button: true,
             info: false,
             favorites_button: false,
         }
@@ -511,6 +518,7 @@ mod tests {
                     filmstrip: true,
                     slider: false,
                     footer: true,
+                    folder_button: false,
                     info: true,
                     favorites_button: true,
                 },
@@ -582,6 +590,7 @@ mod tests {
                         trim_after: Duration::from_secs(12),
                     },
                 },
+                folder_panel: FolderPanelConfig { enabled: true },
                 startup: StartupConfig {
                     present_mode: PresentMode::NoVsync,
                 },

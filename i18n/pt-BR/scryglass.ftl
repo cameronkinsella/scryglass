@@ -31,10 +31,26 @@ layout-slider = Controle deslizante
 layout-footer = Barra de status
 layout-favorites-button = Botão de favoritos
 layout-info-panel = Painel de informações
+layout-folder-button = Botão da pasta
 layout-checkerboard = Fundo quadriculado
 layout-light-theme = Tema claro
 
 favorites-tip = Favoritos (Shift+S)
+
+## Folder panel
+
+folder-panel-tip = Navegar pelas pastas (B)
+folder-panel-filter = Digite para filtrar
+folder-panel-count = { $shown } de { $total }
+folder-panel-open-now = aberta
+folder-panel-no-matches = Nenhum resultado
+folder-panel-empty = Não há pastas nem arquivos compactados aqui
+folder-panel-unreadable = Não foi possível ler a pasta: { $reason }
+folder-panel-key-select = ↑ ↓ escolher
+folder-panel-key-inside = → ver dentro
+folder-panel-key-up = ← subir
+folder-panel-key-open = Enter abrir
+folder-panel-key-close = Esc fechar
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = Renomear
 help-favorite = Adicionar aos favoritos / remover
 help-favorites = Abrir / sair dos favoritos
 help-favorite-folder = Abrir a pasta de um favorito
+help-folder-panel = Navegar pelas pastas
 help-context-menu = Menu de contexto
 help-new-window = Abrir a miniatura em uma nova janela
 help-help = Esta ajuda

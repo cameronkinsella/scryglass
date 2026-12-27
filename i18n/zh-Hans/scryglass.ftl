@@ -31,10 +31,26 @@ layout-slider = 滑块
 layout-footer = 状态栏
 layout-favorites-button = 收藏按钮
 layout-info-panel = 信息面板
+layout-folder-button = 文件夹按钮
 layout-checkerboard = 棋盘格背景
 layout-light-theme = 浅色主题
 
 favorites-tip = 收藏 (Shift+S)
+
+## Folder panel
+
+folder-panel-tip = 浏览文件夹 (B)
+folder-panel-filter = 输入以筛选
+folder-panel-count = { $shown } / { $total }
+folder-panel-open-now = 已打开
+folder-panel-no-matches = 没有匹配项
+folder-panel-empty = 这里没有文件夹或压缩文件
+folder-panel-unreadable = 无法读取文件夹：{ $reason }
+folder-panel-key-select = ↑ ↓ 选择
+folder-panel-key-inside = → 查看内容
+folder-panel-key-up = ← 上一级
+folder-panel-key-open = Enter 打开
+folder-panel-key-close = Esc 关闭
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = 重命名
 help-favorite = 添加到收藏 / 取消收藏
 help-favorites = 打开 / 退出收藏
 help-favorite-folder = 打开收藏图像所在的文件夹
+help-folder-panel = 浏览文件夹
 help-context-menu = 右键菜单
 help-new-window = 在新窗口中打开缩略图
 help-help = 显示此帮助

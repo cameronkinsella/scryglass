@@ -39,13 +39,15 @@ pub(crate) use media_tasks::{
     run_jobs, run_jobs_at, set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded,
     show_placeholder, try_start_shared_anim,
 };
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+pub(crate) use navigation::open_at;
 pub(crate) use navigation::open_path;
+#[cfg(feature = "favorites")]
+pub(crate) use navigation::resolve_sort;
 pub(crate) use navigation::{
     complete_navigation, fire_resort, fire_resort_if_changed, navigate, open_viewer,
     resolve_pending_nav, scrub_to,
 };
-#[cfg(feature = "favorites")]
-pub(crate) use navigation::{open_at, resolve_sort};
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
 use super::message::{
@@ -252,6 +254,7 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             ));
         }
         super::recalc_viewport(win, &app.shared);
+        crate::components::folder_panel::on_config_change(win, &app.shared);
         // A chrome or zoom-mode change moves the placement, like a resize.
         tasks.push(Envelope::wrap(*id, settle_tiles(win)));
         if strip_shown {
@@ -543,8 +546,12 @@ fn open_from_system(app: &mut App, paths: Vec<PathBuf>) -> Task<Envelope> {
 /// to the component that owns it.
 fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
     // Before the menus, so a shortcut that is turned off doesn't close one.
-    if matches!(message, Message::Favorites(_)) && !crate::components::favorites::is_enabled(shared)
-    {
+    let is_off = match message {
+        Message::Favorites(_) => !crate::components::favorites::is_enabled(shared),
+        Message::FolderPanel(_) => !crate::components::folder_panel::is_enabled(shared),
+        _ => false,
+    };
+    if is_off {
         return Task::none();
     }
 
@@ -584,9 +591,13 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         }
     }
 
+    win.folder_panel.make_way_for(&message);
+
     // A modal dialog owns the keyboard: hotkey actions go inert so keys the
     // text input doesn't capture never navigate, delete, or nudge the video.
-    if win.modal.is_some() && is_modal_blocked(&message) {
+    // So does the folder panel.
+    let keyboard_taken = win.modal.is_some() || win.folder_panel.holds_back(&message);
+    if keyboard_taken && is_modal_blocked(&message) {
         return Task::none();
     }
 
@@ -602,6 +613,9 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         Message::NavSlider(message) => crate::components::nav_slider::update(win, shared, message),
         Message::Filmstrip(message) => crate::components::filmstrip::update(win, shared, message),
         Message::Favorites(message) => crate::components::favorites::update(win, shared, message),
+        Message::FolderPanel(message) => {
+            crate::components::folder_panel::update(win, shared, message)
+        }
         Message::Modal(message) => crate::components::modal::update(win, shared, message),
         Message::Settings(message) => crate::components::settings::update(win, shared, message),
         Message::ContextMenu(message) => {

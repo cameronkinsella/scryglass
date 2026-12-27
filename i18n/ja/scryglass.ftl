@@ -31,10 +31,26 @@ layout-slider = スライダー
 layout-footer = フッター
 layout-favorites-button = お気に入りボタン
 layout-info-panel = 情報パネル
+layout-folder-button = フォルダーボタン
 layout-checkerboard = 市松模様の背景
 layout-light-theme = ライトテーマ
 
 favorites-tip = お気に入り (Shift+S)
+
+## Folder panel
+
+folder-panel-tip = フォルダーを参照 (B)
+folder-panel-filter = 入力して絞り込み
+folder-panel-count = { $total } 件中 { $shown } 件
+folder-panel-open-now = 表示中
+folder-panel-no-matches = 一致する項目がありません
+folder-panel-empty = フォルダーやアーカイブはありません
+folder-panel-unreadable = フォルダーを読み込めませんでした: { $reason }
+folder-panel-key-select = ↑ ↓ 選択
+folder-panel-key-inside = → 中を見る
+folder-panel-key-up = ← 上へ
+folder-panel-key-open = Enter 開く
+folder-panel-key-close = Esc 閉じる
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = 名前の変更
 help-favorite = お気に入りに追加 / 削除
 help-favorites = お気に入りを開く / 閉じる
 help-favorite-folder = お気に入りの画像のフォルダーを開く
+help-folder-panel = フォルダーを参照
 help-context-menu = 右クリックメニュー
 help-new-window = サムネイルを新しいウィンドウで開く
 help-help = このヘルプ

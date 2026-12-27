@@ -53,6 +53,7 @@ use std::time::Duration;
 use iced::{Size, window};
 
 use crate::components::context_menu::MenuFile;
+use crate::components::folder_panel;
 use crate::components::info_panel;
 use crate::components::toasts::Toast;
 use crate::components::toolbar::OpenMenu;
@@ -228,6 +229,8 @@ pub struct Window {
     pub(crate) video_waits: bool,
     /// Whether the shortcut help overlay is open.
     pub(crate) help_open: bool,
+    /// The panel for opening another folder or archive.
+    pub(crate) folder_panel: folder_panel::FolderPanel,
     /// A blocking dialog over the viewer, if one is open. Keyboard-driven
     /// viewer interactions are inert while this is `Some`.
     pub(crate) modal: Option<Modal>,

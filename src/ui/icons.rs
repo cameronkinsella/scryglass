@@ -46,6 +46,8 @@ icons!(
 );
 #[cfg(feature = "favorites")]
 icons!(bookmark_fill, star, star_fill);
+#[cfg(feature = "folder-panel")]
+icons!(chevron_down, file_zip, search);
 
 #[cfg(test)]
 mod tests {
@@ -76,6 +78,10 @@ mod tests {
             super::x_lg(),
             super::zoom_in(),
         ] {
+            let _ = icon.size(16);
+        }
+        #[cfg(feature = "folder-panel")]
+        for icon in [super::chevron_down(), super::file_zip(), super::search()] {
             let _ = icon.size(16);
         }
     }

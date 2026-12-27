@@ -332,6 +332,7 @@ fn edge_nav_active(win: &Window, shared: &Shared, viewer: &Viewer, hide_cursor: 
         && win.modal.is_none()
         && !win.help_open
         && !win.zoom_slider_open
+        && !win.folder_panel.is_open()
 }
 
 /// Left and right edge-navigation strips over the image. `bottom_reserve`

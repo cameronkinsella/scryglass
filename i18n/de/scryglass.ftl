@@ -31,10 +31,26 @@ layout-slider = Schieberegler
 layout-footer = Statusleiste
 layout-favorites-button = Favoriten-Schaltfläche
 layout-info-panel = Infobereich
+layout-folder-button = Ordner-Schaltfläche
 layout-checkerboard = Schachbrettmuster
 layout-light-theme = Helles Design
 
 favorites-tip = Favoriten (Umschalt+S)
+
+## Folder panel
+
+folder-panel-tip = Ordner durchsuchen (B)
+folder-panel-filter = Zum Filtern tippen
+folder-panel-count = { $shown } von { $total }
+folder-panel-open-now = geöffnet
+folder-panel-no-matches = Keine Treffer
+folder-panel-empty = Hier gibt es keine Ordner oder Archive
+folder-panel-unreadable = Ordner konnte nicht gelesen werden: { $reason }
+folder-panel-key-select = ↑ ↓ wählen
+folder-panel-key-inside = → hinein
+folder-panel-key-up = ← nach oben
+folder-panel-key-open = Eingabe öffnen
+folder-panel-key-close = Esc schließen
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = Umbenennen
 help-favorite = Zu Favoriten hinzufügen / entfernen
 help-favorites = Favoriten öffnen / verlassen
 help-favorite-folder = Ordner eines Favoriten öffnen
+help-folder-panel = Ordner durchsuchen
 help-context-menu = Kontextmenü
 help-new-window = Miniaturansicht in neuem Fenster öffnen
 help-help = Diese Hilfe

@@ -19,6 +19,9 @@ file only says what lives where.
       components/       widgets, one directory each: mod.rs state + view/widget
         favorites/      the favorites list: its shared file, browsing it, its
                         buttons. favorites_stub.rs replaces it when it is off
+        folder_panel/   the folder and archive list: reading folders, its keys,
+                        its toolbar button. folder_panel_stub.rs replaces it
+                        when the feature is off
       media/            decode, caches, and the shared texture store
         decoders/       one file per format family behind the ImageFormat trait
         store/          typestate texture lifecycle, shared across windows

@@ -39,6 +39,7 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
             "r" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(1))),
             "R" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(3))),
             "s" | "S" => crate::components::favorites::shortcut(modifiers),
+            "b" | "B" if !ctrl => crate::components::folder_panel::shortcut(),
             "?" => Some(Message::Viewer(ViewerMessage::ToggleHelp)),
             "+" | "=" => Some(Message::Viewer(ViewerMessage::ZoomStep(1))),
             "-" => Some(Message::Viewer(ViewerMessage::ZoomStep(-1))),
@@ -105,6 +106,19 @@ mod tests {
             assert!(matches!(
                 map_press(&ch(key), Modifiers::SHIFT),
                 Some(Message::Favorites(favorites::Message::ToggleList))
+            ));
+            assert!(map_press(&ch(key), cmd()).is_none());
+        }
+    }
+
+    #[cfg(feature = "folder-panel")]
+    #[test]
+    fn b_opens_the_folder_panel() {
+        use crate::components::folder_panel;
+        for key in ["b", "B"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::FolderPanel(folder_panel::Message::Show))
             ));
             assert!(map_press(&ch(key), cmd()).is_none());
         }

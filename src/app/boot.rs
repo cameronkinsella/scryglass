@@ -203,6 +203,7 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         video_resumes_on_restore: false,
         video_waits: false,
         help_open: false,
+        folder_panel: Default::default(),
         modal: None,
         opening_since: None,
         #[cfg(windows)]

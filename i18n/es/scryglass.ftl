@@ -31,10 +31,26 @@ layout-slider = Control deslizante
 layout-footer = Barra de estado
 layout-favorites-button = Botón de favoritos
 layout-info-panel = Panel de información
+layout-folder-button = Botón de carpeta
 layout-checkerboard = Fondo de cuadros
 layout-light-theme = Tema claro
 
 favorites-tip = Favoritos (Mayús+S)
+
+## Folder panel
+
+folder-panel-tip = Explorar carpetas (B)
+folder-panel-filter = Escribe para filtrar
+folder-panel-count = { $shown } de { $total }
+folder-panel-open-now = abierta
+folder-panel-no-matches = Sin coincidencias
+folder-panel-empty = Aquí no hay carpetas ni archivos comprimidos
+folder-panel-unreadable = No se pudo leer la carpeta: { $reason }
+folder-panel-key-select = ↑ ↓ elegir
+folder-panel-key-inside = → ver dentro
+folder-panel-key-up = ← subir
+folder-panel-key-open = Intro abrir
+folder-panel-key-close = Esc cerrar
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = Cambiar nombre
 help-favorite = Añadir a favoritos / quitar
 help-favorites = Abrir / cerrar favoritos
 help-favorite-folder = Abrir la carpeta de un favorito
+help-folder-panel = Explorar carpetas
 help-context-menu = Menú contextual
 help-new-window = Abrir la miniatura en una ventana nueva
 help-help = Esta ayuda

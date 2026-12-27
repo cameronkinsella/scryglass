@@ -31,10 +31,26 @@ layout-slider = Ползунок
 layout-footer = Строка состояния
 layout-favorites-button = Кнопка избранного
 layout-info-panel = Панель сведений
+layout-folder-button = Кнопка папки
 layout-checkerboard = Шахматный фон
 layout-light-theme = Светлая тема
 
 favorites-tip = Избранное (Shift+S)
+
+## Folder panel
+
+folder-panel-tip = Обзор папок (B)
+folder-panel-filter = Введите текст для поиска
+folder-panel-count = { $shown } из { $total }
+folder-panel-open-now = открыто
+folder-panel-no-matches = Ничего не найдено
+folder-panel-empty = Здесь нет папок и архивов
+folder-panel-unreadable = Не удалось прочитать папку: { $reason }
+folder-panel-key-select = ↑ ↓ выбор
+folder-panel-key-inside = → внутрь
+folder-panel-key-up = ← вверх
+folder-panel-key-open = Enter открыть
+folder-panel-key-close = Esc закрыть
 
 ## Right-click menu
 
@@ -130,6 +146,7 @@ help-rename = Переименовать
 help-favorite = Добавить в избранное / убрать
 help-favorites = Открыть / закрыть избранное
 help-favorite-folder = Открыть папку избранного изображения
+help-folder-panel = Обзор папок
 help-context-menu = Контекстное меню
 help-new-window = Открыть миниатюру в новом окне
 help-help = Эта справка
