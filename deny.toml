@@ -8,9 +8,6 @@ ignore = [
     "RUSTSEC-2024-0436", # paste, from wgpu
     "RUSTSEC-2026-0192", # ttf-parser, from iced
     "RUSTSEC-2026-0543", # chrono, from rawler
-    "RUSTSEC-2026-0370", # zvariant, from iced
-    "RUSTSEC-2026-0371", # zbus_names, from iced
-    "RUSTSEC-2026-0372", # zvariant_derive, from iced
     "RUSTSEC-2026-0374", # basic-toml, from i18n-embed, only used at build time
 ]
 

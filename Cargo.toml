@@ -31,7 +31,22 @@ exclude = ["shaders/yuv", "shaders/image", "shaders/common"]
 # iced raw RGBA handles, so iced's own codec features stay off. The
 # runtime crate is a direct dependency because the facade hides the
 # allocate API behind its full image feature.
-iced = { version = "0.14", features = ["image-without-codecs", "tokio", "canvas", "wgpu", "advanced"] }
+# The second group is iced's defaults without linux-theme-detection, since we
+# pick our own theme.
+iced = { version = "0.14", default-features = false, features = [
+    "image-without-codecs",
+    "tokio",
+    "canvas",
+    "advanced",
+
+    "wgpu",
+    "tiny-skia",
+    "crisp",
+    "web-colors",
+    "thread-pool",
+    "x11",
+    "wayland",
+] }
 iced_runtime = "0.14"
 anyhow = "1"
 thiserror = "2"
