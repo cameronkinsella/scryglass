@@ -325,7 +325,13 @@ fn is_backward_key(key: &Key) -> bool {
 /// Whether a focused widget captured this keyboard event, so the global
 /// shortcut table should leave it alone (the rename input owns its keys).
 fn shortcut_suppressed(event: &Event, status: event::Status) -> bool {
-    status == event::Status::Captured && matches!(event, Event::Keyboard(_))
+    status == event::Status::Captured
+        && matches!(
+            event,
+            Event::Keyboard(
+                keyboard::Event::KeyPressed { .. } | keyboard::Event::KeyReleased { .. }
+            )
+        )
 }
 
 /// Floor between bare cursor-move messages: every message redraws every
@@ -356,6 +362,10 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
         return None;
     }
     match &event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Window(WindowMessage::ModifiersChanged(*modifiers)))
+        }
+
         // --- Keyboard: initial press ---
         Event::Keyboard(keyboard::Event::KeyPressed {
             key, repeat: false, ..
@@ -654,11 +664,19 @@ mod tests {
 
     #[test]
     fn captured_keyboard_events_are_suppressed() {
-        let key = Event::Keyboard(keyboard::Event::ModifiersChanged(
-            keyboard::Modifiers::default(),
-        ));
+        let key = Event::Keyboard(keyboard::Event::KeyReleased {
+            key: Key::Named(Named::Control),
+            modified_key: Key::Named(Named::Control),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::ControlLeft),
+            location: keyboard::Location::Left,
+            modifiers: keyboard::Modifiers::default(),
+        });
         assert!(shortcut_suppressed(&key, event::Status::Captured));
         assert!(!shortcut_suppressed(&key, event::Status::Ignored));
+        // A text field in use must not hide which modifiers are down.
+        let modifiers = keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL);
+        let modifiers = Event::Keyboard(modifiers);
+        assert!(!shortcut_suppressed(&modifiers, event::Status::Captured));
         // Mouse events pass through even when captured.
         let mouse = Event::Mouse(mouse::Event::CursorLeft);
         assert!(!shortcut_suppressed(&mouse, event::Status::Captured));

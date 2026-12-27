@@ -33,6 +33,11 @@ pub enum Envelope {
     Win(iced::window::Id, Message),
     /// A window the app requested has finished opening.
     Opened(iced::window::Id),
+    /// A window opened from another one, which keeps the focus.
+    OpenedBeside {
+        id: iced::window::Id,
+        from: iced::window::Id,
+    },
     /// A window closed. Its state is dropped, and the process exits once the
     /// last one is gone.
     Closed(iced::window::Id),
@@ -144,6 +149,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | open::Message::DirectoryChanged(_)
                 | open::Message::DirectoryRescanned(_, _)
                 | open::Message::ArchiveScanned(_, _)
+                | open::Message::ArchiveEntry(_, _)
                 | open::Message::FileDialogResult(_)
         ) | Message::Media(
             media::Message::Decoded { .. }

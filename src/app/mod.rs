@@ -191,6 +191,8 @@ pub struct Window {
     /// The file the context menu was last opened on. Read it through
     /// `menu_file`, which is empty while the menu is closed.
     pub(crate) context_menu_file: Option<MenuFile>,
+    /// Keyboard modifiers held down, for clicks that depend on them.
+    pub(crate) modifiers: iced::keyboard::Modifiers,
     /// Whether the footer zoom slider pop-up is open.
     pub(crate) zoom_slider_open: bool,
     /// Whether the window is borderless fullscreen (chrome hidden).

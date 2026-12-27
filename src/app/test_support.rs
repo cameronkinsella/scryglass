@@ -71,6 +71,7 @@ pub(crate) fn empty_app() -> TestApp {
             restored_pos: iced::Point::ORIGIN,
             context_menu_pos: None,
             context_menu_file: None,
+            modifiers: iced::keyboard::Modifiers::default(),
             zoom_slider_open: false,
             fullscreen: false,
             focused: true,

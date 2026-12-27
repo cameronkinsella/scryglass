@@ -186,6 +186,7 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         restored_pos: window_pos,
         context_menu_pos: None,
         context_menu_file: None,
+        modifiers: iced::keyboard::Modifiers::default(),
         zoom_slider_open: false,
         fullscreen: config.managed.window.fullscreen,
         // Born focused: opening a window is user-initiated, and even when the
@@ -236,13 +237,15 @@ pub(crate) fn window_settings(config: &AppConfig) -> window::Settings {
 /// maximized, then to the restored windowed geometry. Such a window opened
 /// hidden, and the final mode change is what reveals it. On Windows every
 /// window comes through here hidden, and stays cloaked until it is at its final
-/// size and `background` covers the white it starts with.
+/// size and `background` covers the white it starts with. Showing a window gives
+/// it the focus, which goes back to `focus_back` if given.
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub(crate) fn replay_window_state(
     id: window::Id,
     maximized: bool,
     fullscreen: bool,
     background: iced::Color,
+    focus_back: Option<window::Id>,
 ) -> Task<Envelope> {
     let mut task = Task::none();
     #[cfg(windows)]
@@ -272,6 +275,9 @@ pub(crate) fn replay_window_state(
         task = task
             .chain(window::set_mode(id, window::Mode::Windowed))
             .chain(window::gain_focus(id));
+    }
+    if let Some(focus_back) = focus_back {
+        task = task.chain(window::gain_focus(focus_back));
     }
     #[cfg(windows)]
     {

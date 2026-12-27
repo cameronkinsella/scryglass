@@ -215,7 +215,9 @@ pub fn filmstrip<'a>(
                 (false, true) => theme::thumb_still,
                 (false, false) => theme::thumb,
             });
-        let cell = mouse_area(cell).on_right_press(FilmstripMessage::Menu(path.clone()));
+        let cell = mouse_area(cell)
+            .on_right_press(FilmstripMessage::Menu(path.clone()))
+            .on_middle_press(FilmstripMessage::OpenInNewWindow(path.clone()));
 
         // The gap is baked into each cell so item positions stay exactly
         // index * STRIDE. Virtualization depends on it.
@@ -320,6 +322,10 @@ mod tests {
             assert!(matches!(
                 click(3, Button::Right, marked).as_slice(),
                 [FilmstripMessage::Menu(path)] if path == Path::new("3.png")
+            ));
+            assert!(matches!(
+                click(3, Button::Middle, marked).as_slice(),
+                [FilmstripMessage::OpenInNewWindow(path)] if path == Path::new("3.png")
             ));
         }
     }

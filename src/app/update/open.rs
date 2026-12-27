@@ -21,6 +21,11 @@ pub enum Message {
     },
     DirectoryScanned(PathBuf, bool, Result<DirectoryListing, String>),
     ArchiveScanned(PathBuf, Result<Arc<ArchiveIndex>, String>),
+    /// Show an entry of an archive another window has open.
+    ArchiveEntry(Arc<ArchiveIndex>, PathBuf),
+    /// Open a file in a window of its own. The app opens it, so this never
+    /// reaches a window.
+    NewWindow(Target),
     /// Initial folder order resolved off-thread, ready to publish to the viewer.
     DirectorySorted {
         start: PathBuf,
@@ -44,6 +49,7 @@ use iced::Task;
 use iced::time::Instant;
 
 use crate::app::state::Session;
+use crate::app::target::Target;
 use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{complete_navigation, open_path, open_viewer, push_toast};
 use crate::app::{Message as AppMessage, OpenMessage, Shared, Window};
@@ -197,6 +203,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 ),
             }
         }
+
+        Message::ArchiveEntry(index, entry) => {
+            win.opening_since = None;
+            match Nav::new(index.image_entries(), &entry) {
+                Ok(nav) => open_viewer(win, shared, nav, Source::Archive(index), false, None, None),
+                Err(e) => push_toast(
+                    win,
+                    shared,
+                    ToastKind::Error,
+                    fl!("failed-open", reason = e.to_string()),
+                ),
+            }
+        }
+
+        Message::NewWindow(_) => Task::none(),
 
         Message::ArchiveScanned(_archive_path, Err(err)) => {
             win.opening_since = None;

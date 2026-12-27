@@ -64,6 +64,20 @@ pub fn restored_pos_on_current_monitor(
     }
 }
 
+/// The part of the monitor nearest to `point` that the taskbar leaves free
+/// (left, top, right, bottom), or None when monitors cannot be queried.
+pub fn work_area(point: (f32, f32)) -> Option<(f32, f32, f32, f32)> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::work_area_at(point).map(|(_, area)| area)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = point;
+        None
+    }
+}
+
 /// Shift `pos` to the same offset in another work area (left, top, right,
 /// bottom), clamped so a `size` rect stays inside it.
 #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -141,7 +155,7 @@ mod windows {
     }
 
     /// The nearest monitor's handle and work area for `point`.
-    fn work_area_at(point: (f32, f32)) -> Option<(isize, (f32, f32, f32, f32))> {
+    pub fn work_area_at(point: (f32, f32)) -> Option<(isize, (f32, f32, f32, f32))> {
         use windows_sys::Win32::Graphics::Gdi::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
         };

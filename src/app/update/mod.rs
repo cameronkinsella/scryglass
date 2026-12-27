@@ -5,6 +5,7 @@
 //! screen and fires a cancellable load. Whatever load finishes for the
 //! path under the cursor wins ("latest wins" by path equality).
 
+mod beside;
 mod copy_image;
 pub(crate) mod decay;
 pub(super) mod file_ops;
@@ -74,6 +75,9 @@ pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
 
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     match envelope {
+        Envelope::Win(from, Message::Open(open::Message::NewWindow(target))) => {
+            beside::open(app, from, target)
+        }
         Envelope::Win(id, message) => {
             #[cfg(feature = "disk-thumbs")]
             if let Message::Settings(crate::app::SettingsMessage::DiskThumbsCleared) = &message {
@@ -168,7 +172,9 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             app.shared.config.managed.window.maximized,
             app.shared.config.managed.window.fullscreen,
             super::theme(app, id).palette().background,
+            None,
         ),
+        Envelope::OpenedBeside { id, from } => beside::opened(app, id, from),
         Envelope::Closed(id) => {
             app.windows.remove(&id);
             app.shared.pipeline.drop_scope(id);
@@ -446,33 +452,40 @@ fn run_shared_jobs(app: &mut App, outcome: crate::media::store::StoreOutcome) ->
     Envelope::wrap(id, task)
 }
 
+/// Open an empty window with the geometry in `config`, and `set_up` its state.
+fn add_window(
+    app: &mut App,
+    config: &AppConfig,
+    set_up: impl FnOnce(&mut Window),
+) -> (iced::window::Id, Task<iced::window::Id>) {
+    let (id, opened) = iced::window::open(super::boot::window_settings(config));
+    let mut win = super::boot::new_window(id, config);
+    set_up(&mut win);
+    super::recalc_viewport(&mut win, &app.shared);
+    app.windows.insert(id, win);
+    (id, opened)
+}
+
 /// Open a new window for a forwarded launch at the last-saved size (the OS
 /// places it). A forward with no path opens an empty window.
 fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
-    let (id, opened) = iced::window::open(super::boot::window_settings(&app.shared.config));
-    let mut win = super::boot::new_window(id, &app.shared.config);
-    #[cfg(windows)]
-    {
-        win.explorer_source = crate::platform::explorer_sort::foreground_window();
-    }
-    super::recalc_viewport(&mut win, &app.shared);
-    let open = match path {
-        Some(path) => {
-            let opening_since = iced::time::Instant::now();
-            win.opening_since = Some(opening_since);
-            Envelope::wrap(
-                id,
-                open_path(
-                    path,
-                    &app.shared.config.standard.display,
-                    opening_since,
-                    app.shared.pipeline.disk(),
-                ),
-            )
+    let opening_since = path.is_some().then(iced::time::Instant::now);
+    let config = app.shared.config.clone();
+    let (id, opened) = add_window(app, &config, |win| {
+        #[cfg(windows)]
+        {
+            win.explorer_source = crate::platform::explorer_sort::foreground_window();
+        }
+        win.opening_since = opening_since;
+    });
+    let open = match path.zip(opening_since) {
+        Some((path, opening_since)) => {
+            let disk = app.shared.pipeline.disk();
+            let load = open_path(path, &config.standard.display, opening_since, disk);
+            Envelope::wrap(id, load)
         }
         None => Task::none(),
     };
-    app.windows.insert(id, win);
     // A forwarded window must come to the front: open it, then steal focus once
     // it exists, so a later launch never opens behind the current window.
     Task::batch([

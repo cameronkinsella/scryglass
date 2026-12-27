@@ -125,7 +125,8 @@ from File → Settings.
 | `Delete`, `F2`                     | Recycle / rename                                 |
 | `Space`, `J` / `L`, `M`, `↑` / `↓` | Video: play/pause, seek, mute, volume            |
 | `?`                                | Shortcut help                                    |
-| Right-click                        | Context menu                                     |
+| Right-click                        | Context menu, also on thumbnails                 |
+| `Ctrl`-click, middle-click         | Open a thumbnail in a new window (macOS: `Cmd`)  |
 | `Esc`                              | Close dialogs / leave fullscreen / dismiss menus |
 
 ## Build & Run
