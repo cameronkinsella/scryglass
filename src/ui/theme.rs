@@ -384,6 +384,27 @@ pub fn thumb_current(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// [`thumb_current`] while another thumbnail is marked.
+pub fn thumb_current_dimmed(theme: &Theme, _status: button::Status) -> button::Style {
+    let mut style = thumb_current(theme, button::Status::Active);
+    style.background = None;
+    style.border.color = with_alpha(style.border.color, 0.35);
+    style
+}
+
+/// [`thumb`] without its hover border, while a thumbnail is marked.
+pub fn thumb_still(theme: &Theme, _status: button::Status) -> button::Style {
+    thumb(theme, button::Status::Active)
+}
+
+/// Laid over the marked thumbnail to brighten it.
+pub fn thumb_light(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(with_alpha(Color::WHITE, 0.25))),
+        ..container::Style::default()
+    }
+}
+
 /// Filmstrip thumbnail for other images, border appears on hover.
 pub fn thumb(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);

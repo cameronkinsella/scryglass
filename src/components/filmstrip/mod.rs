@@ -37,6 +37,7 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
         &shared.thumbs,
         viewer.filmstrip_scroll_x,
         win.window_size.width,
+        win.marked_thumbnail(),
     )
     .map(AppMessage::Filmstrip)
 }
@@ -221,8 +222,10 @@ mod tests {
             Message::Menu("b.png".into()),
         );
         assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
-        let file = app.window.menu_file().unwrap();
-        assert_eq!(file.target.path, std::path::Path::new("b.png"));
+        assert_eq!(
+            app.window.marked_thumbnail(),
+            Some(std::path::Path::new("b.png"))
+        );
     }
 
     fn big_app() -> crate::app::test_support::TestApp {

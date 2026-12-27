@@ -1,11 +1,11 @@
 //! The file a menu or a file operation acts on. It is fixed when the user asks,
 //! so moving to another image or folder can't redirect it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::media::pipeline::{Source, thumb_key};
 
-use super::Window;
+use super::{Modal, Window};
 
 /// Where the user pointed at the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,12 +86,25 @@ impl Window {
             None => self.current_target(),
         }
     }
+
+    /// The thumbnail an open menu or dialog is about, if it was opened on one
+    /// and the window still lists its folder or archive.
+    pub(crate) fn marked_thumbnail(&self) -> Option<&Path> {
+        let target = match &self.modal {
+            Some(Modal::ConfirmDelete(target) | Modal::Rename { target, .. }) => target,
+            _ => &self.menu_file()?.target,
+        };
+        let listed = match (&target.source, &self.viewer()?.source) {
+            (Source::Fs, Source::Fs) => true,
+            (Source::Archive(a), Source::Archive(b)) => a.archive_path == b.archive_path,
+            _ => false,
+        };
+        (listed && target.origin == Origin::Thumbnail).then_some(target.path.as_path())
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
     use crate::app::test_support::{archive_source, open_menu_on, viewing_app};
 
@@ -134,5 +147,32 @@ mod tests {
             app.window.shortcut_target().unwrap().path,
             Path::new("a.png")
         );
+    }
+
+    #[test]
+    fn only_a_listed_thumbnail_is_marked() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        assert_eq!(app.window.marked_thumbnail(), None);
+
+        open_menu_on(&mut app, "b.png");
+        assert_eq!(app.window.marked_thumbnail(), Some(Path::new("b.png")));
+
+        // The dialog keeps the mark once the menu has closed.
+        app.window.context_menu_pos = None;
+        let target = Target::thumbnail(Source::Fs, "b.png".into());
+        app.window.modal = Some(Modal::ConfirmDelete(target));
+        assert_eq!(app.window.marked_thumbnail(), Some(Path::new("b.png")));
+
+        // The window moved on to an archive.
+        let dir = tempfile::tempdir().unwrap();
+        app.viewer_mut().unwrap().source = archive_source(&dir, &["b.png"]);
+        assert_eq!(app.window.marked_thumbnail(), None);
+    }
+
+    #[test]
+    fn the_image_being_viewed_marks_no_thumbnail() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.window.modal = app.window.current_target().map(Modal::ConfirmDelete);
+        assert_eq!(app.window.marked_thumbnail(), None);
     }
 }
