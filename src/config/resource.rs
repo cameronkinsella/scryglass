@@ -510,7 +510,9 @@ impl std::str::FromStr for RamBudget {
         if value.is_nan() || value <= 0.0 {
             return Err(format!("size must be positive: {s:?}"));
         }
-        Ok(RamBudget::Bytes((value * *scale as f64).round() as u64))
+        // At least one byte, since a saved "0B" would not parse again.
+        let bytes = (value * *scale as f64).round().max(1.0);
+        Ok(RamBudget::Bytes(bytes as u64))
     }
 }
 
@@ -798,6 +800,20 @@ mod tests {
         assert_eq!(RamBudget::Bytes(2_000_000_000).to_string(), "2GB");
         assert_eq!(RamBudget::Bytes(1 << 30).to_string(), "1GiB");
         assert_eq!(RamBudget::Bytes(123_457).to_string(), "123457B");
+    }
+
+    #[test]
+    fn a_tiny_ram_budget_survives_a_save_and_keeps_the_other_settings() {
+        for tiny in ["0.4B", "0.0001KB", "0.0000001 MiB"] {
+            let edited = AppConfig::try_from_toml(&format!(
+                "[standard.chrome]\nfooter = false\n\
+                 [advanced.resource]\nlarge_image_ram_budget = \"{tiny}\"\n"
+            ))
+            .unwrap();
+            let reloaded = AppConfig::from_toml(&edited.to_toml());
+            assert_eq!(reloaded, edited, "{tiny}");
+            assert!(!reloaded.standard.chrome.footer, "{tiny}");
+        }
     }
 
     #[test]
