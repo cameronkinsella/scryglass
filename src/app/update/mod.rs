@@ -157,6 +157,7 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             id,
             app.shared.config.managed.window.maximized,
             app.shared.config.managed.window.fullscreen,
+            super::theme(app, id).palette().background,
         ),
         Envelope::Closed(id) => {
             app.windows.remove(&id);

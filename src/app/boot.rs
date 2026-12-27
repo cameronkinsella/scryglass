@@ -231,13 +231,20 @@ pub(crate) fn window_settings(config: &AppConfig) -> window::Settings {
 /// order, so the OS rebuilds the same restore stack: exit fullscreen to
 /// maximized, then to the restored windowed geometry. Such a window opened
 /// hidden, and the final mode change is what reveals it. On Windows every
-/// window comes through here hidden, and stays cloaked until it has drawn.
+/// window comes through here hidden, and stays cloaked until it is at its final
+/// size and `background` covers the white it starts with.
+#[cfg_attr(not(windows), allow(unused_variables))]
 pub(crate) fn replay_window_state(
     id: window::Id,
     maximized: bool,
     fullscreen: bool,
+    background: iced::Color,
 ) -> Task<Envelope> {
     let mut task = Task::none();
+    #[cfg(windows)]
+    let fill = move |window: &dyn window::Window| {
+        crate::platform::cloak::fill(window, background);
+    };
     #[cfg(windows)]
     {
         task = task.chain(window::run(id, crate::platform::cloak::cloak).discard());
@@ -246,6 +253,14 @@ pub(crate) fn replay_window_state(
         task = task.chain(window::maximize(id, true));
     }
     if fullscreen {
+        // Going fullscreen resizes the shown window, and Windows can still show
+        // the old size for a frame, so paint that one too.
+        #[cfg(windows)]
+        {
+            task = task
+                .chain(window::set_mode(id, window::Mode::Windowed))
+                .chain(window::run(id, fill).discard());
+        }
         task = task.chain(window::set_mode(id, window::Mode::Fullscreen));
     } else if maximized || cfg!(windows) {
         // The bare reveal paints nothing until some event arrives (a parked
@@ -256,7 +271,9 @@ pub(crate) fn replay_window_state(
     }
     #[cfg(windows)]
     {
-        task = task.chain(window::run(id, crate::platform::cloak::uncloak_after_frame).discard());
+        task = task
+            .chain(window::run(id, fill).discard())
+            .chain(window::run(id, crate::platform::cloak::uncloak).discard());
     }
     task
 }

@@ -1,34 +1,42 @@
 //! Hides the white flash of a new window.
 //!
-//! Windows shows a new window filled with white until the app draws into it. A
-//! cloaked window counts as shown, so it can draw, but stays off the screen.
+//! Windows fills a new window with white and shows it before the app can draw.
+//! There is nothing to draw on until the window is shown, so it is shown
+//! cloaked, which keeps it off the screen, and painted over first.
 
 use std::ptr::{null, null_mut};
-use std::time::Duration;
 
+use iced::Color;
 use iced::window::raw_window_handle::RawWindowHandle;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmFlush, DwmSetWindowAttribute};
-use windows_sys::Win32::Graphics::Gdi::{RDW_INTERNALPAINT, RedrawWindow};
-use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
-use windows_sys::Win32::UI::WindowsAndMessaging::WM_PAINT;
+use windows_sys::Win32::Foundation::HWND;
+use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+use windows_sys::Win32::Graphics::Gdi::{
+    CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, ReleaseDC,
+};
+use windows_sys::Win32::UI::Controls::{
+    BPBF_TOPDOWNDIB, BeginBufferedPaint, BufferedPaintInit, BufferedPaintSetAlpha,
+    BufferedPaintUnInit, EndBufferedPaint,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-/// The longest a window stays cloaked, so one that never draws still appears.
-const TIMEOUT: Duration = Duration::from_secs(1);
-
-const SUBCLASS_ID: usize = 1;
-
-/// Cloak a window that has not been shown yet.
+/// Keep a window that has not been shown yet off the screen.
 pub fn cloak(window: &dyn iced::window::Window) {
     if let Some(hwnd) = hwnd(window) {
-        cloak_for(hwnd, TIMEOUT);
+        set_cloaked(hwnd, true);
     }
 }
 
-/// Uncloak the window after its next frame. Must run on the window's thread.
-pub fn uncloak_after_frame(window: &dyn iced::window::Window) {
+/// Put the window on the screen.
+pub fn uncloak(window: &dyn iced::window::Window) {
     if let Some(hwnd) = hwnd(window) {
-        uncloak_after_paint(hwnd);
+        set_cloaked(hwnd, false);
+    }
+}
+
+/// Paint a shown window with `color`. A resize brings the white back.
+pub fn fill(window: &dyn iced::window::Window, color: Color) {
+    if let Some(hwnd) = hwnd(window) {
+        fill_hwnd(hwnd, color);
     }
 }
 
@@ -54,76 +62,50 @@ fn set_cloaked(hwnd: HWND, cloaked: bool) {
     };
 }
 
-fn cloak_for(hwnd: HWND, timeout: Duration) {
-    set_cloaked(hwnd, true);
-    // On its own thread, so it works even when the window's thread is stuck.
-    let hwnd = hwnd as usize;
-    std::thread::spawn(move || {
-        std::thread::sleep(timeout);
-        set_cloaked(hwnd as HWND, false);
-    });
-}
-
-fn uncloak_after_paint(hwnd: HWND) {
-    // SAFETY: the handle is a live window of this thread, and `on_message` is
-    // a plain function that outlives it.
+/// Best effort, like [`set_cloaked`].
+///
+/// The graphics driver can make the window respect alpha, which a plain fill
+/// leaves at zero, so it would be see-through. Buffered painting can set it.
+fn fill_hwnd(hwnd: HWND, color: Color) {
+    let [r, g, b, _] = color.into_rgba8();
+    // SAFETY: everything acquired here is released here, and the buffer is only
+    // used when Windows returned one.
     unsafe {
-        if SetWindowSubclass(hwnd, Some(on_message), SUBCLASS_ID, 0) == 0 {
-            set_cloaked(hwnd, false);
-            return;
+        let mut rect = std::mem::zeroed();
+        GetClientRect(hwnd, &mut rect);
+        let dc = GetDC(hwnd);
+        BufferedPaintInit();
+        let mut buffer_dc = null_mut();
+        let buffer = BeginBufferedPaint(dc, &rect, BPBF_TOPDOWNDIB, null(), &mut buffer_dc);
+        if buffer != 0 {
+            let brush = CreateSolidBrush(u32::from_le_bytes([r, g, b, 0]));
+            FillRect(buffer_dc, &rect, brush);
+            DeleteObject(brush);
+            BufferedPaintSetAlpha(buffer, &rect, 255);
+            EndBufferedPaint(buffer, 1);
         }
-        // The frame may already be drawn, so ask for another.
-        RedrawWindow(hwnd, null(), null_mut(), RDW_INTERNALPAINT);
+        BufferedPaintUnInit();
+        ReleaseDC(hwnd, dc);
+        // Windows batches drawing calls, so make sure these are done.
+        GdiFlush();
     }
-}
-
-/// iced draws and presents while handling `WM_PAINT`, so the frame is on its
-/// way once that returns.
-///
-/// # Safety
-///
-/// Only for `SetWindowSubclass`, which passes valid message arguments.
-unsafe extern "system" fn on_message(
-    hwnd: HWND,
-    message: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-    _id: usize,
-    _data: usize,
-) -> LRESULT {
-    // SAFETY: forwards the arguments Windows passed in.
-    let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-    if message == WM_PAINT {
-        // SAFETY: removes the subclass this function was installed as.
-        unsafe { RemoveWindowSubclass(hwnd, Some(on_message), SUBCLASS_ID) };
-        let hwnd = hwnd as usize;
-        std::thread::spawn(move || {
-            // Each flush waits for one screen update. One can finish just
-            // before the frame arrives, two cannot.
-            // SAFETY: takes no arguments.
-            unsafe {
-                DwmFlush();
-                DwmFlush();
-            }
-            set_cloaked(hwnd as HWND, false);
-        });
-    }
-    result
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
-
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows_sys::Win32::Graphics::Gdi::{
+        BITMAPINFO, BitBlt, CreateCompatibleDC, CreateDIBSection, DIB_RGB_COLORS, DeleteDC,
+        SRCCOPY, SelectObject,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DestroyWindow, SendMessageW, WS_POPUP,
+        CreateWindowExW, DestroyWindow, SW_SHOWNOACTIVATE, ShowWindow, WS_EX_TOOLWINDOW, WS_POPUP,
     };
     use windows_sys::w;
 
     use super::*;
 
-    /// A window that is never shown.
+    /// A small window with no taskbar button. It starts hidden.
     struct TestWindow(HWND);
 
     impl TestWindow {
@@ -131,7 +113,7 @@ mod tests {
             // SAFETY: a system window class with no parent, menu or data.
             let hwnd = unsafe {
                 CreateWindowExW(
-                    0,
+                    WS_EX_TOOLWINDOW,
                     w!("STATIC"),
                     null(),
                     WS_POPUP,
@@ -159,16 +141,34 @@ mod tests {
             value != 0
         }
 
-        /// Wait without handling messages, as a stuck window thread would.
-        fn uncloaks_within(&self, limit: Duration) -> bool {
-            let start = Instant::now();
-            while start.elapsed() < limit {
-                if !self.is_cloaked() {
-                    return true;
-                }
-                std::thread::sleep(Duration::from_millis(5));
+        /// A pixel of the window as blue, green, red and alpha.
+        fn pixel(&self) -> [u8; 4] {
+            // SAFETY: a zeroed header with these fields describes a one pixel
+            // bitmap, `bits` points to it until it is deleted, and everything
+            // acquired here is released here.
+            unsafe {
+                let mut info: BITMAPINFO = std::mem::zeroed();
+                info.bmiHeader.biSize = size_of_val(&info.bmiHeader) as u32;
+                info.bmiHeader.biWidth = 1;
+                info.bmiHeader.biHeight = 1;
+                info.bmiHeader.biPlanes = 1;
+                info.bmiHeader.biBitCount = 32;
+                let mut bits = null_mut();
+                let bitmap =
+                    CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+                assert!(!bitmap.is_null());
+                let window = GetDC(self.0);
+                let copy = CreateCompatibleDC(window);
+                let old = SelectObject(copy, bitmap);
+                BitBlt(copy, 0, 0, 1, 1, window, 5, 5, SRCCOPY);
+                GdiFlush();
+                let pixel = bits.cast::<[u8; 4]>().read();
+                SelectObject(copy, old);
+                DeleteObject(bitmap);
+                DeleteDC(copy);
+                ReleaseDC(self.0, window);
+                pixel
             }
-            false
         }
     }
 
@@ -180,22 +180,23 @@ mod tests {
     }
 
     #[test]
-    fn a_stuck_window_uncloaks_by_itself() {
+    fn cloaking_can_be_turned_on_and_off() {
         let window = TestWindow::new();
-        cloak_for(window.0, Duration::from_millis(300));
+        assert!(!window.is_cloaked());
+        set_cloaked(window.0, true);
         assert!(window.is_cloaked());
-        assert!(window.uncloaks_within(Duration::from_secs(5)));
+        set_cloaked(window.0, false);
+        assert!(!window.is_cloaked());
     }
 
     #[test]
-    fn a_window_stays_cloaked_until_it_paints() {
+    fn a_cloaked_window_is_painted_opaque() {
         let window = TestWindow::new();
-        cloak_for(window.0, Duration::from_secs(60));
-        uncloak_after_paint(window.0);
-        assert!(!window.uncloaks_within(Duration::from_millis(200)));
-
+        set_cloaked(window.0, true);
         // SAFETY: a live window of this thread.
-        unsafe { SendMessageW(window.0, WM_PAINT, 0, 0) };
-        assert!(window.uncloaks_within(Duration::from_secs(5)));
+        unsafe { ShowWindow(window.0, SW_SHOWNOACTIVATE) };
+        fill_hwnd(window.0, Color::from_rgb8(12, 34, 56));
+        assert_eq!(window.pixel(), [56, 34, 12, 255]);
+        assert!(window.is_cloaked());
     }
 }
