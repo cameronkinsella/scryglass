@@ -105,7 +105,7 @@ fn main() -> anyhow::Result<()> {
             &platform::relaunch::to_value(&this),
         )
         .spawn()?;
-        return Ok(());
+        platform::relaunch::exit_now();
     }
     Ok(result?)
 }

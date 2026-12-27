@@ -5,7 +5,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
 
 use windows_sys::Win32::Foundation::DuplicateHandle;
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, INFINITE, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    GetCurrentProcess, INFINITE, PROCESS_SYNCHRONIZE, TerminateProcess, WaitForSingleObject,
 };
 
 /// A handle on this process that child processes inherit under the same value.
@@ -37,6 +37,15 @@ pub fn wait_for_exit(value: &str) {
     };
     // SAFETY: Windows checks the handle and fails the wait if it isn't one.
     unsafe { WaitForSingleObject(handle as RawHandle, INFINITE) };
+}
+
+/// End this process without telling its libraries. The graphics driver that just
+/// failed is one of them, and if it hung here the new process would wait on it.
+pub fn exit_now() -> ! {
+    // SAFETY: ends only this process, and there is nothing left to save.
+    unsafe { TerminateProcess(GetCurrentProcess(), 0) };
+    // Only reached if Windows refused.
+    std::process::exit(0)
 }
 
 #[cfg(test)]
