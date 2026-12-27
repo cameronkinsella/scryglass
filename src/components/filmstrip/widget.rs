@@ -192,6 +192,7 @@ pub fn filmstrip<'a>(
             } else {
                 theme::thumb
             });
+        let cell = mouse_area(cell).on_right_press(FilmstripMessage::Menu(path.clone()));
 
         // The gap is baked into each cell so item positions stay exactly
         // index * STRIDE. Virtualization depends on it.
@@ -263,7 +264,41 @@ pub fn filmstrip_id(window: iced::window::Id) -> iced::widget::Id {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use iced::mouse::{self, Button};
+    use iced_test::simulator;
+
     use super::*;
+    use crate::media::pipeline::Source;
+
+    /// What the strip reports for a click on the middle of thumbnail `index`.
+    fn click(index: usize, mouse_button: Button) -> Vec<FilmstripMessage> {
+        let files: Vec<PathBuf> = (0..20).map(|i| format!("{i}.png").into()).collect();
+        let thumbs = ImageCache::new(1);
+        let window = iced::window::Id::unique();
+        let strip = filmstrip(window, &files, 0, &Source::Fs, &thumbs, 0.0, 800.0);
+        let mut ui = simulator(strip);
+        let x = SIDE_INSET + index as f32 * STRIDE + STRIDE / 2.0;
+        ui.point_at(iced::Point::new(x, 2.0 + STRIDE / 2.0));
+        let _ = ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse_button)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse_button)),
+        ]);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn each_button_acts_on_the_thumbnail_under_it() {
+        assert!(matches!(
+            click(3, Button::Left).as_slice(),
+            [FilmstripMessage::Clicked(3)]
+        ));
+        assert!(matches!(
+            click(3, Button::Right).as_slice(),
+            [FilmstripMessage::Menu(path)] if path == Path::new("3.png")
+        ));
+    }
 
     #[test]
     fn visible_range_at_origin_covers_first_screen_plus_overscan() {

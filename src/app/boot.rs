@@ -57,6 +57,7 @@ pub fn boot(
         associations_registered: crate::platform::file_associations_registered(),
         #[cfg(feature = "update-check")]
         update_status: None,
+        copies: Default::default(),
         #[cfg(target_os = "windows")]
         working_set: crate::app::WorkingSet::default(),
     };
@@ -184,6 +185,7 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         restored_size: size,
         restored_pos: window_pos,
         context_menu_pos: None,
+        context_menu_file: None,
         zoom_slider_open: false,
         fullscreen: config.managed.window.fullscreen,
         // Born focused: opening a window is user-initiated, and even when the

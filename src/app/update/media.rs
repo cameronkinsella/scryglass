@@ -116,10 +116,10 @@ use iced::Task;
 
 use crate::anim::AnimMessage;
 use crate::app::state::DisplayedImage;
-use crate::app::update::media_tasks::{fire_thumb, pin_thumbs};
+use crate::app::update::media_tasks::fire_thumb;
 use crate::app::update::{
-    complete_navigation, fire_thumbnailer, resolve_pending_nav, run_jobs, show_loaded,
-    show_placeholder,
+    complete_navigation, fire_thumbnailer, refresh_thumbs, resolve_pending_nav, run_jobs,
+    show_loaded, show_placeholder,
 };
 use crate::app::viewer_math::compute_zoom;
 use crate::app::{Message as AppMessage, Shared, Window};
@@ -569,11 +569,9 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             ])
         }
         Message::Resorted(files) => {
-            let depth = shared.config.standard.browsing.prefetch_depth;
             let window_id = win.id;
             let window_w = win.strip_width();
             let show_filmstrip = shared.config.standard.chrome.filmstrip;
-            let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
@@ -610,15 +608,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 let offset =
                     filmstrip::open_offset(viewer.nav.cursor(), window_w, viewer.nav.len());
                 tasks.push(filmstrip::scroll_strip(viewer, window_id, offset));
-                pin_thumbs(&mut shared.thumbs, viewer, depth, window_w, show_filmstrip);
-                tasks.extend(fire_thumbnailer(
-                    &pipeline,
-                    &mut shared.thumbs,
-                    viewer,
-                    3,
-                    window_w,
-                    show_filmstrip,
-                ));
+                tasks.push(refresh_thumbs(win, shared));
             }
             Task::batch(tasks)
         }

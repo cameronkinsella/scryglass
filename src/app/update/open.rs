@@ -280,7 +280,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::DirectoryRescanned(dir, files) => {
-            let window_w = win.strip_width();
             let Some(files) = files else {
                 return Task::none();
             };
@@ -318,18 +317,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 let cursor = viewer.nav.cursor();
                 return complete_navigation(win, shared, cursor, true);
             }
-            let depth = shared.config.standard.browsing.prefetch_depth;
-            let show_filmstrip = shared.config.standard.chrome.filmstrip;
-            let thumbs = &mut shared.thumbs;
-            super::media_tasks::pin_thumbs(thumbs, viewer, depth, window_w, show_filmstrip);
-            Task::batch(super::fire_thumbnailer(
-                &shared.pipeline,
-                thumbs,
-                viewer,
-                3,
-                window_w,
-                show_filmstrip,
-            ))
+            super::refresh_thumbs(win, shared)
         }
     }
 }

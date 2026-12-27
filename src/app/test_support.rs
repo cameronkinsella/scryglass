@@ -51,6 +51,7 @@ pub(crate) fn empty_app() -> TestApp {
             associations_registered: false,
             #[cfg(feature = "update-check")]
             update_status: None,
+            copies: Default::default(),
             #[cfg(target_os = "windows")]
             working_set: crate::app::WorkingSet::default(),
         },
@@ -69,6 +70,7 @@ pub(crate) fn empty_app() -> TestApp {
             restored_size: Size::new(800.0, 600.0),
             restored_pos: iced::Point::ORIGIN,
             context_menu_pos: None,
+            context_menu_file: None,
             zoom_slider_open: false,
             fullscreen: false,
             focused: true,
@@ -269,4 +271,124 @@ pub(crate) fn scrolled_strip() -> (App, window::Id, StripUi) {
     ui.run(&app, scroll);
     assert_eq!(ui.offset(&app), Some(5000.0));
     (app, id, ui)
+}
+
+/// Open the context menu on the thumbnail of `path`.
+pub(crate) fn open_menu_on(app: &mut TestApp, path: &str) {
+    use crate::components::context_menu;
+    let source = app.viewer().unwrap().source.clone();
+    let target = super::target::Target::thumbnail(source, path.into());
+    let show = context_menu::Message::ShowFile(target);
+    let _ = context_menu::update(&mut app.window, &mut app.shared, show);
+}
+
+/// Everything a task produces, waiting for it to finish.
+pub(crate) async fn finish<T: 'static>(task: iced::Task<T>) -> Vec<T> {
+    use iced::futures::StreamExt;
+    let outputs = actions(task, |action| match action {
+        iced_runtime::Action::Output(output) => Some(output),
+        _ => None,
+    });
+    outputs.collect().await
+}
+
+/// The texts a task puts on the clipboard.
+pub(crate) fn clipboard_texts<T: 'static>(
+    task: iced::Task<T>,
+) -> impl iced::futures::Stream<Item = String> {
+    use iced_runtime::{Action, clipboard};
+    actions(task, |action| match action {
+        Action::Clipboard(clipboard::Action::Write { contents, .. }) => Some(contents),
+        _ => None,
+    })
+}
+
+/// What `pick` takes from the actions a task asks the runtime for.
+pub(crate) fn actions<T: 'static, A>(
+    task: iced::Task<T>,
+    pick: impl Fn(iced_runtime::Action<T>) -> Option<A>,
+) -> impl iced::futures::Stream<Item = A> {
+    use iced::futures::{StreamExt, stream};
+    stream::iter(iced_runtime::task::into_stream(task))
+        .flatten()
+        .filter_map(move |action| std::future::ready(pick(action)))
+}
+
+/// Reads a video as making its thumbnail does, until told to stop. Windows
+/// can't rename or delete the file before that.
+#[cfg(all(windows, feature = "video"))]
+pub(crate) struct ThumbnailRead {
+    finished: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+#[cfg(all(windows, feature = "video"))]
+impl ThumbnailRead {
+    pub(crate) fn start(path: &std::path::Path) -> Self {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let open = crate::video::OpenFile::thumbnail(path);
+        // FFmpeg shares reading and writing, but not deleting.
+        let mut options = std::fs::OpenOptions::new();
+        let file = options.read(true).share_mode(0x1 | 0x2).open(path);
+        let finished = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let ended = finished.clone();
+        let thread = std::thread::spawn(move || {
+            while !open.stop().load(Relaxed) && !ended.load(Relaxed) {
+                std::thread::yield_now();
+            }
+            drop(file);
+            open.stop().load(Relaxed)
+        });
+        Self { finished, thread }
+    }
+
+    /// Whether anything told it to stop.
+    pub(crate) fn was_stopped(self) -> bool {
+        self.finished
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.thread.join().unwrap()
+    }
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba([200, 100, 50, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+pub(crate) fn write_png(dir: &tempfile::TempDir, name: &str, width: u32, height: u32) -> PathBuf {
+    let path = dir.path().join(name);
+    std::fs::write(&path, png(width, height)).unwrap();
+    path
+}
+
+/// A 2 by 2 GIF with one frame per color.
+pub(crate) fn write_gif(dir: &tempfile::TempDir, name: &str, colors: &[[u8; 3]]) -> PathBuf {
+    let path = dir.path().join(name);
+    let file = std::fs::File::create(&path).unwrap();
+    let mut encoder = gif::Encoder::new(file, 2, 2, &[]).unwrap();
+    for color in colors {
+        let frame = gif::Frame::from_rgb(2, 2, &color.repeat(4));
+        encoder.write_frame(&frame).unwrap();
+    }
+    path
+}
+
+/// The opened `photos.zip` in `dir`, holding these images.
+pub(crate) fn archive_source(dir: &tempfile::TempDir, entries: &[&str]) -> Source {
+    use std::io::Write;
+    let path = dir.path().join("photos.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for entry in entries {
+        zip.start_file(*entry, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&png(4, 4)).unwrap();
+    }
+    zip.finish().unwrap();
+    let index = crate::media::archive::ArchiveIndex::open(&path).unwrap();
+    Source::Archive(std::sync::Arc::new(index))
 }

@@ -655,15 +655,6 @@ impl Viewer {
         }
         None
     }
-
-    /// The on-disk file behind the current image: the file itself, or the
-    /// archive containing it.
-    pub fn current_disk_path(&self) -> PathBuf {
-        match &self.source {
-            Source::Fs => self.nav.current().to_path_buf(),
-            Source::Archive(index) => index.archive_path.clone(),
-        }
-    }
 }
 
 /// State of an in-progress slider drag.

@@ -163,7 +163,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::PromoteCurrent(_)
                 | media::Message::SpinnerTick
         ) | Message::Toast(toasts::Message::Dismiss(_))
-            | Message::Filmstrip(filmstrip::Message::Scrolled(_))
+            | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(
                 video_controls::Message::Tick | video_controls::Message::Extracted { .. }
             )
@@ -285,6 +285,7 @@ mod tests {
             Message::from(toasts::Message::Dismiss(1)),
             Message::from(video_controls::Message::Tick),
             Message::from(viewer::Message::CursorLeft),
+            Message::from(filmstrip::Message::SettleCheck),
             Message::from(open::Message::FileDialogResult(None)),
         ] {
             assert!(is_passive_message(&msg));
@@ -318,10 +319,10 @@ mod tests {
     #[test]
     fn context_menu_keeps_its_own_flow_and_passive_updates() {
         assert!(is_context_menu_message(
-            &context_menu::Message::CopyFilename.into()
+            &context_menu::Message::CopyFilePath.into()
         ));
         assert!(is_context_menu_message(
-            &context_menu::Message::OpenImageLocation.into()
+            &context_menu::Message::CopyImage.into()
         ));
         assert!(is_context_menu_message(&media::Message::SpinnerTick.into()));
         // Window-system events are background, not context-menu messages, but

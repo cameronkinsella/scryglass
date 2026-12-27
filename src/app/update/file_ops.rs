@@ -9,38 +9,24 @@ use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 
 use super::push_toast;
+use crate::app::target::Target;
 use crate::app::{Message, ModalMessage, Shared, Window};
 
-/// The current file, if file operations are allowed on it: requires a
-/// filesystem source and read-only mode off. Refusals return the toast
-/// task explaining why.
-pub(crate) fn file_op_target(
+/// Whether `target` may be renamed or deleted: requires a filesystem source and
+/// read-only mode off. Refusals return the toast task explaining why.
+pub(crate) fn allow_file_op(
     win: &mut Window,
     shared: &mut Shared,
-) -> Result<PathBuf, Task<Message>> {
-    let Some(viewer) = win.viewer() else {
-        return Err(Task::none());
+    target: &Target,
+) -> Result<(), Task<Message>> {
+    let reason = if !target.is_fs() {
+        fl!("archive-read-only")
+    } else if shared.config.standard.files.read_only {
+        fl!("read-only-on")
+    } else {
+        return Ok(());
     };
-    if !viewer.is_fs() {
-        return Err(push_toast(
-            win,
-            shared,
-            ToastKind::Info,
-            fl!("archive-read-only"),
-        ));
-    }
-    if shared.config.standard.files.read_only {
-        return Err(push_toast(
-            win,
-            shared,
-            ToastKind::Info,
-            fl!("read-only-on"),
-        ));
-    }
-    Ok(win
-        .viewer()
-        .map(|v| v.nav.current().to_path_buf())
-        .unwrap_or_default())
+    Err(push_toast(win, shared, ToastKind::Info, reason))
 }
 
 /// Move a file to the recycle bin, off-thread. `resume` restores a video that
@@ -201,6 +187,21 @@ mod tests {
         drop(open);
         assert_eq!(rename.await.unwrap(), Ok(()));
         assert!(new.exists());
+    }
+
+    #[cfg(all(windows, feature = "video"))]
+    #[tokio::test]
+    async fn a_video_is_deleted_once_its_thumbnail_has_closed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mp4");
+        std::fs::write(&path, "video").unwrap();
+        let reading = crate::app::test_support::ThumbnailRead::start(&path);
+        assert!(std::fs::remove_file(&path).is_err());
+        // Not the recycle bin, which would keep the file.
+        let deleted = super::change_file(path.clone(), |path| std::fs::remove_file(path)).await;
+        assert!(reading.was_stopped());
+        assert_eq!(deleted, Ok(()));
+        assert!(!path.exists());
     }
 
     #[test]

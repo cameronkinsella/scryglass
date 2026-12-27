@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use iced::Task;
@@ -61,24 +61,27 @@ pub(crate) fn fire_video_extract(index: Arc<ArchiveIndex>, entry: PathBuf) -> Ta
     Task::perform(
         async move {
             let e = entry.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let bytes = index.read(&e).map_err(|err| err.to_string())?;
-                let dir = crate::video::extraction_dir();
-                std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-                let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let name = e.file_name().unwrap_or_default().to_string_lossy();
-                let file = dir.join(format!("{}-{unique}-{name}", std::process::id()));
-                std::fs::write(&file, bytes).map_err(|err| err.to_string())?;
-                Ok(file)
-            })
-            .await
-            .map_err(|err| err.to_string())
-            .and_then(|r| r);
+            let result = tokio::task::spawn_blocking(move || extract_entry(&index, &e))
+                .await
+                .map_err(|err| err.to_string())
+                .and_then(|r| r);
             (entry, result)
         },
         |(entry, result)| Message::VideoControls(VideoMessage::Extracted { entry, result }),
     )
+}
+
+/// Write an archive entry to a uniquely-named temp file. Blocking.
+pub(crate) fn extract_entry(index: &ArchiveIndex, entry: &Path) -> Result<PathBuf, String> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let bytes = index.read(entry).map_err(|err| err.to_string())?;
+    let dir = crate::video::extraction_dir();
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = entry.file_name().unwrap_or_default().to_string_lossy();
+    let file = dir.join(format!("{}-{unique}-{name}", std::process::id()));
+    std::fs::write(&file, bytes).map_err(|err| err.to_string())?;
+    Ok(file)
 }
 
 /// Whether the app-level shared pacing tick drives this window: a playing,

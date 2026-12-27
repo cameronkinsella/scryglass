@@ -1,6 +1,10 @@
+use std::path::PathBuf;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Clicked(usize),
+    /// Open the menu on this file.
+    Menu(PathBuf),
     Scroll(f32),
     Scrolled(f32),
     SettleCheck,
@@ -11,8 +15,10 @@ use iced::Element;
 use iced::Task;
 
 use crate::app::state::Viewer;
+use crate::app::target::Target;
 use crate::app::update::{complete_navigation, fire_thumbnailer};
 use crate::app::{Message as AppMessage, Shared, Window};
+use crate::components::context_menu;
 
 /// How long the filmstrip must stop scrolling before the visible row claims
 /// the thumbnail lane.
@@ -109,6 +115,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::Clicked(index) => complete_navigation(win, shared, index, true),
+
+        Message::Menu(path) => match win.viewer() {
+            Some(viewer) => {
+                let target = Target::thumbnail(viewer.source.clone(), path);
+                context_menu::update(win, shared, context_menu::Message::ShowFile(target))
+            }
+            None => Task::none(),
+        },
     }
 }
 
@@ -196,6 +210,19 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, Message::Clicked(2));
         // The cursor jumps straight to the clicked frame (no deferred wait).
         assert_eq!(app.viewer().unwrap().nav.cursor(), 2);
+    }
+
+    #[test]
+    fn a_right_click_opens_the_menu_on_that_file() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::Menu("b.png".into()),
+        );
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+        let file = app.window.menu_file().unwrap();
+        assert_eq!(file.target.path, std::path::Path::new("b.png"));
     }
 
     fn big_app() -> crate::app::test_support::TestApp {

@@ -23,6 +23,7 @@ mod message;
 mod shortcuts;
 pub mod state;
 mod subscription;
+pub(crate) mod target;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod update;
@@ -47,11 +48,11 @@ pub use update::window::Message as WindowMessage;
 pub use view::view;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use iced::{Size, window};
 
+use crate::components::context_menu::MenuFile;
 use crate::components::info_panel;
 use crate::components::toasts::Toast;
 use crate::components::toolbar::OpenMenu;
@@ -61,6 +62,7 @@ use crate::media::store::{Anim, Store};
 use crate::ui;
 
 use state::{Session, Viewer};
+use target::Target;
 
 /// How long the arrow key must be held before continuous scrolling begins.
 pub(crate) const HOLD_THRESHOLD: Duration = Duration::from_millis(300);
@@ -139,6 +141,8 @@ pub struct Shared {
     /// when settings closes so a reopen never shows a stale verdict.
     #[cfg(feature = "update-check")]
     pub(crate) update_status: Option<crate::update_check::UpdateStatus>,
+    /// Which copy to the clipboard is the newest.
+    pub(crate) copies: update::CopyOrder,
     /// Process-global working-set trim bookkeeping (Windows only).
     #[cfg(target_os = "windows")]
     pub(crate) working_set: WorkingSet,
@@ -184,6 +188,9 @@ pub struct Window {
     pub(crate) restored_pos: iced::Point,
     /// Context menu position (window coords). `Some` when visible.
     pub(crate) context_menu_pos: Option<iced::Point>,
+    /// The file the context menu was last opened on. Read it through
+    /// `menu_file`, which is empty while the menu is closed.
+    pub(crate) context_menu_file: Option<MenuFile>,
     /// Whether the footer zoom slider pop-up is open.
     pub(crate) zoom_slider_open: bool,
     /// Whether the window is borderless fullscreen (chrome hidden).
@@ -238,6 +245,11 @@ impl Window {
         }
     }
 
+    /// The file the open context menu acts on, if one is open.
+    pub(crate) fn menu_file(&self) -> Option<&MenuFile> {
+        self.context_menu_pos.and(self.context_menu_file.as_ref())
+    }
+
     /// The width the filmstrip is laid out to. Fullscreen hides the strip, so
     /// there it is the width the strip returns to, not the screen's.
     pub(crate) fn strip_width(&self) -> f32 {
@@ -254,10 +266,11 @@ impl Window {
 /// A blocking dialog over the viewer.
 pub enum Modal {
     /// Confirm moving the file to the recycle bin.
-    ConfirmDelete(PathBuf),
+    ConfirmDelete(Target),
     /// Rename the file in place. `format` is the file's sniffed format, used to
     /// flag a rename that would mislabel it (`None` if it couldn't be sniffed).
     Rename {
+        target: Target,
         input: String,
         format: Option<crate::media::FileFormat>,
     },

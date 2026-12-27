@@ -7,7 +7,7 @@ use std::pin::Pin;
 use iced::Task;
 
 use crate::app::state::{Thumb, ThumbJob, Viewer};
-use crate::app::{App, Envelope, MediaMessage, Message, Window};
+use crate::app::{App, Envelope, MediaMessage, Message, Shared, Window};
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Pipeline, Source, ThumbUrgency, thumb_key};
 use crate::media::{MediaError, ThumbData};
@@ -173,6 +173,26 @@ pub(crate) fn pin_thumbs(
         );
     }
     thumbs.set_pinned(pinned);
+}
+
+/// Load the thumbnails a changed file list brings up.
+pub(crate) fn refresh_thumbs(win: &mut Window, shared: &mut Shared) -> Task<Message> {
+    let depth = shared.config.standard.browsing.prefetch_depth;
+    let show_filmstrip = shared.config.standard.chrome.filmstrip;
+    let window_w = win.strip_width();
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
+    let thumbs = &mut shared.thumbs;
+    pin_thumbs(thumbs, viewer, depth, window_w, show_filmstrip);
+    Task::batch(fire_thumbnailer(
+        &shared.pipeline,
+        thumbs,
+        viewer,
+        3,
+        window_w,
+        show_filmstrip,
+    ))
 }
 
 /// Start (or continue) background thumbnailing: up to `chains` jobs from the

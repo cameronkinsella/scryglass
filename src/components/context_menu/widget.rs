@@ -3,9 +3,11 @@
 //! Renders a floating panel at the cursor position with options:
 //! toolbar toggle, copy image/path/filename, open location, properties.
 
-use iced::widget::{button, column, container, row, rule, toggler};
+use iced::widget::{button, column, container, opaque, row, rule, toggler};
 use iced::{Element, Length, Padding, Point, Size};
 
+use super::Action;
+use crate::app::target::Target;
 use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
 use crate::i18n::{fl, font};
 use crate::ui::{fit_labels, text, theme};
@@ -78,11 +80,13 @@ pub fn flip_menu_pos(pos: Point, menu_size: Size, bounds: Size) -> Point {
     )
 }
 
-/// Render the context menu. `pos` is relative to the overlay origin.
+/// Render the context menu for `target`.
+/// `pos` is relative to the overlay origin.
 pub fn context_menu<'a>(
     pos: iced::Point,
     show_toolbar: bool,
     can_modify: bool,
+    target: &Target,
 ) -> Element<'a, Message> {
     use crate::ui::icons;
 
@@ -105,6 +109,8 @@ pub fn context_menu<'a>(
             .into()
     };
 
+    let run = |action| Message::ContextMenu(ContextMenuMessage::Run(action, target.clone()));
+
     let toolbar_toggle: Element<'a, Message> = toggler(show_toolbar)
         .label(fl!("context-toolbar"))
         .on_toggle(|_| Message::Toolbar(ToolbarMessage::ToggleToolbar))
@@ -115,42 +121,42 @@ pub fn context_menu<'a>(
 
     let toolbar_row = container(toolbar_toggle).padding([4, 12]);
 
-    let mut entries = column![
-        toolbar_row,
-        rule::horizontal(1),
+    let mut entries = column![].width(entries_width());
+    entries = entries.extend([
+        toolbar_row.into(),
+        rule::horizontal(1).into(),
         item(
             icons::image,
             fl!("context-copy-image"),
-            Message::ContextMenu(ContextMenuMessage::CopyImage),
+            run(Action::CopyImage),
         ),
         item(
             icons::file_earmark,
             fl!("context-copy-file"),
-            Message::ContextMenu(ContextMenuMessage::CopyFile),
+            run(Action::CopyFile),
         ),
         item(
             icons::clipboard,
             fl!("context-copy-path"),
-            Message::ContextMenu(ContextMenuMessage::CopyFilePath),
+            run(Action::CopyPath),
         ),
         item(
             icons::file_earmark,
             fl!("context-copy-filename"),
-            Message::ContextMenu(ContextMenuMessage::CopyFilename),
+            run(Action::CopyName),
         ),
-        rule::horizontal(1),
+        rule::horizontal(1).into(),
         item(
             icons::folder,
             fl!("context-open-location"),
-            Message::ContextMenu(ContextMenuMessage::OpenImageLocation),
+            run(Action::OpenLocation),
         ),
         item(
             icons::info_circle,
             fl!("context-properties"),
-            Message::ContextMenu(ContextMenuMessage::ImageProperties),
+            run(Action::Properties),
         ),
-    ]
-    .width(entries_width());
+    ]);
 
     // File modification, hidden entirely in read-only mode or archives.
     if can_modify {
@@ -159,12 +165,12 @@ pub fn context_menu<'a>(
             .push(item(
                 icons::pencil_square,
                 fl!("context-rename"),
-                Message::Modal(ModalMessage::RequestRename),
+                Message::Modal(ModalMessage::Rename(target.clone())),
             ))
             .push(item(
                 icons::trash,
                 fl!("context-delete"),
-                Message::Modal(ModalMessage::RequestDelete),
+                Message::Modal(ModalMessage::Delete(target.clone())),
             ));
     }
 
@@ -172,7 +178,8 @@ pub fn context_menu<'a>(
         .padding(Padding::from(2))
         .style(theme::panel);
 
-    container(panel)
+    // Opaque, so a click on the menu can't reach a thumbnail under it.
+    container(opaque(panel))
         .padding(Padding {
             top: pos.y,
             right: 0.0,
@@ -245,10 +252,15 @@ mod tests {
         assert!(menu_size(true).height > menu_size(false).height);
     }
 
+    fn menu(can_modify: bool) -> iced_test::Simulator<'static, Message> {
+        let target = Target::thumbnail(crate::media::pipeline::Source::Fs, "b.png".into());
+        let pos = Point::new(0.0, 0.0);
+        iced_test::simulator(context_menu(pos, true, can_modify, &target))
+    }
+
     #[test]
     fn lists_the_copy_and_location_actions() {
-        use iced_test::simulator;
-        let mut ui = simulator(context_menu(Point::new(10.0, 10.0), true, false));
+        let mut ui = menu(false);
         assert!(ui.find("Copy image").is_ok());
         assert!(ui.find("Copy file path").is_ok());
         assert!(ui.find("Open image location").is_ok());
@@ -257,11 +269,47 @@ mod tests {
 
     #[test]
     fn shows_modify_actions_only_when_allowed() {
-        use iced_test::simulator;
-        let mut with = simulator(context_menu(Point::new(0.0, 0.0), true, true));
+        let mut with = menu(true);
         assert!(with.find("Rename").is_ok());
         assert!(with.find("Delete").is_ok());
-        let mut without = simulator(context_menu(Point::new(0.0, 0.0), true, false));
-        assert!(without.find("Rename").is_err());
+        assert!(menu(false).find("Rename").is_err());
+    }
+
+    #[test]
+    fn the_size_matches_what_is_drawn() {
+        for can_modify in [true, false] {
+            let size = menu_size(can_modify);
+            let last = if can_modify {
+                "Delete"
+            } else {
+                "Image properties"
+            };
+            let bounds = menu(can_modify).find(last).unwrap().bounds();
+            let row_end = bounds.y + bounds.height + (ROW_HEIGHT - bounds.height) / 2.0;
+            // The toolbar row is slightly shorter than the others.
+            assert!(
+                (row_end + PANEL_PADDING - size.height).abs() < 3.0,
+                "{row_end} {bounds:?} {size:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn items_carry_their_file() {
+        let mut ui = menu(true);
+        for label in ["Copy image", "Rename", "Delete"] {
+            ui.click(label).unwrap();
+        }
+        let files: Vec<_> = ui
+            .into_messages()
+            .map(|message| match message {
+                Message::ContextMenu(ContextMenuMessage::Run(_, target))
+                | Message::Modal(ModalMessage::Rename(target) | ModalMessage::Delete(target)) => {
+                    target.path
+                }
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(files, [std::path::Path::new("b.png"); 3]);
     }
 }
