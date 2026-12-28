@@ -8,6 +8,8 @@ pub mod cloak;
 pub mod explorer_sort;
 #[cfg(target_os = "macos")]
 pub mod macos_open;
+#[cfg(all(windows, feature = "folder-panel"))]
+pub mod network;
 mod present_probe;
 #[cfg(windows)]
 pub mod relaunch;

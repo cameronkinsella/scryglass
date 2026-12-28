@@ -206,13 +206,18 @@ something.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enabled` | bool | `false` | Offer the panel. When off, its shortcut and toolbar button are gone and it uses no resources. |
-| `show_hidden` | bool | `false` | Also list what is hidden: entries with the hidden attribute on Windows, and names that start with a dot elsewhere. Applies the next time the panel opens. |
+| `show_hidden` | bool | `false` | Also list what is hidden: on Windows, entries with the hidden attribute and shares whose name ends with `$`, elsewhere names that start with a dot. Applies the next time the panel opens. |
 
 `Up` and `Down` select, `Right` looks inside a folder, `Left` goes up, and
 `Enter` opens the selected folder or archive. A click on a folder in the path
 above the list goes up to it. Typing filters the list by name,
 and several words can match in any order. When an archive is open, `Left` and
 then `Enter` go back to the image you came from.
+
+On Windows, the drive icon at the start of the path lists the drives and the
+network servers Windows is connected to. `Left` at the top of a drive goes there
+too. Picking a drive or a server there looks inside it. Other servers on the
+network aren't searched for.
 
 ### Startup (`[advanced.startup]`)
 

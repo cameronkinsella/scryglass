@@ -505,12 +505,82 @@ async fn the_ellipsis_goes_to_the_nearest_folder_it_hides() {
     }
 }
 
+#[tokio::test]
+async fn a_server_says_that_it_is_connecting_or_failed() {
+    let server = Path::new(r"\\TrueNAS");
+    let (mut app, id) = reading(server);
+    let mut ui = simulator(app_view(&app, id));
+    assert!(ui.find("Connecting to TrueNAS…").is_ok());
+    drop(ui);
+    open_panel(&mut app, id).listed(server, Err("asleep".into()));
+    let mut ui = simulator(app_view(&app, id));
+    assert!(ui.find("Couldn't connect to TrueNAS: asleep").is_ok());
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn the_drives_are_one_click_away() {
+    let (mut app, id) = reading(Path::new(r"\\TrueNAS\art"));
+    app.windows.get_mut(&id).unwrap().window_size.width = 1024.0;
+    // The icon, at the left end of the path.
+    let left = (1024.0 - 480.0) / 2.0;
+    let sent = click_at(&app, id, left + 21.0, row_y(0) - 17.0 - 18.0);
+    let [Message::GoUpTo(drives)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert!(places::is_drives(drives));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn a_drive_is_looked_into_instead_of_opened() {
+    let mut app = enabled(viewing_app(&["/pics/a.png"], 0));
+    for message in [Message::OpenRow(0), Message::Key(Key::Open)] {
+        let (mut panel, _) = Panel::open(places::drives(), None, false);
+        panel.listed(Path::new(""), Ok([Entry::new("Q:\\".into(), false)].into()));
+        app.window.folder_panel.open = Some(Box::new(panel));
+        let _ = update(&mut app.window, &mut app.shared, message);
+        assert_eq!(super::tests::panel(&app).dir, Path::new("Q:\\"));
+        assert_eq!(app.window.opening_since, None);
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn only_rows_in_the_drive_list_have_no_arrow() {
+    let (mut app, id) = shown(&[]);
+    app.windows.get_mut(&id).unwrap().window_size.width = 1024.0;
+    let names = |dir: &str| match dir {
+        "" => ["Q:\\", r"\\nas"],
+        _ => ["art", "music"],
+    };
+    for (dir, has_arrow) in [("", false), (r"\\nas", true), (r"Q:\pics", true)] {
+        let (mut panel, _) = Panel::open(dir.into(), None, false);
+        let entries = names(dir).map(|name| Entry::new(name.into(), false));
+        panel.listed(Path::new(dir), Ok(entries.into()));
+        let win = app.windows.get_mut(&id).unwrap();
+        win.folder_panel.open = Some(Box::new(panel));
+        for row in 0..2 {
+            // Where the arrow of a folder is, and the middle of the row.
+            let [end, middle] = [730.0, 512.0].map(|x| click_at(&app, id, x, row_y(row)));
+            let looks_inside = matches!(end[..], [Message::LookInside(sent)] if sent == row);
+            let opens = matches!(end[..], [Message::OpenRow(sent)] if sent == row);
+            assert_eq!(
+                (looks_inside, opens),
+                (has_arrow, !has_arrow),
+                "{dir:?}: {end:?}"
+            );
+            assert!(matches!(middle[..], [Message::OpenRow(sent)] if sent == row));
+        }
+    }
+}
+
 #[test]
 fn a_path_that_is_too_long_loses_its_top_folders() {
     let dir = absolute(Path::new("/pictures/trips/iceland")).unwrap();
     let names = |width| {
         let (parents, name) = view::crumbs(&dir, width);
-        let mut names: Vec<_> = parents.into_iter().map(display_name).collect();
+        let mut names: Vec<_> = parents.iter().map(|dir| display_name(dir)).collect();
         names.push(name);
         names
     };

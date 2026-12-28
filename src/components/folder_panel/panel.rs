@@ -8,10 +8,9 @@ use std::sync::Arc;
 use iced::Task;
 use iced::task::Handle;
 use iced::time::Instant;
-use tokio::sync::Semaphore;
 
-use super::Message;
-use super::reader::{self, Entry};
+use super::reader::{self, Entry, Scope};
+use super::{Message, places};
 use crate::paths::same_path;
 
 pub(super) const ROW_HEIGHT: f32 = 34.0;
@@ -57,8 +56,7 @@ pub(super) struct Panel {
     /// The listings looked through on the way down, so going back up is
     /// instant. Each is the parent of the next.
     above: Vec<(PathBuf, Arc<[Entry]>)>,
-    turn: Arc<Semaphore>,
-    show_hidden: bool,
+    scope: Scope,
 }
 
 impl Panel {
@@ -68,8 +66,12 @@ impl Panel {
         target: Option<OsString>,
         show_hidden: bool,
     ) -> (Self, Task<Message>) {
-        let turn = Arc::new(Semaphore::new(1));
-        let (task, listing) = start_read(&dir, &turn, show_hidden);
+        let scope = Scope {
+            show_hidden,
+            #[cfg(windows)]
+            server: places::server_of(&dir),
+        };
+        let (task, listing) = start_read(&dir, &scope);
         let panel = Self {
             dir,
             listing,
@@ -80,8 +82,7 @@ impl Panel {
             last_rows: 0,
             target,
             above: Vec::new(),
-            turn,
-            show_hidden,
+            scope,
         };
         (panel, task)
     }
@@ -137,22 +138,22 @@ impl Panel {
         self.go(inside, None)
     }
 
-    /// Show the parent folder, with this one selected.
+    /// Show the level above, with this folder selected.
     pub fn go_up(&mut self) -> Task<Message> {
-        match self.dir.parent().map(Path::to_path_buf) {
+        match places::parent(&self.dir) {
             Some(parent) => self.go_up_to(parent),
             None => Task::none(),
         }
     }
 
-    /// Show `dir`, a folder above this one, with the folder that leads back
-    /// down selected.
+    /// Show `dir`, a level above this one, with the entry that leads back down
+    /// selected.
     pub fn go_up_to(&mut self, dir: PathBuf) -> Task<Message> {
-        let below = self.dir.strip_prefix(&dir).ok();
-        let Some(left) = below.and_then(|below| below.iter().next()) else {
+        let mut levels = places::ancestors(&self.dir);
+        let Some(left) = levels.find(|level| places::parent(level).as_ref() == Some(&dir)) else {
             return Task::none();
         };
-        let left = left.to_owned();
+        let left = places::entry_name(&left);
         let Some(index) = self.above.iter().position(|(above, _)| *above == dir) else {
             self.above.clear();
             return self.go(dir, Some(left));
@@ -167,7 +168,7 @@ impl Panel {
     }
 
     fn go(&mut self, dir: PathBuf, target: Option<OsString>) -> Task<Message> {
-        let (task, listing) = start_read(&dir, &self.turn, self.show_hidden);
+        let (task, listing) = start_read(&dir, &self.scope);
         self.dir = dir;
         self.listing = listing;
         self.target = target;
@@ -223,10 +224,10 @@ impl Panel {
     }
 }
 
-fn start_read(dir: &Path, turn: &Arc<Semaphore>, show_hidden: bool) -> (Task<Message>, Listing) {
-    let list =
-        move |dir: &Path, wanted: &dyn Fn() -> bool| reader::list_folder(dir, show_hidden, wanted);
-    let (task, read) = reader::read(dir.to_path_buf(), turn.clone(), list);
+fn start_read(dir: &Path, scope: &Scope) -> (Task<Message>, Listing) {
+    let scope = scope.clone();
+    let list = move |dir: &Path, wanted: &dyn Fn() -> bool| reader::list(dir, &scope, wanted);
+    let (task, read) = reader::read(dir.to_path_buf(), reader::turn(dir), list);
     let since = Instant::now();
     (task, Listing::Reading { since, _read: read })
 }
@@ -367,13 +368,50 @@ mod tests {
         assert_eq!(selected(&panel), Some("a"));
     }
 
+    #[cfg(not(windows))]
     #[test]
-    fn nothing_is_above_a_root() {
-        let root = if cfg!(windows) { "C:\\" } else { "/" };
-        let mut panel = panel(root, &["a"]);
+    fn nothing_is_above_the_root() {
+        let mut panel = panel("/", &["a"]);
         let _ = panel.go_up();
-        assert_eq!(panel.dir, Path::new(root));
+        assert_eq!(panel.dir, Path::new("/"));
         assert_eq!(shown(&panel), ["a"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn going_up_ends_at_the_drives() {
+        let drives = ["C:\\", "D:\\", r"\\nas"];
+        for (dir, above) in [
+            (r"D:\", vec![("", "D:\\")]),
+            (r"\\NAS\art", vec![(r"\\NAS", "art"), ("", r"\\nas")]),
+        ] {
+            let mut panel = panel(dir, &["a"]);
+            for (above, left) in above {
+                let _ = panel.go_up();
+                assert_eq!(panel.dir, Path::new(above));
+                let names: &[&str] = if above.is_empty() { &drives } else { &["art"] };
+                panel.listed(Path::new(above), Ok(listing(names)));
+                assert_eq!(selected(&panel), Some(left));
+            }
+            let _ = panel.go_up();
+            assert_eq!(shown(&panel), drives);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_server_that_failed_can_be_left_and_picked_again() {
+        let server = Path::new(r"\\nas");
+        let mut panel = panel("", &["C:\\", r"\\nas"]);
+        for _ in 0..2 {
+            let _ = panel.look_into(1);
+            assert_eq!(panel.dir, server);
+            assert!(matches!(panel.listing, Listing::Reading { .. }));
+            panel.listed(server, Err("asleep".into()));
+            assert!(matches!(panel.listing, Listing::Failed(_)));
+            let _ = panel.go_up();
+            assert_eq!(selected(&panel), Some(r"\\nas"));
+        }
     }
 
     #[test]

@@ -1,16 +1,17 @@
 //! Reads one folder for the panel, off the UI thread.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use iced::Task;
 use iced::task::Handle;
 use tokio::sync::Semaphore;
 
-use super::Message;
+use super::{Message, places};
 use crate::media::archive;
 use crate::nav::{name_key, name_key_cmp};
 
@@ -36,6 +37,43 @@ impl Entry {
     pub(super) fn matches(&self, words: &[&str]) -> bool {
         words.iter().all(|word| self.lowercase.contains(word))
     }
+}
+
+/// What a panel lists besides the folders and archives anyone would see.
+#[derive(Debug, Clone)]
+pub(super) struct Scope {
+    pub show_hidden: bool,
+    /// The server the open folder is on. It is listed even if Windows doesn't
+    /// report it.
+    #[cfg(windows)]
+    pub server: Option<PathBuf>,
+}
+
+/// Whose turn it is to read from the drive or server that holds `dir`. One that
+/// hangs holds up only itself, and picking it again waits for the first read
+/// instead of taking up another thread.
+///
+/// Any folder can be a network mount on other systems, so there each folder has
+/// its own.
+pub(super) fn turn(dir: &Path) -> Arc<Semaphore> {
+    static TURNS: LazyLock<Mutex<HashMap<OsString, Weak<Semaphore>>>> =
+        LazyLock::new(Mutex::default);
+
+    let place = if cfg!(windows) {
+        let levels = places::ancestors(dir).take_while(|level| !places::is_drives(level));
+        let place = levels.last().unwrap_or_default();
+        place.as_os_str().to_ascii_lowercase()
+    } else {
+        dir.into()
+    };
+    let mut turns = TURNS.lock().unwrap();
+    turns.retain(|_, turn| turn.strong_count() > 0);
+    if let Some(turn) = turns.get(&place).and_then(Weak::upgrade) {
+        return turn;
+    }
+    let turn = Arc::new(Semaphore::new(1));
+    turns.insert(place, Arc::downgrade(&turn));
+    turn
 }
 
 /// Read `dir` with `list` once the read holding `turn` is over. Dropping the
@@ -68,13 +106,54 @@ pub(super) fn read(
     (task, handle.abort_on_drop())
 }
 
-/// The subfolders of `dir` and then its archives, each in the order of the
-/// platform's file manager.
-pub(super) fn list_folder(
-    dir: &Path,
-    show_hidden: bool,
-    wanted: &dyn Fn() -> bool,
-) -> io::Result<Vec<Entry>> {
+/// What is in `dir`, which can also be a server or the list of drives.
+pub(super) fn list(dir: &Path, scope: &Scope, wanted: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
+    #[cfg(windows)]
+    {
+        use crate::platform::network;
+
+        if places::is_drives(dir) {
+            // Without a network there are still drives.
+            let connections = network::connections().unwrap_or_default();
+            let open = scope.server.as_deref();
+            return Ok(drive_entries(network::drive_letters(), &connections, open));
+        }
+        if let Some(server) = places::server(dir) {
+            let shares = network::disk_shares(server)?;
+            return Ok(share_entries(shares, scope.show_hidden));
+        }
+    }
+    list_folder(dir, scope.show_hidden, wanted)
+}
+
+/// The drives whose bit is set in `letters`, and then the servers of
+/// `connections` and of the `open` folder. Goes by the names alone, since a drive or server
+/// that is asleep would take long to answer.
+#[cfg(windows)]
+fn drive_entries(letters: u32, connections: &[String], open: Option<&Path>) -> Vec<Entry> {
+    let used = ('A'..='Z').enumerate();
+    let used = used.filter(|(bit, _)| letters & (1 << bit) != 0);
+    let drives = used.map(|(_, letter)| Entry::new(format!("{letter}:\\").into(), false));
+    let mut servers: Vec<Entry> = Vec::new();
+    let connected = connections.iter().map(Path::new).chain(open);
+    for server in connected.filter_map(places::server_of) {
+        if !servers.iter().any(|s| super::same_path(&s.name, &server)) {
+            servers.push(Entry::new(server.into(), false));
+        }
+    }
+    drives.chain(in_order(servers)).collect()
+}
+
+/// A share is hidden when its name ends with `$`, like the administrative `C$`.
+#[cfg(windows)]
+fn share_entries(shares: Vec<String>, show_hidden: bool) -> Vec<Entry> {
+    let shares = shares.into_iter();
+    let shown = shares.filter(|name| show_hidden || !name.ends_with('$'));
+    in_order(shown.map(|name| Entry::new(name.into(), false)).collect())
+}
+
+/// The subfolders of `dir` and then its archives.
+fn list_folder(dir: &Path, show_hidden: bool, wanted: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         if !wanted() {
@@ -96,13 +175,21 @@ pub(super) fn list_folder(
         let name = entry.file_name();
         let is_archive = kind.is_file() && archive::is_archive(Path::new(&name));
         if kind.is_dir() || is_archive {
-            found.push((is_archive, name_key(&name), Entry::new(name, is_archive)));
+            found.push(Entry::new(name, is_archive));
         }
     }
-    found.sort_by(|(a_archive, a, _), (b_archive, b, _)| {
-        a_archive.cmp(b_archive).then_with(|| name_key_cmp(a, b))
+    Ok(in_order(found))
+}
+
+/// Folders and then archives, each in the order of the platform's file manager.
+fn in_order(entries: Vec<Entry>) -> Vec<Entry> {
+    let entries = entries.into_iter();
+    let mut keyed: Vec<_> = entries.map(|e| (name_key(&e.name), e)).collect();
+    keyed.sort_by(|(a_key, a), (b_key, b)| {
+        let archives_last = a.is_archive.cmp(&b.is_archive);
+        archives_last.then_with(|| name_key_cmp(a_key, b_key))
     });
-    Ok(found.into_iter().map(|(_, _, entry)| entry).collect())
+    keyed.into_iter().map(|(_, entry)| entry).collect()
 }
 
 #[cfg(windows)]
@@ -240,6 +327,32 @@ mod tests {
         }
     }
 
+    /// Most of these drives don't exist, which looking at them would show.
+    #[cfg(windows)]
+    #[test]
+    fn drives_and_servers_are_listed_by_name_alone() {
+        let all = drive_entries((1 << 26) - 1, &[], None);
+        assert_eq!(all.len(), 26);
+        assert_eq!(names(&all)[25], r"Z:\");
+
+        let connected = [r"\\nas\IPC$", r"\\NAS\music", r"\\attic\x"].map(String::from);
+        let open = |open: &str| names(&drive_entries(0b1100, &connected, Some(Path::new(open))));
+        assert_eq!(open(r"\\Nas"), [r"C:\", r"D:\", r"\\attic", r"\\nas"]);
+        let unreported = [r"C:\", r"D:\", r"\\attic", r"\\cellar", r"\\nas"];
+        assert_eq!(open(r"\\cellar"), unreported);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn administrative_shares_are_hidden() {
+        let shares = ["photos", "C$", "art"].map(String::from).to_vec();
+        assert_eq!(
+            names(&share_entries(shares.clone(), false)),
+            ["art", "photos"]
+        );
+        assert_eq!(share_entries(shares, true).len(), 3);
+    }
+
     #[test]
     fn a_name_matches_when_it_has_every_word() {
         let entry = Entry::new("Night Ferry 04.CBZ".into(), true);
@@ -346,5 +459,48 @@ mod tests {
         assert_eq!(drive.cancelled.load(Ordering::SeqCst), 1);
         drive.release.send(()).unwrap();
         assert!(wanted.await.unwrap().is_some());
+    }
+
+    #[test]
+    fn each_place_has_its_own_turn() {
+        let (place, same, others) = if cfg!(windows) {
+            let others = [r"\\turns-2", r"C:\", r"D:\", ""];
+            (r"\\turns\art\a", r"\\TURNS", others)
+        } else {
+            ("/mnt/a", "/mnt/a", ["/mnt/b", "/mnt", "/", "/home"])
+        };
+        let first = turn(Path::new(place));
+        assert!(Arc::ptr_eq(&first, &turn(Path::new(same))));
+        for other in others {
+            assert!(!Arc::ptr_eq(&first, &turn(Path::new(other))), "{other}");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hanging_server_holds_up_only_itself() {
+        let server = SlowDrive::new();
+        let pick = || {
+            let dir = r"\\hanging";
+            let (task, read) = server.read(dir, &turn(Path::new(dir)));
+            (tokio::spawn(result(task)), read)
+        };
+        let (left, left_read) = pick();
+        server.started.recv().unwrap();
+        drop(left_read);
+        assert!(left.await.unwrap().is_none());
+
+        // Picked again, it waits without a second thread.
+        let (again, _again_read) = pick();
+        let wait = Duration::from_millis(100);
+        assert!(server.started.recv_timeout(wait).is_err());
+
+        let elsewhere = PathBuf::from(r"Q:\pics");
+        let (other, _other_read) = read(elsewhere.clone(), turn(&elsewhere), |_, _| Ok(vec![]));
+        assert!(result(other).await.is_some());
+
+        for _ in 0..2 {
+            server.release.send(()).unwrap();
+        }
+        assert!(again.await.unwrap().is_some());
     }
 }

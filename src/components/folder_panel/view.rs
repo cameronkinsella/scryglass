@@ -1,6 +1,6 @@
 //! Draws the panel and the toolbar button that opens it.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use iced::border;
@@ -12,7 +12,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Padding, padding, window};
 
 use super::panel::{Listing, Panel, ROW_GAP, ROW_HEIGHT, ROW_STEP, rows_height};
-use super::{Container, Key, Message, display_name, is_enabled, shown_container};
+use super::{Container, Key, Message, display_name, is_enabled, places, shown_container};
 use crate::app::{Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
 use crate::components::{empty, toolbar};
 use crate::i18n::{fl, font};
@@ -141,23 +141,35 @@ fn header<'a>(panel: &Panel, width: f32) -> Element<'a, Message> {
     } else {
         String::new()
     };
-    let room = width - 2.0 - LEFT - RIGHT - GAP - text_width(&count, SMALL_SIZE);
-    let (parents, name) = crumbs(&panel.dir, room);
-    let top = parents.first().copied().unwrap_or(&panel.dir);
-    let crumb = |label: String, dir: &Path| -> Element<'a, Message> {
-        button(line(label))
-            .on_press(Message::GoUpTo(dir.to_path_buf()))
+    let crumb = |label: iced::widget::Text<'a>, dir: PathBuf| -> Element<'a, Message> {
+        button(label)
+            .on_press(Message::GoUpTo(dir))
             .padding([4.0, CRUMB_PADDING])
             .style(theme::icon_button)
             .into()
     };
-    let left_out = top
-        .parent()
-        .map(|hidden| crumb(ELLIPSIS.to_owned(), hidden));
+    // Only Windows has a level above its drives.
+    let drives = cfg!(windows).then(|| {
+        let icon = icons::hdd().size(SMALL_SIZE).width(SMALL_SIZE);
+        with_tip(crumb(icon, places::drives()), fl!("folder-panel-drives"))
+    });
+    let drives_width = if drives.is_some() {
+        SMALL_SIZE + 2.0 * CRUMB_PADDING + CHEVRON_WIDTH
+    } else {
+        0.0
+    };
+    let around = LEFT + RIGHT + GAP + drives_width;
+    let room = width - 2.0 - around - text_width(&count, SMALL_SIZE);
+    let (parents, name) = crumbs(&panel.dir, room);
+    let top = parents.first().unwrap_or(&panel.dir);
+    let left_out = places::parent(top)
+        .filter(|hidden| !places::is_drives(hidden))
+        .map(|hidden| crumb(line(ELLIPSIS.to_owned()), hidden));
     let parents = parents
         .into_iter()
-        .map(|parent| crumb(display_name(parent), parent));
-    let above = left_out.into_iter().chain(parents).flat_map(|crumb| {
+        .map(|parent| crumb(line(display_name(&parent)), parent));
+    let above = drives.into_iter().chain(left_out).chain(parents);
+    let above = above.flat_map(|crumb| {
         let chevron = icons::chevron_right()
             .size(CHEVRON_WIDTH)
             .width(CHEVRON_WIDTH)
@@ -186,8 +198,9 @@ fn line<'a>(content: String) -> iced::widget::Text<'a> {
 }
 
 /// The folders above `dir` and its name, without the topmost ones if they
-/// don't fit in `width`. An ellipsis takes their place.
-pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<&Path>, String) {
+/// don't fit in `width`. An ellipsis takes their place. The list of drives isn't
+/// among them, because its icon is always there.
+pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<PathBuf>, String) {
     let crumb = |label: &str| text_width(label, SMALL_SIZE) + 2.0 * CRUMB_PADDING;
     let parent_width = |parent: &Path| crumb(&display_name(parent)) + CHEVRON_WIDTH;
     let left_out = crumb(ELLIPSIS) + CHEVRON_WIDTH;
@@ -195,11 +208,13 @@ pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<&Path>, String) {
     let name_room = width - left_out - 2.0 * CRUMB_PADDING;
     let name = ellipsize(&display_name(dir), SMALL_SIZE, name_room);
     let mut room = width - crumb(&name);
-    let parents = || dir.ancestors().skip(1);
-    if parents().map(parent_width).sum::<f32>() > room {
+    let parents = places::ancestors(dir).skip(1);
+    let parents: Vec<_> = parents.filter(|dir| !places::is_drives(dir)).collect();
+    if parents.iter().map(|dir| parent_width(dir)).sum::<f32>() > room {
         room -= left_out;
     }
-    let mut fitting: Vec<&Path> = parents()
+    let mut fitting: Vec<_> = parents
+        .into_iter()
         .take_while(|parent| {
             room -= parent_width(parent);
             room >= 0.0
@@ -230,11 +245,27 @@ fn list<'a>(
     let list: Element<'a, Message> = match &panel.listing {
         Listing::Reading { since, .. } => {
             let height = rows_height(panel.last_rows.max(1)).min(max_height);
-            center(spinner_sized(*since, SPINNER_SIZE))
-                .height(height)
-                .into()
+            let server = places::server(&panel.dir);
+            let connecting = server.map(|server| {
+                text(fl!("folder-panel-connecting", server = server))
+                    .size(ROW_SIZE)
+                    .style(theme::secondary_text)
+            });
+            let progress = row![spinner_sized(*since, SPINNER_SIZE)]
+                .push(connecting)
+                .spacing(GAP)
+                .align_y(Alignment::Center);
+            center(progress).height(height).into()
         }
-        Listing::Failed(reason) => note(fl!("folder-panel-unreadable", reason = reason.as_str())),
+        Listing::Failed(reason) => {
+            let reason = reason.as_str();
+            note(match places::server(&panel.dir) {
+                Some(server) => {
+                    fl!("folder-panel-unreachable", server = server, reason = reason)
+                }
+                None => fl!("folder-panel-unreadable", reason = reason),
+            })
+        }
         Listing::Ready(entries) if entries.is_empty() => note(fl!("folder-panel-empty")),
         Listing::Ready(_) if panel.rows.is_empty() => note(fl!("folder-panel-no-matches")),
         Listing::Ready(_) => {
@@ -295,8 +326,11 @@ fn entry_row<'a>(
     let tag_width = tag
         .as_ref()
         .map_or(0.0, |tag| text_width(tag, SMALL_SIZE) + GAP);
-    let room = width - AROUND - ICON_SIZE - GAP - tag_width - ARROW_WIDTH;
-    let name = ellipsize(&entry.name.to_string_lossy(), ROW_SIZE, room);
+    // Picking a drive or a server already looks inside.
+    let has_arrow = !entry.is_archive && !places::is_drives(&panel.dir);
+    let arrow_width = if has_arrow { ARROW_WIDTH } else { 0.0 };
+    let room = width - AROUND - ICON_SIZE - GAP - tag_width - arrow_width;
+    let name = ellipsize(&display_name(Path::new(&entry.name)), ROW_SIZE, room);
 
     let label = row![
         icon.size(ICON_SIZE),
@@ -310,7 +344,7 @@ fn entry_row<'a>(
     .align_y(Alignment::Center)
     .height(Length::Fill);
     // A folder's two buttons meet with square corners.
-    let corners = if entry.is_archive {
+    let corners = if !has_arrow {
         border::radius(RADIUS)
     } else {
         border::left(RADIUS)
@@ -321,7 +355,7 @@ fn entry_row<'a>(
         .width(Length::Fill)
         .height(ROW_HEIGHT)
         .style(theme::with_corners(theme::menu_tab, corners));
-    let look_inside = (!entry.is_archive).then(|| {
+    let look_inside = has_arrow.then(|| {
         button(center(icons::chevron_right().size(SMALL_SIZE)))
             .on_press(Message::LookInside(index))
             .padding(0)
@@ -367,6 +401,16 @@ fn keys<'a>(width: f32) -> Element<'a, Message> {
         .into()
 }
 
+fn with_tip<'a, M: 'a>(content: impl Into<Element<'a, M>>, tip: String) -> Element<'a, M> {
+    let tip = text(tip).size(SMALL_SIZE);
+    tooltip(content, tip, tooltip::Position::Bottom)
+        .delay(TIP_DELAY)
+        .gap(4)
+        .padding(6)
+        .style(theme::panel)
+        .into()
+}
+
 /// The toolbar with a button at its right end that names the open folder or
 /// archive and opens the panel.
 pub(crate) fn beside_menus<'a>(
@@ -404,12 +448,7 @@ pub(crate) fn beside_menus<'a>(
         } else {
             theme::menu_tab
         });
-    let tip = text(fl!("folder-panel-tip")).size(SMALL_SIZE);
-    let button = tooltip(button, tip, tooltip::Position::Bottom)
-        .delay(TIP_DELAY)
-        .gap(4)
-        .padding(6)
-        .style(theme::panel);
+    let button = with_tip(button, fl!("folder-panel-tip"));
     // Laid over the menus, whose height it must not add to.
     let end = container(button)
         .align_right(Length::Fill)

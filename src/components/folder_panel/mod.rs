@@ -3,6 +3,7 @@
 
 mod keys;
 mod panel;
+mod places;
 mod reader;
 mod view;
 
@@ -18,6 +19,7 @@ use crate::app::state::Viewer;
 use crate::app::update::open;
 use crate::app::{Message as AppMessage, OpenMessage, Shared, Window};
 use crate::app::{ToolbarMessage, ViewerMessage};
+use crate::i18n::fl;
 use crate::media::pipeline::Source;
 use crate::paths::{absolute, same_path};
 
@@ -36,7 +38,7 @@ pub enum Message {
     Key(Key),
     OpenRow(usize),
     LookInside(usize),
-    /// A folder in the path was clicked.
+    /// A folder in the path was clicked, or the drives at its start.
     GoUpTo(PathBuf),
     Scrolled(f32),
 }
@@ -127,12 +129,16 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             _ => Task::none(),
         };
     };
+    let lists_drives = places::is_drives(&panel.dir);
     let task = match message {
         Message::Show => return Task::none(),
         Message::Toggle | Message::Key(Key::Close) => {
             win.folder_panel.open = None;
             return Task::none();
         }
+        // A drive or a server isn't opened itself.
+        Message::Key(Key::Open) if lists_drives => panel.look_into(panel.selected),
+        Message::OpenRow(row) if lists_drives => panel.look_into(row),
         Message::Key(Key::Open) => {
             let row = panel.selected;
             return open_row(win, shared, row);
@@ -253,13 +259,16 @@ fn shown_container(viewer: &Viewer) -> Option<Container> {
     }
 }
 
-/// How a folder or archive is called on screen. A root has no name, and shows
-/// as `/`, or as `C:` on Windows.
+/// How a place is called on screen. A root shows as `/`, or as `C:` on Windows.
 fn display_name(path: &Path) -> String {
+    if places::is_drives(path) {
+        return fl!("folder-panel-drives");
+    }
     if let Some(name) = path.file_name() {
         return name.to_string_lossy().into_owned();
     }
-    let root = path.to_string_lossy();
+    let root = places::entry_name(path);
+    let root = root.to_string_lossy();
     root.strip_suffix('\\').unwrap_or(&root).to_owned()
 }
 

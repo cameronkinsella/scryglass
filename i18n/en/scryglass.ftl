@@ -56,6 +56,11 @@ folder-panel-open-now = open now
 folder-panel-no-matches = No matches
 folder-panel-empty = No folders or archives in here
 folder-panel-unreadable = Couldn't read this folder: { $reason }
+# The list of all drives and network servers, above the drives themselves.
+folder-panel-drives = Drives
+# Beside a spinner, while a network server is asked for its shares.
+folder-panel-connecting = Connecting to { $server }…
+folder-panel-unreachable = Couldn't connect to { $server }: { $reason }
 # Keys and what they do, along the bottom of the panel. They share one line.
 folder-panel-key-select = ↑ ↓ select
 folder-panel-key-inside = → look inside
