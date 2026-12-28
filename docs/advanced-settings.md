@@ -208,16 +208,20 @@ something.
 | `enabled` | bool | `false` | Offer the panel. When off, its shortcut and toolbar button are gone and it uses no resources. |
 | `show_hidden` | bool | `false` | Also list what is hidden: on Windows, entries with the hidden attribute and shares whose name ends with `$`, elsewhere names that start with a dot. Applies the next time the panel opens. |
 
-`Up` and `Down` select, `Right` looks inside a folder, `Left` goes up, and
+`Up`, `Down`, `Page Up` and `Page Down` select, `Right` looks inside a folder, `Left` goes up, and
 `Enter` opens the selected folder or archive. A click on a folder in the path
-above the list goes up to it. Typing filters the list by name,
-and several words can match in any order. When an archive is open, `Left` and
-then `Enter` go back to the image you came from.
+above the list goes up to it. `Open` at the end of the path, or `Ctrl+Enter`
+(`Cmd+Enter` on macOS), opens the listed folder itself. So does `Enter` while
+nothing in the list is highlighted. `Open` is greyed out where that isn't possible,
+for example in a folder without images or videos, and its tooltip says why.
+Typing filters the list by name, and several words can match in any order. When
+an archive is open, `Left` and then `Enter` go back to the image you came from.
 
 On Windows, the drive icon at the start of the path lists the drives and the
 network servers Windows is connected to. `Left` at the top of a drive goes there
 too. Picking a drive or a server there looks inside it. Other servers on the
-network aren't searched for.
+network aren't searched for. If a server needs a login, open it in Explorer once
+to sign in.
 
 ### Startup (`[advanced.startup]`)
 

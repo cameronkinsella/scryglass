@@ -12,7 +12,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Length, Padding, padding, window};
 
 use super::panel::{Listing, Panel, ROW_GAP, ROW_HEIGHT, ROW_STEP, rows_height};
-use super::{Container, Key, Message, display_name, is_enabled, places, shown_container};
+use super::{Container, Key, Message, display_name, is_enabled, open_container, places};
 use crate::app::{Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
 use crate::components::{empty, toolbar};
 use crate::i18n::{fl, font};
@@ -41,6 +41,8 @@ const ELLIPSIS: &str = "…";
 /// At each side of a folder in the path.
 const CRUMB_PADDING: f32 = 6.0;
 const CHEVRON_WIDTH: f32 = 10.0;
+/// At each side of the label on the button that opens the listed folder.
+const OPEN_PADDING: f32 = 8.0;
 
 const SPINNER_SIZE: f32 = 18.0;
 
@@ -71,12 +73,13 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
     let Some(panel) = win.folder_panel.open.as_deref() else {
         return empty();
     };
-    let shown = win.viewer().and_then(shown_container);
+    let shown = win.viewer().and_then(open_container);
     let width = WIDTH.min(win.window_size.width - 2.0 * SIDE_MARGIN);
+    let header = header(panel, shown.as_ref(), width);
     let list = list(panel, win.id, shown, width, list_height(win, shared));
     let content = column![
         filter(&panel.filter),
-        header(panel, width),
+        header,
         list,
         rule::horizontal(1),
         keys(width - 2.0 - 2.0 * KEYS_PADDING),
@@ -122,25 +125,34 @@ fn filter<'a>(filter: &str) -> Element<'a, Message> {
         .into()
 }
 
-/// Where the listed folder is, and how much of it is listed.
-fn header<'a>(panel: &Panel, width: f32) -> Element<'a, Message> {
+/// Where the listed folder is, how much of it the filter leaves, and a button
+/// that opens it in place of what is `shown`.
+fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'a, Message> {
     /// Lines the path up with the rows below it.
     const LEFT: f32 = 14.0 - CRUMB_PADDING;
     const RIGHT: f32 = 14.0;
 
-    let total = panel.entries().len();
-    let count = if !panel.filter.trim().is_empty() {
-        let shown = panel.rows.len().to_string();
+    let count = panel.is_filtered().then(|| {
         fl!(
             "folder-panel-count",
-            shown = shown,
-            total = total.to_string()
+            shown = panel.rows.len().to_string(),
+            total = panel.entries().len().to_string()
         )
-    } else if total > ROWS {
-        total.to_string()
-    } else {
-        String::new()
-    };
+    });
+    let count_width = |count| GAP + text_width(count, SMALL_SIZE);
+    let count_width = count.as_deref().map_or(0.0, count_width);
+
+    let label = fl!("folder-panel-open");
+    let open_width = GAP + text_width(&label, SMALL_SIZE) + 2.0 * OPEN_PADDING;
+    let openable = panel.openable(shown);
+    let press = openable.is_ok().then_some(Message::Key(Key::OpenListed));
+    let open = button(line(label))
+        .on_press_maybe(press)
+        .padding([4.0, OPEN_PADDING])
+        .style(button::secondary);
+    let tip = openable.err();
+    let open = with_tip(open, tip.unwrap_or_else(|| fl!("folder-panel-open-tip")));
+
     let crumb = |label: iced::widget::Text<'a>, dir: PathBuf| -> Element<'a, Message> {
         button(label)
             .on_press(Message::GoUpTo(dir))
@@ -158,8 +170,7 @@ fn header<'a>(panel: &Panel, width: f32) -> Element<'a, Message> {
     } else {
         0.0
     };
-    let around = LEFT + RIGHT + GAP + drives_width;
-    let room = width - 2.0 - around - text_width(&count, SMALL_SIZE);
+    let room = width - 2.0 - LEFT - RIGHT - drives_width - count_width - open_width;
     let (parents, name) = crumbs(&panel.dir, room);
     let top = parents.first().unwrap_or(&panel.dir);
     let left_out = places::parent(top)
@@ -180,7 +191,9 @@ fn header<'a>(panel: &Panel, width: f32) -> Element<'a, Message> {
         .push(container(line(name)).padding([0.0, CRUMB_PADDING]))
         .width(Length::Fill)
         .align_y(Alignment::Center);
-    row![path, line(count).style(theme::secondary_text)]
+    row![path]
+        .push(count.map(|count| line(count).style(theme::secondary_text)))
+        .push(open)
         .spacing(GAP)
         .padding(Padding {
             top: 0.0,
@@ -266,7 +279,7 @@ fn list<'a>(
                 None => fl!("folder-panel-unreadable", reason = reason),
             })
         }
-        Listing::Ready(entries) if entries.is_empty() => note(fl!("folder-panel-empty")),
+        Listing::Ready(contents) if contents.entries.is_empty() => note(fl!("folder-panel-empty")),
         Listing::Ready(_) if panel.rows.is_empty() => note(fl!("folder-panel-no-matches")),
         Listing::Ready(_) => {
             let visible = panel.visible_rows(max_height);
@@ -367,7 +380,7 @@ fn entry_row<'a>(
             ))
     });
     let row = row![open].push(look_inside);
-    let row = container(row).style(theme::list_row(index == panel.selected));
+    let row = container(row).style(theme::list_row(panel.selected == Some(index)));
     Some(row.into())
 }
 
@@ -421,7 +434,7 @@ pub(crate) fn beside_menus<'a>(
     if !is_enabled(shared) || !shared.config.standard.chrome.folder_button {
         return menus;
     }
-    let Some(shown) = win.viewer().and_then(shown_container) else {
+    let Some(shown) = win.viewer().and_then(open_container) else {
         return menus;
     };
     let room = win.window_size.width - toolbar::menus_width() - GAP - BUTTON_EXTRA;
@@ -473,7 +486,7 @@ mod tests {
             draw_at(list, Instant::now()).0 != RedrawRequest::Wait
         };
         assert!(spins(&panel));
-        panel.listed(Path::new("pics"), Ok([].into()));
+        panel.listed(Path::new("pics"), Ok(Default::default()));
         assert!(!spins(&panel));
     }
 }

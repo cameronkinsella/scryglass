@@ -51,6 +51,15 @@ favorites-tip = Favorites (Shift+S)
 folder-panel-tip = Browse folders (B)
 folder-panel-filter = Type to filter
 folder-panel-count = { $shown } of { $total }
+# The button at the end of the path, for the folder being listed.
+folder-panel-open = Open
+folder-panel-open-tip = Open this folder (Ctrl+Enter)
+# Why the button is greyed out.
+folder-panel-open-empty = No images or videos in this folder
+folder-panel-open-already = This folder is already open
+folder-panel-open-loading = This folder is still loading
+# For the list of drives, a server, or a folder that couldn't be read.
+folder-panel-open-never = This can't be opened
 # Marks the folder or archive that is on screen.
 folder-panel-open-now = open now
 folder-panel-no-matches = No matches

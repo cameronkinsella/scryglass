@@ -4,7 +4,7 @@
 use iced::advanced::widget::{Operation, Tree, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, renderer, text};
 use iced::keyboard::key::Named;
-use iced::keyboard::{self, Key as Pressed};
+use iced::keyboard::{self, Key as Pressed, Modifiers};
 use iced::widget::{TextInput, text_input};
 use iced::{Element, Event, Length, Rectangle, Renderer, Size, Theme};
 
@@ -35,6 +35,8 @@ fn list_key(key: &Pressed) -> Option<Key> {
     Some(match key {
         Named::ArrowUp => Key::Up,
         Named::ArrowDown => Key::Down,
+        Named::PageUp => Key::PageUp,
+        Named::PageDown => Key::PageDown,
         Named::ArrowRight => Key::LookInside,
         Named::ArrowLeft => Key::GoUp,
         Named::Enter => Key::Open,
@@ -100,10 +102,15 @@ impl Widget<Message, Theme, Renderer> for KeepKeyboard<'_> {
                 shell.capture_event();
                 return;
             }
-            if modifiers.is_empty()
-                && let Some(key) = list_key(key)
-            {
-                if !repeat || matches!(key, Key::Up | Key::Down) {
+            let key = if modifiers.is_empty() {
+                list_key(key)
+            } else {
+                let opens = *modifiers == Modifiers::COMMAND && *key == Named::Enter.into();
+                opens.then_some(Key::OpenListed)
+            };
+            if let Some(key) = key {
+                let moves = matches!(key, Key::Up | Key::Down | Key::PageUp | Key::PageDown);
+                if !repeat || moves {
                     shell.publish(Message::Key(key));
                 }
                 shell.capture_event();
@@ -169,7 +176,6 @@ impl Widget<Message, Theme, Renderer> for KeepKeyboard<'_> {
 
 #[cfg(test)]
 mod tests {
-    use iced::keyboard::Modifiers;
     use iced::widget::{button, column, text_input};
     use iced_test::{Simulator, simulator};
 
@@ -238,6 +244,8 @@ mod tests {
         let keys = [
             (Named::ArrowUp, Key::Up),
             (Named::ArrowDown, Key::Down),
+            (Named::PageUp, Key::PageUp),
+            (Named::PageDown, Key::PageDown),
             (Named::ArrowRight, Key::LookInside),
             (Named::ArrowLeft, Key::GoUp),
             (Named::Enter, Key::Open),
@@ -253,9 +261,14 @@ mod tests {
     }
 
     #[test]
-    fn holding_a_key_only_repeats_up_and_down() {
+    fn holding_a_key_repeats_only_what_moves_the_selection() {
         let mut ui = ui();
-        for key in [Named::ArrowDown, Named::ArrowRight, Named::Enter] {
+        for key in [
+            Named::ArrowDown,
+            Named::PageDown,
+            Named::ArrowRight,
+            Named::Enter,
+        ] {
             ui.simulate([
                 named(key),
                 press(Pressed::Named(key), Modifiers::empty(), true),
@@ -267,6 +280,7 @@ mod tests {
             messages.iter().filter(is_wanted).count()
         };
         assert_eq!(count(Key::Down), 2);
+        assert_eq!(count(Key::PageDown), 2);
         assert_eq!(count(Key::LookInside), 1);
         assert_eq!(count(Key::Open), 1);
     }
@@ -291,6 +305,18 @@ mod tests {
         )]);
         assert_eq!(status, [iced::event::Status::Captured]);
         assert!(sent(ui).is_empty());
+    }
+
+    #[test]
+    fn enter_with_the_command_key_opens_the_listed_folder() {
+        let enter = |modifiers| {
+            let mut ui = ui();
+            ui.simulate([press(Pressed::Named(Named::Enter), modifiers, false)]);
+            sent(ui)
+        };
+        let opened = enter(Modifiers::COMMAND);
+        assert!(matches!(opened[..], [Message::Key(Key::OpenListed)]));
+        assert!(enter(Modifiers::COMMAND | Modifiers::SHIFT).is_empty());
     }
 
     #[test]

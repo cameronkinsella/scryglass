@@ -7,6 +7,8 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf, Prefix};
 
+use crate::paths::same_path;
+
 /// The list of drives and servers.
 pub(super) fn drives() -> PathBuf {
     PathBuf::new()
@@ -43,6 +45,12 @@ pub(super) fn parent(dir: &Path) -> Option<PathBuf> {
 /// `dir` and every level above it.
 pub(super) fn ancestors(dir: &Path) -> impl Iterator<Item = PathBuf> + use<> {
     std::iter::successors(Some(dir.to_path_buf()), |dir| parent(dir))
+}
+
+/// The entry of `dir` that leads down to `inside`.
+pub(super) fn entry_towards(dir: &Path, inside: &Path) -> Option<OsString> {
+    let leads_there = |level: &PathBuf| parent(level).is_some_and(|above| same_path(above, dir));
+    Some(entry_name(&ancestors(inside).find(leads_there)?))
 }
 
 /// The server that `dir` is on.

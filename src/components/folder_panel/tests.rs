@@ -2,6 +2,8 @@ use iced::widget::text;
 use iced::window;
 use iced_test::simulator;
 
+use super::panel::rows_height;
+use super::reader::Entry;
 use super::*;
 use crate::app::state::Session;
 use crate::app::test_support::{TestApp, empty_app, into_app, viewing_app};
@@ -102,7 +104,7 @@ fn panel(app: &TestApp) -> &Panel {
 }
 
 fn selected(app: &TestApp) -> PathBuf {
-    panel(app).path(panel(app).selected).unwrap()
+    panel(app).path(panel(app).selected.unwrap()).unwrap()
 }
 
 fn current(app: &TestApp) -> &Path {
@@ -116,6 +118,7 @@ async fn opens_on_the_folder_of_the_image() {
     send(&mut app, Message::Show).await;
     assert_eq!(panel(&app).dir, trips.path("alps"));
     assert!(panel(&app).rows.is_empty());
+    assert_eq!(panel(&app).selected, None);
     keys(&mut app, &[Key::GoUp]).await;
     assert_eq!(selected(&app), trips.path("alps"));
     assert_eq!(current(&app), trips.path("alps/1.png"));
@@ -138,7 +141,7 @@ async fn an_archive_leads_back_to_the_image_it_was_opened_from() {
     let trips = Trips::new();
     let mut app = trips.viewing("iceland/2.png");
     send(&mut app, Message::Show).await;
-    keys(&mut app, &[Key::Open]).await;
+    keys(&mut app, &[Key::Down, Key::Open]).await;
     assert!(!app.viewer().unwrap().is_fs());
 
     // On to a second archive, which keeps the way back.
@@ -161,7 +164,7 @@ async fn an_image_deleted_meanwhile_leads_back_to_its_folder() {
     let trips = Trips::new();
     let mut app = trips.viewing("iceland/2.png");
     send(&mut app, Message::Show).await;
-    keys(&mut app, &[Key::Open]).await;
+    keys(&mut app, &[Key::Down, Key::Open]).await;
     std::fs::remove_file(trips.path("iceland/2.png")).unwrap();
     send(&mut app, Message::Show).await;
     keys(&mut app, &[Key::GoUp, Key::Open]).await;
@@ -174,7 +177,9 @@ async fn a_folder_in_the_path_lists_it_and_keeps_the_image() {
     std::fs::create_dir_all(trips.path("alps/huts/west")).unwrap();
     let mut app = trips.viewing("alps/1.png");
     send(&mut app, Message::Show).await;
-    keys(&mut app, &[Key::LookInside, Key::LookInside]).await;
+    for _ in 0..2 {
+        keys(&mut app, &[Key::Down, Key::LookInside]).await;
+    }
     assert_eq!(panel(&app).dir, trips.path("alps/huts/west"));
     let above = trips.path("alps").parent().unwrap().to_owned();
     send(&mut app, Message::GoUpTo(above.clone())).await;
@@ -337,8 +342,7 @@ fn shown(names: &[&str]) -> (App, window::Id) {
     let mut app = enabled(viewing_app(&["/pics/iceland/a.png"], 0));
     let dir = absolute(Path::new("/pics")).unwrap();
     let (mut panel, _) = Panel::open(dir.clone(), None, false);
-    let entry = |name: &&str| Entry::new(name.into(), name.ends_with(".zip"));
-    panel.listed(&dir, Ok(names.iter().map(entry).collect()));
+    panel.listed(&dir, Ok(contents(names)));
     app.window.folder_panel.open = Some(Box::new(panel));
     into_app(app)
 }
@@ -404,7 +408,7 @@ async fn rows_keep_their_place_in_a_long_list() {
     let height = view::list_height(&app.windows[&id], &app.shared);
     for row in [0, 500, 999] {
         let panel = open_panel(&mut app, id);
-        panel.selected = row;
+        panel.selected = Some(row);
         panel.scroll = panel.scroll_to_selected(height);
         let top = row as f32 * 36.0 - panel.scroll;
         assert!(top >= 0.0 && top + 34.0 <= height, "{row}: {top}");
@@ -473,6 +477,321 @@ async fn every_folder_in_the_path_can_be_clicked_but_the_last() {
     assert_eq!(click(&display_name(root)).as_deref(), Some(root));
 }
 
+/// Three folders with the panel on the middle one, reached from an image in the
+/// first.
+async fn on_iceland(trips: &Trips) -> TestApp {
+    let mut app = trips.viewing("alps/1.png");
+    send(&mut app, Message::Show).await;
+    keys(
+        &mut app,
+        &[Key::GoUp, Key::Down, Key::Down, Key::LookInside],
+    )
+    .await;
+    assert_eq!(panel(&app).dir, trips.path("iceland"));
+    app
+}
+
+#[tokio::test]
+async fn the_listed_folder_opens_from_any_row() {
+    let trips = Trips::new();
+    for row in 0..2 {
+        let mut app = on_iceland(&trips).await;
+        keys(&mut app, &vec![Key::Down; row]).await;
+        assert_eq!(panel(&app).selected, row.checked_sub(1));
+        keys(&mut app, &[Key::OpenListed]).await;
+        assert_eq!(current(&app), trips.path("iceland/1.png"));
+        assert!(!app.window.folder_panel.is_open());
+    }
+}
+
+#[tokio::test]
+async fn opening_the_folder_around_an_archive_leads_back_to_its_image() {
+    let trips = Trips::new();
+    let mut app = trips.viewing("iceland/2.png");
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::Down, Key::Open]).await;
+    assert!(!app.viewer().unwrap().is_fs());
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::OpenListed]).await;
+    assert_eq!(current(&app), trips.path("iceland/2.png"));
+}
+
+#[tokio::test]
+async fn enter_opens_the_listed_folder_while_nothing_is_selected() {
+    let trips = Trips::new();
+    // One has archives to list, the other nothing at all.
+    for (from, to) in [("alps", "iceland"), ("iceland", "alps")] {
+        let mut app = trips.viewing(&format!("{from}/1.png"));
+        send(&mut app, Message::Show).await;
+        keys(&mut app, &[Key::GoUp]).await;
+        let rows = &panel(&app).rows;
+        let row = rows
+            .iter()
+            .position(|&row| panel(&app).path(row) == Some(trips.path(to)));
+        send(&mut app, Message::LookInside(row.unwrap())).await;
+        assert_eq!(panel(&app).dir, trips.path(to));
+        assert_eq!(panel(&app).selected, None);
+        keys(&mut app, &[Key::Open]).await;
+        assert_eq!(current(&app), trips.path(&format!("{to}/1.png")));
+    }
+}
+
+#[tokio::test]
+async fn enter_waits_until_the_folder_has_been_read() {
+    let mut app = enabled(viewing_app(&["/shown/a.png"], 0));
+    let dir = absolute(Path::new("/pics")).unwrap();
+    // Open stays enabled during the read, but there may be an entry to select.
+    put(&mut app, &dir, Some(one_folder(true)));
+    for message in [Message::LookInside(0), Message::Key(Key::Open)] {
+        let _ = update(&mut app.window, &mut app.shared, message);
+    }
+    assert_eq!(app.window.opening_since, None);
+    assert!(app.window.folder_panel.is_open());
+}
+
+#[tokio::test]
+async fn an_entered_folder_starts_at_the_top() {
+    let mut app = enabled(viewing_app(&["/pics/a.png"], 0));
+    let names: Vec<String> = (0..100).map(|row| format!("row {row}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let dir = absolute(Path::new("/pics")).unwrap();
+    put(&mut app, &dir, Some(Ok(contents(&names))));
+    let mut send = |message| {
+        let _ = update(&mut app.window, &mut app.shared, message);
+        panel(&app).scroll
+    };
+    send(Message::Scrolled(1500.0));
+    assert_eq!(send(Message::LookInside(45)), 0.0);
+    let inside = dir.join("row 45");
+    assert_eq!(send(Message::Listed(inside, Ok(contents(&names)))), 0.0);
+}
+
+#[tokio::test]
+async fn a_page_is_as_long_as_the_visible_list() {
+    let mut app = enabled(viewing_app(&["/pics/a.png"], 0));
+    let names: Vec<String> = (0..100).map(|row| format!("row {row}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let dir = absolute(Path::new("/pics")).unwrap();
+    put(&mut app, &dir, Some(Ok(contents(&names))));
+    let visible = view::list_height(&app.window, &app.shared);
+    let rows = (0..100).find(|&rows| rows_height(rows + 1) > visible);
+    keys(&mut app, &[Key::Down, Key::PageDown]).await;
+    assert_eq!(panel(&app).selected, rows);
+    assert_eq!(panel(&app).scroll, ROW_STEP);
+    keys(&mut app, &[Key::PageUp]).await;
+    assert_eq!(panel(&app).selected, Some(0));
+}
+
+#[tokio::test]
+async fn enter_does_nothing_when_the_filter_leaves_no_matches() {
+    let trips = Trips::new();
+    let mut app = on_iceland(&trips).await;
+    send(&mut app, Message::Filter("nothing".into())).await;
+    keys(&mut app, &[Key::Open]).await;
+    assert_eq!(panel(&app).dir, trips.path("iceland"));
+    assert_eq!(app.window.opening_since, None);
+    assert_eq!(current(&app), trips.path("alps/1.png"));
+}
+
+/// Put the panel on `dir`, with this `result` of reading it if there is one.
+fn put(app: &mut TestApp, dir: &Path, result: Option<Result<Arc<Contents>, String>>) {
+    let (mut panel, _) = Panel::open(dir.to_path_buf(), None, false);
+    if let Some(result) = result {
+        panel.listed(dir, result);
+    }
+    app.window.folder_panel.open = Some(Box::new(panel));
+}
+
+#[tokio::test]
+async fn what_cannot_be_opened_has_a_disabled_button_and_no_keys() {
+    let trips = Trips::new();
+    let mut app = trips.viewing("alps/1.png");
+    let [alps, empty] = ["alps", "empty"].map(|folder| trips.path(folder));
+    let never = "This can't be opened";
+    let already = "This folder is already open";
+    for (dir, result, reason) in [
+        (empty, Some(Ok(false)), "No images or videos in this folder"),
+        (alps.clone(), Some(Ok(true)), already),
+        (alps, None, already),
+        (places::drives(), Some(Ok(false)), never),
+        (places::drives(), None, never),
+        (r"\\nas".into(), Some(Ok(false)), never),
+        (trips.path("iceland"), Some(Err("denied".to_owned())), never),
+    ] {
+        let contents = |has_media| {
+            Arc::new(Contents {
+                entries: Vec::new(),
+                has_media,
+            })
+        };
+        put(&mut app, &dir, result.map(|result| result.map(contents)));
+        let shown = open_container(app.viewer().unwrap());
+        let openable = panel(&app).openable(shown.as_ref());
+        assert_eq!(openable, Err(reason.to_owned()), "{dir:?}");
+
+        let mut ui = simulator(view(&app.window, &app.shared));
+        ui.click("Open").unwrap();
+        let sent: Vec<_> = ui.into_messages().collect();
+        assert!(sent.is_empty(), "{dir:?}: {sent:?}");
+
+        keys(&mut app, &[Key::OpenListed, Key::Open]).await;
+        assert_eq!(panel(&app).dir, dir, "still open");
+        assert_eq!(app.window.opening_since, None, "{dir:?}");
+        assert!(app.window.toasts.is_empty(), "{dir:?}");
+    }
+}
+
+/// Whether Open can be clicked, and the reason in its tooltip if it can't.
+fn open_button(app: &TestApp) -> (bool, Option<String>) {
+    let mut ui = simulator(view(&app.window, &app.shared));
+    ui.click("Open").unwrap();
+    let can_click = ui.into_messages().count() > 0;
+    let shown = open_container(app.viewer().unwrap());
+    let reason = panel(app).openable(shown.as_ref()).err();
+    assert_eq!(can_click, reason.is_none());
+    (can_click, reason)
+}
+
+/// One folder called "a", in a folder with or without images.
+fn one_folder(has_media: bool) -> Result<Arc<Contents>, String> {
+    let entries = vec![Entry::new("a".into(), false)];
+    Ok(Arc::new(Contents { entries, has_media }))
+}
+
+#[tokio::test]
+async fn the_open_button_changes_at_most_once_on_the_way_into_a_folder() {
+    let mut app = enabled(viewing_app(&["/shown/a.png"], 0));
+    let dir = absolute(Path::new("/pics")).unwrap();
+    for (before, after) in [(false, false), (true, true), (false, true), (true, false)] {
+        put(&mut app, &dir, Some(one_folder(before)));
+        let mut seen = vec![open_button(&app).0];
+        for message in [
+            Message::LookInside(0),
+            Message::Filter("a".into()),
+            Message::Listed(dir.join("a"), one_folder(after)),
+        ] {
+            let _ = update(&mut app.window, &mut app.shared, message);
+            seen.push(open_button(&app).0);
+        }
+        assert_eq!(seen, [before, before, before, after]);
+    }
+}
+
+#[tokio::test]
+async fn during_a_read_the_key_does_what_the_button_shows() {
+    let dir = absolute(Path::new("/pics")).unwrap();
+    for can_open in [false, true] {
+        let mut app = enabled(viewing_app(&["/shown/a.png"], 0));
+        put(&mut app, &dir, Some(one_folder(can_open)));
+        for message in [Message::LookInside(0), Message::Key(Key::OpenListed)] {
+            let _ = update(&mut app.window, &mut app.shared, message);
+        }
+        assert_eq!(app.window.opening_since.is_some(), can_open);
+    }
+}
+
+#[tokio::test]
+async fn a_disabled_button_gives_no_reason_of_another_folder() {
+    let mut app = enabled(viewing_app(&["/pics/a/1.png"], 0));
+    let dir = absolute(Path::new("/pics")).unwrap();
+    let disabled = |reason: &str| (false, Some(reason.to_owned()));
+    let loading = disabled("This folder is still loading");
+    put(&mut app, &dir, Some(one_folder(true)));
+    assert_eq!(open_button(&app), (true, None));
+
+    let mut after = |message| {
+        let _ = update(&mut app.window, &mut app.shared, message);
+        open_button(&app)
+    };
+    // The open folder is known without reading it.
+    let already = disabled("This folder is already open");
+    assert_eq!(after(Message::LookInside(0)), already);
+    let inside = dir.join("a");
+    assert_eq!(
+        after(Message::Listed(inside.clone(), one_folder(true))),
+        already
+    );
+    assert_eq!(after(Message::LookInside(0)), loading);
+    let empty = disabled("No images or videos in this folder");
+    let inside = inside.join("a");
+    assert_eq!(after(Message::Listed(inside, one_folder(false))), empty);
+    assert_eq!(after(Message::LookInside(0)), loading);
+}
+
+#[tokio::test]
+async fn the_folder_around_an_archive_can_be_opened_once_it_has_been_read() {
+    let trips = Trips::new();
+    let mut app = trips.viewing("alps/1.png");
+    app.viewer_mut().unwrap().source = trips.archive("iceland/drone.zip");
+    let _ = update(&mut app.window, &mut app.shared, Message::Show);
+    assert!(!open_button(&app).0);
+    let listed = Message::Listed(trips.path("iceland"), one_folder(true));
+    let _ = update(&mut app.window, &mut app.shared, listed);
+    assert!(open_button(&app).0);
+}
+
+#[tokio::test]
+async fn the_open_button_opens_the_listed_folder() {
+    let (app, id) = shown(&["alps"]);
+    let mut ui = simulator(view(&app.windows[&id], &app.shared));
+    ui.click("Open").unwrap();
+    let sent: Vec<_> = ui.into_messages().collect();
+    let opens = matches!(
+        sent[..],
+        [AppMessage::FolderPanel(Message::Key(Key::OpenListed))]
+    );
+    assert!(opens, "{sent:?}");
+}
+
+#[tokio::test]
+async fn the_count_shows_only_while_filtering() {
+    let names: Vec<String> = (0..40).map(|row| format!("row {row}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (mut app, id) = shown(&names);
+    let found = |app: &App, text: &str| {
+        let mut ui = simulator(app_view(app, id));
+        ui.find(text).is_ok()
+    };
+    assert!(!found(&app, "40") && !found(&app, "40 of 40"));
+    open_panel(&mut app, id).set_filter("row 1".into());
+    assert!(found(&app, "13 of 40"));
+}
+
+#[test]
+fn the_path_makes_room_for_the_count_and_the_button() {
+    use crate::i18n::{LANGUAGES, set};
+    use iced_test::selector::Candidate;
+
+    let long = "a very long name ".repeat(12);
+    let dir = absolute(Path::new("/pictures")).unwrap().join(long.trim());
+    for language in LANGUAGES {
+        set(crate::config::LanguageChoice::Fixed(language));
+        let (mut app, id) = reading(&dir);
+        open_panel(&mut app, id).set_filter("x".into());
+        let mut ui = simulator(view(&app.windows[&id], &app.shared));
+        let mut end = 0.0;
+        for text in [None, Some(fl!("folder-panel-open"))] {
+            // The name is cut short to fit, so only its start is known.
+            let is_it = |content: &str| match &text {
+                Some(text) => content == text,
+                None => content.starts_with("a very"),
+            };
+            let found = ui.find(|candidate: Candidate<'_>| match candidate {
+                Candidate::Text {
+                    content, bounds, ..
+                } if is_it(content) => Some((content.to_owned(), bounds)),
+                _ => None,
+            });
+            let (content, bounds) = found.unwrap();
+            // Squeezed text would be narrower than what it says.
+            let full = crate::ui::text_width(&content, 13.0);
+            assert!(bounds.width > full - 2.5, "{}: {content}", language.tag);
+            assert!(bounds.x > end, "{}: {content}", language.tag);
+            end = bounds.x + bounds.width;
+        }
+    }
+}
+
 /// The window with the panel on `dir`, before it has been read.
 fn reading(dir: &Path) -> (App, window::Id) {
     let (mut app, id) = shown(&[]);
@@ -531,17 +850,32 @@ async fn the_drives_are_one_click_away() {
     assert!(places::is_drives(drives));
 }
 
+/// What a read of `names` gives, in a folder with images.
+fn contents(names: &[&str]) -> Arc<Contents> {
+    let entry = |name: &&str| Entry::new(name.into(), name.ends_with(".zip"));
+    Arc::new(Contents {
+        entries: names.iter().map(entry).collect(),
+        has_media: true,
+    })
+}
+
 #[cfg(windows)]
 #[tokio::test]
-async fn a_drive_is_looked_into_instead_of_opened() {
+async fn a_drive_and_a_server_are_looked_into_instead_of_opened() {
     let mut app = enabled(viewing_app(&["/pics/a.png"], 0));
-    for message in [Message::OpenRow(0), Message::Key(Key::Open)] {
-        let (mut panel, _) = Panel::open(places::drives(), None, false);
-        panel.listed(Path::new(""), Ok([Entry::new("Q:\\".into(), false)].into()));
-        app.window.folder_panel.open = Some(Box::new(panel));
-        let _ = update(&mut app.window, &mut app.shared, message);
-        assert_eq!(super::tests::panel(&app).dir, Path::new("Q:\\"));
-        assert_eq!(app.window.opening_since, None);
+    for (row, name) in ["Q:\\", r"\\nas"].into_iter().enumerate() {
+        for message in [
+            Message::OpenRow(row),
+            Message::Key(Key::Open),
+            Message::Key(Key::LookInside),
+        ] {
+            let listed = contents(&["Q:\\", r"\\nas"]);
+            put(&mut app, &places::drives(), Some(Ok(listed)));
+            app.window.folder_panel.open.as_mut().unwrap().selected = Some(row);
+            let _ = update(&mut app.window, &mut app.shared, message);
+            assert_eq!(panel(&app).dir, Path::new(name));
+            assert_eq!(app.window.opening_since, None);
+        }
     }
 }
 
@@ -556,8 +890,7 @@ async fn only_rows_in_the_drive_list_have_no_arrow() {
     };
     for (dir, has_arrow) in [("", false), (r"\\nas", true), (r"Q:\pics", true)] {
         let (mut panel, _) = Panel::open(dir.into(), None, false);
-        let entries = names(dir).map(|name| Entry::new(name.into(), false));
-        panel.listed(Path::new(dir), Ok(entries.into()));
+        panel.listed(Path::new(dir), Ok(contents(&names(dir))));
         let win = app.windows.get_mut(&id).unwrap();
         win.folder_panel.open = Some(Box::new(panel));
         for row in 0..2 {
@@ -673,4 +1006,83 @@ fn the_toolbar_button_does_not_make_the_toolbar_taller() {
         heights.push(ui.find("below").unwrap().bounds().y);
     }
     assert_eq!(heights[0], heights[1]);
+}
+
+#[tokio::test]
+async fn a_newer_choice_wins_over_the_way_back_to_an_image() {
+    let trips = Trips::new();
+    let mut app = trips.viewing("iceland/2.png");
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::Down, Key::Open]).await;
+    send(&mut app, Message::Show).await;
+    let back = update(
+        &mut app.window,
+        &mut app.shared,
+        Message::Key(Key::OpenListed),
+    );
+    keys(&mut app, &[Key::GoUp, Key::Up, Key::Up]).await;
+    assert_eq!(selected(&app), trips.path("alps"));
+    let newer = update(&mut app.window, &mut app.shared, Message::Key(Key::Open));
+    settle(&mut app, back).await;
+    settle(&mut app, newer).await;
+    assert_eq!(current(&app), trips.path("alps/1.png"));
+}
+
+#[tokio::test]
+async fn choosing_what_is_already_open_stops_an_open_in_progress() {
+    let trips = Trips::new();
+    let mut app = trips.viewing("alps/1.png");
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::GoUp, Key::Down, Key::Down]).await;
+    let other = update(&mut app.window, &mut app.shared, Message::Key(Key::Open));
+    keys(&mut app, &[Key::Up, Key::Up]).await;
+    assert_eq!(selected(&app), trips.path("alps"));
+    keys(&mut app, &[Key::Open]).await;
+    settle(&mut app, other).await;
+    assert_eq!(current(&app), trips.path("alps/1.png"));
+}
+
+#[tokio::test]
+async fn the_way_up_from_what_is_open_is_listed_even_if_hidden() {
+    let trips = Trips::new();
+    std::fs::create_dir_all(trips.path(".secret/inner")).unwrap();
+    std::fs::write(trips.path(".secret/inner/1.png"), []).unwrap();
+    std::fs::copy(
+        trips.path("iceland/drone.zip"),
+        trips.path("alps/.drone.zip"),
+    )
+    .unwrap();
+    hide(&trips.path(".secret"));
+    hide(&trips.path("alps/.drone.zip"));
+
+    let mut app = trips.viewing(".secret/inner/1.png");
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::GoUp, Key::GoUp]).await;
+    assert_eq!(selected(&app), trips.path(".secret"));
+    // Also when it is listed again on the way back from somewhere else.
+    keys(&mut app, &[Key::Up, Key::Up, Key::LookInside]).await;
+    let above = trips.path("alps").parent().unwrap().to_owned();
+    send(&mut app, Message::GoUpTo(above)).await;
+    let rows = 0..panel(&app).rows.len();
+    let mut rows = rows.map(|row| panel(&app).path(row).unwrap());
+    assert!(rows.any(|path| path == trips.path(".secret")));
+
+    let mut app = trips.viewing("alps/1.png");
+    app.viewer_mut().unwrap().source = trips.archive("alps/.drone.zip");
+    send(&mut app, Message::Show).await;
+    assert_eq!(selected(&app), trips.path("alps/.drone.zip"));
+}
+
+/// Hide a file or folder whose name starts with a dot.
+fn hide(path: &Path) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+        let path = windows::core::HSTRING::from(path);
+        // SAFETY: the path is terminated and lives through the call.
+        let hidden = unsafe { SetFileAttributesW(path.as_ptr(), FILE_ATTRIBUTE_HIDDEN) };
+        assert_ne!(hidden, 0, "{}", std::io::Error::last_os_error());
+    }
+    #[cfg(not(windows))]
+    let _ = path;
 }

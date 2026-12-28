@@ -1,7 +1,7 @@
 //! Reads one folder for the panel, off the UI thread.
 
 use std::collections::HashMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -12,8 +12,18 @@ use iced::task::Handle;
 use tokio::sync::Semaphore;
 
 use super::{Message, places};
+use crate::config::AppConfig;
 use crate::media::archive;
 use crate::nav::{name_key, name_key_cmp};
+use crate::paths::same_path;
+
+/// What a read found.
+#[derive(Debug, Default)]
+pub struct Contents {
+    pub entries: Vec<Entry>,
+    /// Opening the folder would show something, hidden files included.
+    pub has_media: bool,
+}
 
 /// A subfolder or an archive.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,10 +53,23 @@ impl Entry {
 #[derive(Debug, Clone)]
 pub(super) struct Scope {
     pub show_hidden: bool,
-    /// The server the open folder is on. It is listed even if Windows doesn't
-    /// report it.
-    #[cfg(windows)]
-    pub server: Option<PathBuf>,
+    /// The folder or archive the panel started from. What leads down to it is
+    /// listed even if it is hidden, or a server that Windows doesn't report.
+    pub start: PathBuf,
+}
+
+impl Scope {
+    /// Whether to list the hidden entries of `dir` with this name.
+    fn shows_hidden(&self, dir: &Path) -> impl Fn(&OsStr) -> bool + use<> {
+        let to_start = places::entry_towards(dir, &self.start);
+        let show_hidden = self.show_hidden;
+        move |name| {
+            show_hidden
+                || to_start
+                    .as_ref()
+                    .is_some_and(|entry| same_path(entry, name))
+        }
+    }
 }
 
 /// Whose turn it is to read from the drive or server that holds `dir`. One that
@@ -82,7 +105,7 @@ pub(super) fn turn(dir: &Path) -> Arc<Semaphore> {
 pub(super) fn read(
     dir: PathBuf,
     turn: Arc<Semaphore>,
-    list: impl FnOnce(&Path, &dyn Fn() -> bool) -> io::Result<Vec<Entry>> + Send + 'static,
+    list: impl FnOnce(&Path, &dyn Fn() -> bool) -> io::Result<Contents> + Send + 'static,
 ) -> (Task<Message>, Handle) {
     let wait = async move {
         let turn = turn.acquire_owned().await.map_err(|e| e.to_string());
@@ -96,7 +119,7 @@ pub(super) fn read(
             })
             .await
             .map_err(|e| e.to_string())
-            .and_then(|entries| entries.map(Arc::from).map_err(|e| e.to_string())),
+            .and_then(|contents| contents.map(Arc::new).map_err(|e| e.to_string())),
             Err(e) => Err(e),
         };
         drop(wanted);
@@ -107,37 +130,48 @@ pub(super) fn read(
 }
 
 /// What is in `dir`, which can also be a server or the list of drives.
-pub(super) fn list(dir: &Path, scope: &Scope, wanted: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
+pub(super) fn list(dir: &Path, scope: &Scope, wanted: &dyn Fn() -> bool) -> io::Result<Contents> {
     #[cfg(windows)]
     {
         use crate::platform::network;
 
+        let without_media = |entries| Contents {
+            entries,
+            has_media: false,
+        };
         if places::is_drives(dir) {
             // Without a network there are still drives.
             let connections = network::connections().unwrap_or_default();
-            let open = scope.server.as_deref();
-            return Ok(drive_entries(network::drive_letters(), &connections, open));
+            let letters = network::drive_letters();
+            return Ok(without_media(drive_entries(
+                letters,
+                &connections,
+                &scope.start,
+            )));
         }
         if let Some(server) = places::server(dir) {
             let shares = network::disk_shares(server)?;
-            return Ok(share_entries(shares, scope.show_hidden));
+            return Ok(without_media(share_entries(
+                shares,
+                scope.shows_hidden(dir),
+            )));
         }
     }
-    list_folder(dir, scope.show_hidden, wanted)
+    list_folder(dir, scope, wanted)
 }
 
 /// The drives whose bit is set in `letters`, and then the servers of
-/// `connections` and of the `open` folder. Goes by the names alone, since a drive or server
-/// that is asleep would take long to answer.
+/// `connections` and of the panel's `start`. Goes by the names alone, since a
+/// drive or server that is asleep would take long to answer.
 #[cfg(windows)]
-fn drive_entries(letters: u32, connections: &[String], open: Option<&Path>) -> Vec<Entry> {
+fn drive_entries(letters: u32, connections: &[String], start: &Path) -> Vec<Entry> {
     let used = ('A'..='Z').enumerate();
     let used = used.filter(|(bit, _)| letters & (1 << bit) != 0);
     let drives = used.map(|(_, letter)| Entry::new(format!("{letter}:\\").into(), false));
     let mut servers: Vec<Entry> = Vec::new();
-    let connected = connections.iter().map(Path::new).chain(open);
+    let connected = connections.iter().map(Path::new).chain([start]);
     for server in connected.filter_map(places::server_of) {
-        if !servers.iter().any(|s| super::same_path(&s.name, &server)) {
+        if !servers.iter().any(|s| same_path(&s.name, &server)) {
             servers.push(Entry::new(server.into(), false));
         }
     }
@@ -146,39 +180,37 @@ fn drive_entries(letters: u32, connections: &[String], open: Option<&Path>) -> V
 
 /// A share is hidden when its name ends with `$`, like the administrative `C$`.
 #[cfg(windows)]
-fn share_entries(shares: Vec<String>, show_hidden: bool) -> Vec<Entry> {
+fn share_entries(shares: Vec<String>, shows_hidden: impl Fn(&OsStr) -> bool) -> Vec<Entry> {
     let shares = shares.into_iter();
-    let shown = shares.filter(|name| show_hidden || !name.ends_with('$'));
+    let shown = shares.filter(|name| !name.ends_with('$') || shows_hidden(name.as_ref()));
     in_order(shown.map(|name| Entry::new(name.into(), false)).collect())
 }
 
 /// The subfolders of `dir` and then its archives.
-fn list_folder(dir: &Path, show_hidden: bool, wanted: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
+fn list_folder(dir: &Path, scope: &Scope, wanted: &dyn Fn() -> bool) -> io::Result<Contents> {
+    let shows_hidden = scope.shows_hidden(dir);
     let mut found = Vec::new();
+    let mut has_media = false;
     for entry in std::fs::read_dir(dir)? {
         if !wanted() {
-            return Ok(Vec::new());
+            return Ok(Contents::default());
         }
         let entry = entry?;
-        if !show_hidden && is_hidden(&entry) {
+        let name = entry.file_name();
+        has_media |= AppConfig::is_supported(Path::new(&name));
+        if is_hidden(&entry) && !shows_hidden(&name) {
             continue;
         }
-        let Ok(mut kind) = entry.file_type() else {
+        let Ok(is_folder) = is_folder(&entry) else {
             continue;
         };
-        if kind.is_symlink() {
-            let Ok(target) = std::fs::metadata(entry.path()) else {
-                continue;
-            };
-            kind = target.file_type();
-        }
-        let name = entry.file_name();
-        let is_archive = kind.is_file() && archive::is_archive(Path::new(&name));
-        if kind.is_dir() || is_archive {
+        let is_archive = !is_folder && archive::is_archive(Path::new(&name));
+        if is_folder || is_archive {
             found.push(Entry::new(name, is_archive));
         }
     }
-    Ok(in_order(found))
+    let entries = in_order(found);
+    Ok(Contents { entries, has_media })
 }
 
 /// Folders and then archives, each in the order of the platform's file manager.
@@ -190,6 +222,26 @@ fn in_order(entries: Vec<Entry>) -> Vec<Entry> {
         archives_last.then_with(|| name_key_cmp(a_key, b_key))
     });
     keyed.into_iter().map(|(_, entry)| entry).collect()
+}
+
+/// Whether `entry` is a folder or a link to one.
+#[cfg(windows)]
+fn is_folder(entry: &DirEntry) -> io::Result<bool> {
+    use std::os::windows::fs::FileTypeExt;
+
+    // The listing says what a link leads to. Looking there could take as long as
+    // a server that is asleep.
+    let kind = entry.file_type()?;
+    Ok(kind.is_dir() || kind.is_symlink_dir())
+}
+
+#[cfg(not(windows))]
+fn is_folder(entry: &DirEntry) -> io::Result<bool> {
+    let kind = entry.file_type()?;
+    if kind.is_symlink() {
+        return Ok(std::fs::metadata(entry.path())?.is_dir());
+    }
+    Ok(kind.is_dir())
 }
 
 #[cfg(windows)]
@@ -223,6 +275,13 @@ mod tests {
         entries.iter().map(name).collect()
     }
 
+    fn only_shown() -> Scope {
+        Scope {
+            show_hidden: false,
+            start: PathBuf::new(),
+        }
+    }
+
     async fn result(task: Task<Message>) -> Option<Message> {
         let mut stream = iced_runtime::task::into_stream(task)?;
         while let Some(action) = stream.next().await {
@@ -242,7 +301,9 @@ mod tests {
         for file in ["b 10.zip", "b 2.cbz", "photo.png", "notes.txt", "A.7z"] {
             std::fs::write(dir.path().join(file), []).unwrap();
         }
-        let entries = list_folder(dir.path(), false, &|| true).unwrap();
+        let entries = list_folder(dir.path(), &only_shown(), &|| true)
+            .unwrap()
+            .entries;
         assert_eq!(
             names(&entries),
             [
@@ -262,7 +323,9 @@ mod tests {
     fn a_folder_named_like_an_archive_is_a_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("old.zip")).unwrap();
-        let entries = list_folder(dir.path(), false, &|| true).unwrap();
+        let entries = list_folder(dir.path(), &only_shown(), &|| true)
+            .unwrap()
+            .entries;
         assert!(!entries[0].is_archive);
     }
 
@@ -277,15 +340,38 @@ mod tests {
         symlink(dir.path().join("elsewhere"), shown.join("linked")).unwrap();
         symlink(dir.path().join("gone"), shown.join("broken")).unwrap();
         assert_eq!(
-            names(&list_folder(&shown, false, &|| true).unwrap()),
+            names(
+                &list_folder(&shown, &only_shown(), &|| true)
+                    .unwrap()
+                    .entries
+            ),
             ["linked"]
         );
+    }
+
+    /// Looking at the target of a link can take as long as its server does.
+    #[cfg(windows)]
+    #[test]
+    fn a_link_is_listed_without_looking_at_its_target() {
+        let dir = tempfile::tempdir().unwrap();
+        // A junction, since making other links needs permission.
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([dir.path().join("linked"), dir.path().join("gone")])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let entries = list_folder(dir.path(), &only_shown(), &|| true)
+            .unwrap()
+            .entries;
+        assert_eq!(names(&entries), ["linked"]);
+        assert!(!entries[0].is_archive);
     }
 
     #[test]
     fn a_missing_folder_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(list_folder(&dir.path().join("gone"), false, &|| true).is_err());
+        assert!(list_folder(&dir.path().join("gone"), &only_shown(), &|| true).is_err());
     }
 
     #[test]
@@ -296,8 +382,50 @@ mod tests {
         }
         let asked = AtomicUsize::new(0);
         let wanted = || asked.fetch_add(1, Ordering::Relaxed) < 3;
-        assert!(list_folder(dir.path(), false, &wanted).unwrap().is_empty());
+        assert!(
+            list_folder(dir.path(), &only_shown(), &wanted)
+                .unwrap()
+                .entries
+                .is_empty()
+        );
         assert_eq!(asked.into_inner(), 4);
+    }
+
+    #[test]
+    fn it_knows_whether_opening_the_folder_shows_something() {
+        let cases: [(&[&str], &[&str], bool); 6] = [
+            (&[], &[], false),
+            (&["a", "b"], &[], false),
+            (&["a"], &["notes.txt", "b.zip"], false),
+            (&[], &["photo.PNG"], true),
+            (&[], &[".hidden.png"], true),
+            // Opening goes by the name, too.
+            (&["folder.png"], &[], true),
+        ];
+        for (folders, files, has_media) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            for folder in folders {
+                std::fs::create_dir(dir.path().join(folder)).unwrap();
+            }
+            for file in files {
+                create_hidden(&dir.path().join(file), file.starts_with('.'));
+            }
+            let contents = list_folder(dir.path(), &only_shown(), &|| true).unwrap();
+            assert_eq!(contents.has_media, has_media, "{folders:?} {files:?}");
+            let opened = crate::nav::scan_directory(dir.path()).unwrap();
+            assert_eq!(!opened.is_empty(), has_media, "{folders:?} {files:?}");
+        }
+    }
+
+    /// An empty file, with the hidden attribute on Windows if it is `hidden`.
+    fn create_hidden(path: &Path, hidden: bool) {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::attributes(&mut options, if hidden { 2 } else { 0 });
+        #[cfg(not(windows))]
+        let _ = hidden;
+        options.open(path).unwrap();
     }
 
     #[test]
@@ -313,7 +441,11 @@ mod tests {
             options.open(dir.path().join(name)).unwrap();
         }
         let listed = |show_hidden| {
-            let mut names = names(&list_folder(dir.path(), show_hidden, &|| true).unwrap());
+            let scope = Scope {
+                show_hidden,
+                ..only_shown()
+            };
+            let mut names = names(&list_folder(dir.path(), &scope, &|| true).unwrap().entries);
             names.sort();
             names
         };
@@ -331,12 +463,12 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn drives_and_servers_are_listed_by_name_alone() {
-        let all = drive_entries((1 << 26) - 1, &[], None);
+        let all = drive_entries((1 << 26) - 1, &[], &places::drives());
         assert_eq!(all.len(), 26);
         assert_eq!(names(&all)[25], r"Z:\");
 
         let connected = [r"\\nas\IPC$", r"\\NAS\music", r"\\attic\x"].map(String::from);
-        let open = |open: &str| names(&drive_entries(0b1100, &connected, Some(Path::new(open))));
+        let open = |open: &str| names(&drive_entries(0b1100, &connected, Path::new(open)));
         assert_eq!(open(r"\\Nas"), [r"C:\", r"D:\", r"\\attic", r"\\nas"]);
         let unreported = [r"C:\", r"D:\", r"\\attic", r"\\cellar", r"\\nas"];
         assert_eq!(open(r"\\cellar"), unreported);
@@ -344,13 +476,19 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn administrative_shares_are_hidden() {
-        let shares = ["photos", "C$", "art"].map(String::from).to_vec();
-        assert_eq!(
-            names(&share_entries(shares.clone(), false)),
-            ["art", "photos"]
-        );
-        assert_eq!(share_entries(shares, true).len(), 3);
+    fn administrative_shares_are_hidden_unless_they_lead_to_the_start() {
+        let listed = |show_hidden, start: &str| {
+            let start = start.into();
+            let scope = Scope { show_hidden, start };
+            let shares = ["photos", "C$", "D$", "art"].map(String::from).to_vec();
+            names(&share_entries(
+                shares,
+                scope.shows_hidden(Path::new(r"\\nas")),
+            ))
+        };
+        assert_eq!(listed(false, r"C:\pics"), ["art", "photos"]);
+        assert_eq!(listed(false, r"\\NAS\c$\pics"), ["art", "C$", "photos"]);
+        assert_eq!(listed(true, r"C:\pics").len(), 4);
     }
 
     #[test]
@@ -375,7 +513,7 @@ mod tests {
         assert_eq!(reason, "no such drive");
     }
 
-    type List = dyn Fn(&Path, &dyn Fn() -> bool) -> io::Result<Vec<Entry>> + Send + Sync;
+    type List = dyn Fn(&Path, &dyn Fn() -> bool) -> io::Result<Contents> + Send + Sync;
 
     /// Stands in for a drive that takes until `release` to answer.
     struct SlowDrive {
@@ -402,7 +540,7 @@ mod tests {
                     if !wanted() {
                         count.fetch_add(1, Ordering::SeqCst);
                     }
-                    Ok(vec![Entry::new("found".into(), false)])
+                    Ok(Contents::default())
                 }),
             }
         }
@@ -495,7 +633,9 @@ mod tests {
         assert!(server.started.recv_timeout(wait).is_err());
 
         let elsewhere = PathBuf::from(r"Q:\pics");
-        let (other, _other_read) = read(elsewhere.clone(), turn(&elsewhere), |_, _| Ok(vec![]));
+        let (other, _other_read) = read(elsewhere.clone(), turn(&elsewhere), |_, _| {
+            Ok(Contents::default())
+        });
         assert!(result(other).await.is_some());
 
         for _ in 0..2 {
