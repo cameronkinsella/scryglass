@@ -387,6 +387,30 @@ pub fn link_button(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// A button for an action: normal text on an accent tint. Without the tint, it
+/// is disabled.
+pub fn tinted_button(theme: &Theme, status: button::Status) -> button::Style {
+    let t = tokens(theme);
+    let (background, text_color) = match status {
+        button::Status::Active => (with_alpha(t.accent, 0.22), t.text_primary),
+        button::Status::Hovered => (with_alpha(t.accent, 0.32), t.text_primary),
+        button::Status::Pressed => (with_alpha(t.accent, 0.42), t.text_primary),
+        button::Status::Disabled => (
+            with_alpha(t.text_primary, 0.06),
+            with_alpha(t.text_primary, 0.35),
+        ),
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
 /// Menu-bar tab: transparent by default, subtle highlight on hover.
 pub fn menu_tab(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
@@ -553,6 +577,53 @@ mod tests {
         assert!(idle.background.is_none());
         assert!(hot.background.is_some());
         assert_ne!(idle.text_color, hot.text_color);
+    }
+
+    /// The background and the text of a tinted button as they look on a panel.
+    fn tinted_on_panel(theme: &Theme, status: button::Status) -> [Color; 2] {
+        let over = |top: Color, below: Color| {
+            let mix = |top_channel, below| top_channel * top.a + below * (1.0 - top.a);
+            Color::from_rgb(
+                mix(top.r, below.r),
+                mix(top.g, below.g),
+                mix(top.b, below.b),
+            )
+        };
+        let style = tinted_button(theme, status);
+        let Some(Background::Color(background)) = style.background else {
+            panic!("a tinted button has a color behind its text");
+        };
+        let background = over(background, tokens(theme).bg_elevated);
+        [background, over(style.text_color, background)]
+    }
+
+    #[test]
+    fn a_tinted_button_is_readable_and_reacts() {
+        for theme in [dark(), light()] {
+            let mut blue = 0.0;
+            for status in &STATES[..3] {
+                let [background, text] = tinted_on_panel(&theme, *status);
+                // https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio
+                let [a, b] = [background, text].map(Color::relative_luminance);
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "{status:?}: {contrast}");
+                let tint = background.b - background.r;
+                assert!(tint > blue + 0.02, "{status:?}: {tint}");
+                blue = tint;
+            }
+        }
+    }
+
+    #[test]
+    fn a_disabled_tinted_button_has_no_blue() {
+        for theme in [dark(), light()] {
+            // Greys here lean towards blue by 4 of 255.
+            for color in tinted_on_panel(&theme, button::Status::Disabled) {
+                assert!((color.b - color.r).abs() < 0.02, "{color:?}");
+            }
+            let [active, _] = tinted_on_panel(&theme, button::Status::Active);
+            assert!(active.b - active.r > 0.1, "{active:?}");
+        }
     }
 
     #[test]

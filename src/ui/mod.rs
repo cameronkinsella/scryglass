@@ -64,6 +64,43 @@ pub fn text<'a>(content: impl iced::widget::text::IntoFragment<'a>) -> iced::wid
     iced::widget::text(content).font(font())
 }
 
+/// What a [`text_button`] is for, which decides its size and colors.
+#[derive(Debug, Clone, Copy)]
+pub enum ButtonKind {
+    /// Does something right away, like a button in the settings.
+    Action,
+    /// One of the pair around a number.
+    Step,
+    /// The three in dialogs.
+    Confirm,
+    Delete,
+    Cancel,
+}
+
+/// At each side of the label on a [`ButtonKind::Action`] button.
+pub const ACTION_PADDING: f32 = 12.0;
+
+/// The button for a plain text label.
+pub fn text_button<'a, M: 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    kind: ButtonKind,
+) -> iced::widget::Button<'a, M> {
+    use iced::widget::button;
+
+    let style = match kind {
+        ButtonKind::Action | ButtonKind::Step => theme::tinted_button,
+        ButtonKind::Confirm => button::primary,
+        ButtonKind::Delete => button::danger,
+        ButtonKind::Cancel => button::secondary,
+    };
+    let padding = match kind {
+        ButtonKind::Action => [3.0, ACTION_PADDING],
+        ButtonKind::Step => [1.0, 8.0],
+        ButtonKind::Confirm | ButtonKind::Delete | ButtonKind::Cancel => [5.0, 14.0],
+    };
+    button(text(label).size(13)).padding(padding).style(style)
+}
+
 /// The width `content` takes on one line at `size`.
 pub fn text_width(content: &str, size: f32) -> f32 {
     use iced::advanced::text::{self, Paragraph as _};
@@ -150,7 +187,38 @@ pub fn file_size_label(size: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use iced::widget::button;
+
     use super::*;
+    use crate::app::test_support::draw_at;
+
+    fn pixels(button: iced::widget::Button<'_, ()>) -> Vec<u8> {
+        draw_at(button.on_press(()).into(), iced::time::Instant::now()).1
+    }
+
+    #[test]
+    fn dialog_buttons_have_the_colors_of_their_role() {
+        type Style = fn(&iced::Theme, button::Status) -> button::Style;
+        let roles: [(ButtonKind, Style); 3] = [
+            (ButtonKind::Confirm, button::primary),
+            (ButtonKind::Delete, button::danger),
+            (ButtonKind::Cancel, button::secondary),
+        ];
+        for (kind, style) in roles {
+            let plain = button(text("Rename").size(13));
+            let plain = plain.padding([5, 14]).style(style);
+            assert!(pixels(text_button("Rename", kind)) == pixels(plain));
+        }
+    }
+
+    #[test]
+    fn buttons_in_the_settings_keep_their_size() {
+        for (kind, padding) in [(ButtonKind::Action, [3, 12]), (ButtonKind::Step, [1, 8])] {
+            let plain = button(text("Clear").size(13)).padding(padding);
+            let button = text_button("Clear", kind).style(button::secondary);
+            assert!(pixels(button) == pixels(plain.style(button::secondary)));
+        }
+    }
 
     #[test]
     fn a_long_text_loses_its_middle() {

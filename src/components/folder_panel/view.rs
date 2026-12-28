@@ -18,7 +18,7 @@ use crate::components::{empty, toolbar};
 use crate::i18n::{fl, font};
 use crate::paths::same_path;
 use crate::ui::spinner::spinner_sized;
-use crate::ui::{icons, text, text_width, theme};
+use crate::ui::{ACTION_PADDING, ButtonKind, icons, text, text_button, text_width, theme};
 
 const WIDTH: f32 = 480.0;
 /// Rows shown before the list scrolls.
@@ -41,8 +41,6 @@ const ELLIPSIS: &str = "…";
 /// At each side of a folder in the path.
 const CRUMB_PADDING: f32 = 6.0;
 const CHEVRON_WIDTH: f32 = 10.0;
-/// At each side of the label on the button that opens the listed folder.
-const OPEN_PADDING: f32 = 8.0;
 
 const SPINNER_SIZE: f32 = 18.0;
 
@@ -143,13 +141,10 @@ fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'
     let count_width = count.as_deref().map_or(0.0, count_width);
 
     let label = fl!("folder-panel-open");
-    let open_width = GAP + text_width(&label, SMALL_SIZE) + 2.0 * OPEN_PADDING;
+    let open_width = GAP + text_width(&label, SMALL_SIZE) + 2.0 * ACTION_PADDING;
     let openable = panel.openable(shown);
     let press = openable.is_ok().then_some(Message::Key(Key::OpenListed));
-    let open = button(line(label))
-        .on_press_maybe(press)
-        .padding([4.0, OPEN_PADDING])
-        .style(button::secondary);
+    let open = text_button(label, ButtonKind::Action).on_press_maybe(press);
     let tip = openable.err();
     let open = with_tip(open, tip.unwrap_or_else(|| fl!("folder-panel-open-tip")));
 
