@@ -1,15 +1,17 @@
 use iced::widget::text;
-use iced::window;
-use iced_test::simulator;
+use iced::{Point, Rectangle, window};
+use iced_test::selector::Candidate;
+use iced_test::{Simulator, simulator};
 
-use super::panel::rows_height;
+use super::panel::{ROW_HEIGHT, rows_height};
 use super::reader::Entry;
 use super::*;
 use crate::app::state::Session;
-use crate::app::test_support::{TestApp, empty_app, into_app, viewing_app};
+use crate::app::test_support::{TestApp, empty_app, into_app, tip_at, viewing_app};
 use crate::app::{App, Envelope, Modal, ModalMessage, update as app_update, view as app_view};
 use crate::components::toolbar::OpenMenu;
 use crate::media::archive::ArchiveIndex;
+use crate::ui::cut_name::CutName;
 
 fn enabled(mut app: TestApp) -> TestApp {
     app.shared.config.advanced.folder_panel.enabled = true;
@@ -79,6 +81,9 @@ async fn settle(app: &mut TestApp, task: Task<AppMessage>) {
         let next = match message {
             AppMessage::FolderPanel(message) => update(&mut app.window, &mut app.shared, message),
             AppMessage::Open(message) => open::update(&mut app.window, &mut app.shared, message),
+            AppMessage::Favorites(message) => {
+                crate::components::favorites::update(&mut app.window, &mut app.shared, message)
+            }
             _ => continue,
         };
         // An opened viewer starts endless work of its own.
@@ -361,10 +366,38 @@ async fn the_panel_shows_its_folder_and_entries() {
     }
 }
 
+fn simulate(app: &App, id: window::Id) -> Simulator<'_, Envelope> {
+    let size = app.windows[&id].window_size;
+    Simulator::with_size(Default::default(), size, app_view(app, id))
+}
+
+/// Where this text or icon first is in the window.
+fn place(app: &App, id: window::Id, text: &str) -> Rectangle {
+    simulate(app, id).find(text).expect(text).bounds()
+}
+
+/// Where this icon is in the row that says `text`.
+fn icon(app: &App, id: window::Id, icon: &str, text: &str) -> Rectangle {
+    let y = place(app, id, text).center_y();
+    let mut ui = simulate(app, id);
+    let found = ui.find(|candidate: Candidate<'_>| match candidate {
+        Candidate::Text {
+            content, bounds, ..
+        } if content == icon && bounds.y < y && y < bounds.y + bounds.height => Some(bounds),
+        _ => None,
+    });
+    found.unwrap()
+}
+
+/// Characters of the icon font.
+const ARROW: &str = "\u{F285}";
+const CHEVRON: &str = "\u{F282}";
+const HDD: &str = "\u{F412}";
+
 /// What the panel is sent by a click on the window at this point.
-fn click_at(app: &App, id: window::Id, x: f32, y: f32) -> Vec<Message> {
-    let mut ui = simulator(app_view(app, id));
-    ui.point_at(iced::Point::new(x, y));
+fn click_at(app: &App, id: window::Id, at: Point) -> Vec<Message> {
+    let mut ui = simulate(app, id);
+    ui.point_at(at);
     ui.simulate(iced_test::simulator::click());
     let of_panel = |envelope| match envelope {
         Envelope::Win(_, AppMessage::FolderPanel(message)) => Some(message),
@@ -373,30 +406,30 @@ fn click_at(app: &App, id: window::Id, x: f32, y: f32) -> Vec<Message> {
     ui.into_messages().filter_map(of_panel).collect()
 }
 
-/// The middle of this row in the simulated window, 1024 wide.
-fn row_y(row: usize) -> f32 {
-    crate::app::TOOLBAR_HEIGHT + 18.0 + 1.0 + 46.0 + 36.0 + 36.0 * row as f32 + 17.0
-}
-
 #[tokio::test]
 async fn clicks_do_what_the_keys_do() {
-    let (mut app, id) = shown(&["alps", "iceland", "b.zip"]);
-    app.windows.get_mut(&id).unwrap().window_size.width = 1024.0;
-    let sent = |x, y| click_at(&app, id, x, y);
-    let row = sent(400.0, row_y(2));
+    let (app, id) = shown(&["alps", "etna", "b.zip"]);
+    let sent = |at| click_at(&app, id, at);
+    let row = sent(place(&app, id, "b.zip").center());
     assert!(matches!(row[..], [Message::OpenRow(2)]), "{row:?}");
-    let arrow = sent(730.0, row_y(1));
+    let arrow = sent(icon(&app, id, ARROW, "etna").center());
     assert!(matches!(arrow[..], [Message::LookInside(1)]), "{arrow:?}");
-    let gap = sent(400.0, row_y(0) + 18.0);
+    let [first, second] = ["alps", "etna"].map(|name| place(&app, id, name).center());
+    let gap = sent(Point::new(first.x, (first.y + second.y) / 2.0));
     assert!(gap.is_empty(), "{gap:?}");
-    let toolbar = sent(980.0, 15.0);
+    let toolbar = sent(place(&app, id, CHEVRON).center());
     assert!(matches!(toolbar[..], [Message::Toggle]), "{toolbar:?}");
-    let beside = sent(10.0, 300.0);
+    let beside = sent(Point::new(1.0, first.y));
     assert!(
         matches!(beside[..], [Message::Key(Key::Close)]),
         "{beside:?}"
     );
-    let filter = sent(500.0, 70.0);
+    let mut ui = simulate(&app, id);
+    let filter = ui.find(|candidate: Candidate<'_>| match candidate {
+        Candidate::TextInput { bounds, .. } => Some(bounds),
+        _ => None,
+    });
+    let filter = sent(filter.unwrap().center());
     assert!(filter.is_empty(), "{filter:?}");
 }
 
@@ -406,23 +439,21 @@ async fn rows_keep_their_place_in_a_long_list() {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let (mut app, id) = shown(&names);
     let height = view::list_height(&app.windows[&id], &app.shared);
+    let first = place(&app, id, "row 0").center_y();
     for row in [0, 500, 999] {
         let panel = open_panel(&mut app, id);
         panel.selected = Some(row);
         panel.scroll = panel.scroll_to_selected(height);
-        let top = row as f32 * 36.0 - panel.scroll;
-        assert!(top >= 0.0 && top + 34.0 <= height, "{row}: {top}");
+        let top = row as f32 * ROW_STEP;
+        let visible = panel.scroll..=panel.scroll + height - ROW_HEIGHT;
+        assert!(visible.contains(&top), "{row}: {visible:?}");
 
         // The simulated list itself isn't scrolled.
-        let mut ui = simulator(app_view(&app, id));
-        let middle = ui.find(names[row]).unwrap().bounds().center_y();
-        assert!((middle - row_y(row)).abs() < 0.5, "{row}: {middle}");
+        let middle = place(&app, id, names[row]).center_y();
+        assert!((middle - first - top).abs() < 0.5, "{row}: {middle}");
     }
     // The last row ends where the list does.
-    assert_eq!(
-        open_panel(&mut app, id).scroll,
-        1000.0 * 36.0 - 2.0 - height
-    );
+    assert_eq!(open_panel(&mut app, id).scroll, rows_height(1000) - height);
 }
 
 #[tokio::test]
@@ -447,15 +478,90 @@ async fn an_empty_list_says_why() {
     assert!(ui.find("Couldn't read this folder: denied").is_ok());
 }
 
+/// How wide and tall the text of the tooltip is at this point of the window.
+fn tip(app: &App, id: window::Id, at: Point) -> Option<(f32, f32)> {
+    let size = app.windows[&id].window_size;
+    let bounds = tip_at(app_view(app, id), size, at)?;
+    let inside = bounds.x >= 0.0 && bounds.x + bounds.width <= size.width;
+    assert!(inside, "{bounds:?}");
+    Some((bounds.width, bounds.height))
+}
+
+/// Whether a tooltip this wide shows `text` on one line and nothing else.
+fn shows_only(tip: Option<(f32, f32)>, text: &str) -> bool {
+    // A line of 13 is 16.9 tall, and widths are rounded up.
+    tip.is_some_and(|(width, height)| {
+        height < 20.0 && (width - crate::ui::text_width(text, 13.0)).abs() < 2.5
+    })
+}
+
+/// A name just too wide for `width` at this text `size`, whatever the font.
+fn just_too_wide(width: f32, size: f32) -> String {
+    let mut name = String::new();
+    let mut letters = "too-long-".chars().cycle();
+    while crate::ui::text_width(&name, size) <= width {
+        name.extend(letters.next());
+    }
+    name
+}
+
 #[tokio::test]
-async fn long_names_stay_on_their_row() {
+async fn only_a_shortened_name_in_the_list_has_a_tooltip() {
+    // The room in a row of this window, which is less than a tooltip has.
+    let long = &just_too_wide(283.0, 14.0);
+    let (mut app, id) = shown(&[long, "short"]);
+    // Narrow enough for the row to cut it.
+    app.windows.get_mut(&id).unwrap().window_size.width = 400.0;
+    assert!(simulate(&app, id).find(long.as_str()).is_err());
+
+    let fits = place(&app, id, "short");
+    let arrow = icon(&app, id, ARROW, "short");
+    let (middle, y) = ((fits.x + arrow.x) / 2.0, fits.center_y());
+    let first = |x| Point::new(x, y - ROW_STEP);
+    // Both ends of the name and its middle.
+    for x in [fits.x, middle, arrow.x - 20.0] {
+        let tip = tip(&app, id, first(x));
+        assert!(shows_only(tip, long), "{x}: {tip:?}");
+    }
+    assert_eq!(tip(&app, id, first(arrow.center_x())), None, "the arrow");
+    assert_eq!(tip(&app, id, Point::new(middle, y)), None, "fits");
+}
+
+#[tokio::test]
+async fn only_a_shortened_name_above_the_list_has_a_tooltip() {
     let long = "a very long name ".repeat(12);
-    let (app, id) = shown(&[&long]);
-    let mut ui = simulator(app_view(&app, id));
-    let shortened = view::ellipsize(&long, 14.0, 300.0);
-    assert!(shortened.starts_with("a very") && shortened.ends_with('…'));
-    assert!(crate::ui::text_width(&shortened, 14.0) <= 300.0);
-    assert!(ui.find(long.as_str()).is_err());
+    let folders = [(long.trim(), true), ("etna", false)];
+    for (name, has_tip) in folders {
+        let dir = absolute(Path::new("/")).unwrap().join(name);
+        let (app, id) = reading(&dir);
+        // A cut name isn't found as text, but it reaches across the middle.
+        let middle = app.windows[&id].window_size.width / 2.0;
+        let mut ui = simulate(&app, id);
+        let x = ui
+            .find(name)
+            .map_or(middle, |text| text.bounds().center_x());
+        drop(ui);
+        let tip = tip(&app, id, Point::new(x, place(&app, id, "Open").center_y()));
+        assert_eq!(tip.is_some(), has_tip, "{name}");
+        // It wraps.
+        assert!(tip.is_none_or(|(_, height)| height > 40.0), "{tip:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_toolbar_button_adds_a_shortened_name_to_its_tooltip() {
+    let usual = "Browse folders (B)";
+    let long = &just_too_wide(240.0, 13.0);
+    for (folder, lines) in [("iceland", 1.0), (long, 2.0)] {
+        let image = format!("/pics/{folder}/a.png");
+        let (app, id) = into_app(enabled(viewing_app(&[&image], 0)));
+        let tip = tip(&app, id, place(&app, id, CHEVRON).center());
+        let (width, height) = tip.unwrap();
+        assert!((height - 16.9 * lines).abs() < 1.0, "{folder}: {height}");
+        let widest = if lines > 1.0 { long } else { usual };
+        let expected = crate::ui::text_width(widest, 13.0);
+        assert!((width - expected).abs() < 2.5, "{folder}: {width}");
+    }
 }
 
 #[tokio::test]
@@ -760,7 +866,6 @@ async fn the_count_shows_only_while_filtering() {
 #[test]
 fn the_path_makes_room_for_the_count_and_the_button() {
     use crate::i18n::{LANGUAGES, set};
-    use iced_test::selector::Candidate;
 
     let long = "a very long name ".repeat(12);
     let dir = absolute(Path::new("/pictures")).unwrap().join(long.trim());
@@ -769,26 +874,24 @@ fn the_path_makes_room_for_the_count_and_the_button() {
         let (mut app, id) = reading(&dir);
         open_panel(&mut app, id).set_filter("x".into());
         let mut ui = simulator(view(&app.windows[&id], &app.shared));
-        let mut end = 0.0;
-        for text in [None, Some(fl!("folder-panel-open"))] {
-            // The name is cut short to fit, so only its start is known.
-            let is_it = |content: &str| match &text {
-                Some(text) => content == text,
-                None => content.starts_with("a very"),
-            };
-            let found = ui.find(|candidate: Candidate<'_>| match candidate {
-                Candidate::Text {
-                    content, bounds, ..
-                } if is_it(content) => Some((content.to_owned(), bounds)),
-                _ => None,
-            });
-            let (content, bounds) = found.unwrap();
-            // Squeezed text would be narrower than what it says.
-            let full = crate::ui::text_width(&content, 13.0);
-            assert!(bounds.width > full - 2.5, "{}: {content}", language.tag);
-            assert!(bounds.x > end, "{}: {content}", language.tag);
-            end = bounds.x + bounds.width;
-        }
+        let ellipsis = ui.find("…").unwrap().bounds();
+        let label = fl!("folder-panel-open");
+        let open = ui.find(label.as_str()).unwrap().bounds();
+        // The name is cut to fit, and the box around it is all that is found.
+        let name = ui.find(|candidate: Candidate<'_>| match candidate {
+            Candidate::Container { bounds, .. }
+                if bounds.x > ellipsis.x && bounds.x + bounds.width < open.x =>
+            {
+                Some(bounds.width - 12.0)
+            }
+            _ => None,
+        });
+        let name = name.unwrap();
+        // A squeezed text would be narrower than what it says.
+        let cut = CutName::new(long.trim().to_owned(), 13.0, name + 0.01);
+        assert!((cut.width() - name).abs() < 0.1, "{}: {name}", language.tag);
+        let full = crate::ui::text_width(&label, 13.0);
+        assert!(open.width > full - 2.5, "{}: {open:?}", language.tag);
     }
 }
 
@@ -839,11 +942,8 @@ async fn a_server_says_that_it_is_connecting_or_failed() {
 #[cfg(windows)]
 #[tokio::test]
 async fn the_drives_are_one_click_away() {
-    let (mut app, id) = reading(Path::new(r"\\TrueNAS\art"));
-    app.windows.get_mut(&id).unwrap().window_size.width = 1024.0;
-    // The icon, at the left end of the path.
-    let left = (1024.0 - 480.0) / 2.0;
-    let sent = click_at(&app, id, left + 21.0, row_y(0) - 17.0 - 18.0);
+    let (app, id) = reading(Path::new(r"\\TrueNAS\art"));
+    let sent = click_at(&app, id, icon(&app, id, HDD, "Open").center());
     let [Message::GoUpTo(drives)] = &sent[..] else {
         panic!("{sent:?}");
     };
@@ -883,19 +983,23 @@ async fn a_drive_and_a_server_are_looked_into_instead_of_opened() {
 #[tokio::test]
 async fn only_rows_in_the_drive_list_have_no_arrow() {
     let (mut app, id) = shown(&[]);
-    app.windows.get_mut(&id).unwrap().window_size.width = 1024.0;
     let names = |dir: &str| match dir {
         "" => ["Q:\\", r"\\nas"],
         _ => ["art", "music"],
     };
-    for (dir, has_arrow) in [("", false), (r"\\nas", true), (r"Q:\pics", true)] {
+    let mut arrow_x = 0.0;
+    for (dir, has_arrow) in [(r"\\nas", true), (r"Q:\pics", true), ("", false)] {
         let (mut panel, _) = Panel::open(dir.into(), None, false);
         panel.listed(Path::new(dir), Ok(contents(&names(dir))));
         let win = app.windows.get_mut(&id).unwrap();
         win.folder_panel.open = Some(Box::new(panel));
-        for row in 0..2 {
-            // Where the arrow of a folder is, and the middle of the row.
-            let [end, middle] = [730.0, 512.0].map(|x| click_at(&app, id, x, row_y(row)));
+        if has_arrow {
+            arrow_x = icon(&app, id, ARROW, "art").center_x();
+        }
+        for (row, name) in names(dir).into_iter().enumerate() {
+            let name = place(&app, id, &display_name(Path::new(name))).center();
+            let end = click_at(&app, id, Point::new(arrow_x, name.y));
+            let middle = click_at(&app, id, name);
             let looks_inside = matches!(end[..], [Message::LookInside(sent)] if sent == row);
             let opens = matches!(end[..], [Message::OpenRow(sent)] if sent == row);
             assert_eq!(
@@ -914,7 +1018,7 @@ fn a_path_that_is_too_long_loses_its_top_folders() {
     let names = |width| {
         let (parents, name) = view::crumbs(&dir, width);
         let mut names: Vec<_> = parents.iter().map(|dir| display_name(dir)).collect();
-        names.push(name);
+        names.push(name.full().to_owned());
         names
     };
     let all = names(f32::INFINITY);
@@ -931,8 +1035,8 @@ fn a_path_that_is_too_long_loses_its_top_folders() {
     let room = width(&["…", "trips", "iceland"]);
     assert_eq!(names(room), ["trips", "iceland"]);
     assert_eq!(names(room - 1.0), ["iceland"]);
-    let cut = names(70.0);
-    assert!(cut.len() == 1 && cut[0].ends_with('…'), "{cut:?}");
+    let (parents, name) = view::crumbs(&dir, 70.0);
+    assert!(parents.is_empty() && name.is_cut(), "{name:?}");
 }
 
 #[test]
@@ -942,10 +1046,9 @@ fn a_root_has_a_short_name_and_nothing_above_it() {
     } else {
         ("/", "/")
     };
-    assert_eq!(
-        view::crumbs(Path::new(path), 300.0),
-        (Vec::new(), name.to_owned())
-    );
+    let (parents, crumb) = view::crumbs(Path::new(path), 300.0);
+    assert!(parents.is_empty() && !crumb.is_cut());
+    assert_eq!(crumb.full(), name);
 }
 
 #[test]
@@ -980,9 +1083,8 @@ fn the_list_shrinks_with_the_window() {
 fn the_toolbar_button_names_what_is_open() {
     let mut app = enabled(viewing_app(&["pics/iceland/a.png"], 0));
     let button = |app: &TestApp, name: &str| {
-        let menus = text("menus").into();
-        let mut ui = simulator(beside_menus(menus, &app.window, &app.shared));
-        ui.find(name).is_ok()
+        let button = toolbar_button(&app.window, &app.shared);
+        button.is_some_and(|button| simulator(button).find(name).is_ok())
     };
     assert!(button(&app, "iceland"));
     app.viewer_mut().unwrap().source = Trips::new().archive("iceland/aurora.zip");
@@ -1085,4 +1187,122 @@ fn hide(path: &Path) {
     }
     #[cfg(not(windows))]
     let _ = path;
+}
+
+#[tokio::test]
+async fn tooltips_of_the_path_do_not_cover_it() {
+    let (app, id) = reading(&absolute(Path::new("/pics")).unwrap());
+    let mut targets = vec![place(&app, id, "Open")];
+    if cfg!(windows) {
+        targets.push(icon(&app, id, HDD, "Open"));
+    }
+    for target in targets {
+        let at = target.center();
+        let tip = tip_at(app_view(&app, id), app.windows[&id].window_size, at).unwrap();
+        assert!(tip.y + tip.height < target.y, "{tip:?} over {target:?}");
+    }
+}
+
+#[cfg(feature = "favorites")]
+mod over_favorites {
+    use super::*;
+    use crate::components::favorites;
+
+    /// The favorites list at the second image of a folder, with an image of
+    /// another folder in it, too.
+    async fn browsing(trips: &Trips) -> TestApp {
+        let mut app = trips.viewing("alps/1.png");
+        app.shared.config.advanced.favorites.enabled = true;
+        for image in ["alps/1.png", "iceland/2.png"] {
+            app.window.session = trips.viewing(image).window.session;
+            let star = favorites::Message::Toggle;
+            let _ = favorites::update(&mut app.window, &mut app.shared, star);
+        }
+        let list = favorites::Message::ToggleList;
+        let task = favorites::update(&mut app.window, &mut app.shared, list);
+        settle(&mut app, task).await;
+        assert!(favorites::is_open(&app.window));
+        assert_eq!(app.viewer().unwrap().nav.files().len(), 2);
+        app
+    }
+
+    #[tokio::test]
+    async fn the_folder_of_an_image_opens_at_that_image() {
+        let trips = Trips::new();
+        for (up, open) in [
+            (&[][..], Key::OpenListed),
+            (&[][..], Key::Open),
+            (&[Key::GoUp][..], Key::Open),
+        ] {
+            let mut app = browsing(&trips).await;
+            send(&mut app, Message::Show).await;
+            assert_eq!(panel(&app).dir, trips.path("iceland"));
+            keys(&mut app, up).await;
+            keys(&mut app, &[open]).await;
+            assert!(!favorites::is_open(&app.window), "{up:?} {open:?}");
+            assert_eq!(current(&app), trips.path("iceland/2.png"));
+        }
+    }
+
+    #[tokio::test]
+    async fn no_folder_is_marked_as_open() {
+        let trips = Trips::new();
+        let mut app = browsing(&trips).await;
+        send(&mut app, Message::Show).await;
+        keys(&mut app, &[Key::GoUp]).await;
+        let mut ui = simulator(view(&app.window, &app.shared));
+        assert!(ui.find("iceland").is_ok() && ui.find("open now").is_err());
+    }
+
+    #[tokio::test]
+    async fn the_toolbar_button_says_favorites() {
+        let trips = Trips::new();
+        let mut app = browsing(&trips).await;
+        let finds = |app: &TestApp, text: &str| {
+            let bar = crate::components::toolbar::view(&app.window, &app.shared);
+            simulator(bar).find(text).is_ok()
+        };
+        assert!(finds(&app, "Favorites") && !finds(&app, "iceland"));
+        app.window.session = trips.viewing("iceland/2.png").window.session;
+        assert!(finds(&app, "iceland") && !finds(&app, "Favorites"));
+    }
+
+    #[tokio::test]
+    async fn the_favorites_and_folder_buttons_share_the_toolbar() {
+        const BOOKMARK: &str = "\u{F199}";
+        let long = "a very long name ".repeat(12);
+        for folder in ["pics", long.trim()] {
+            let mut app = enabled(viewing_app(&[&format!("/{folder}/a.png")], 0));
+            app.shared.config.advanced.favorites.enabled = true;
+            app.shared.config.standard.chrome.favorites_button = true;
+            for width in [340.0, 500.0, 1024.0] {
+                let ui = || {
+                    let bar = crate::components::toolbar::view(&app.window, &app.shared);
+                    Simulator::with_size(Default::default(), (width, 100.0), bar)
+                };
+                let [layout, bookmark, chevron] =
+                    ["Layout", BOOKMARK, CHEVRON].map(|text| ui().find(text).unwrap().bounds());
+                assert!(layout.x + layout.width <= chevron.x, "{width}");
+                assert!(chevron.x + chevron.width < bookmark.x, "{width}");
+                assert!(
+                    bookmark.x + bookmark.width <= width,
+                    "{width}: {bookmark:?}"
+                );
+
+                let click = |text| {
+                    let mut ui = ui();
+                    ui.click(text).unwrap();
+                    ui.into_messages().collect::<Vec<_>>()
+                };
+                assert!(matches!(
+                    click(BOOKMARK)[..],
+                    [AppMessage::Favorites(favorites::Message::ToggleList)]
+                ));
+                assert!(matches!(
+                    click(CHEVRON)[..],
+                    [AppMessage::FolderPanel(Message::Toggle)]
+                ));
+            }
+        }
+    }
 }

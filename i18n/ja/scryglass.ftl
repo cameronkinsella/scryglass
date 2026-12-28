@@ -40,6 +40,7 @@ favorites-tip = お気に入り (Shift+S)
 ## Folder panel
 
 folder-panel-tip = フォルダーを参照 (B)
+folder-panel-favorites = お気に入り
 folder-panel-filter = 入力して絞り込み
 folder-panel-count = { $total } 件中 { $shown } 件
 folder-panel-open = 開く

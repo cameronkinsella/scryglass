@@ -1,7 +1,7 @@
 //! Toolbar: "File", "Zoom", and "Layout" dropdown menus, styled to look
 //! like a native menu bar.
 
-use iced::widget::{button, column, container, mouse_area, row, rule, space, toggler};
+use iced::widget::{button, column, container, mouse_area, row, rule, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{
@@ -94,17 +94,11 @@ impl OpenMenu {
     }
 }
 
-/// How much of the bar the menus take, from its left end.
-#[cfg(feature = "folder-panel")]
-pub fn menus_width() -> f32 {
-    OpenMenu::ALL
-        .into_iter()
-        .fold(BAR_PADDING, |x, menu| x + menu.tab_width())
-}
-
-/// Render just the menu bar row (always visible at the top).
+/// Render just the menu bar row (always visible at the top). `folder_button` gets
+/// the room that everything else leaves free.
 pub fn menu_bar<'a>(
     open_menu: Option<OpenMenu>,
+    folder_button: Option<Element<'a, Message>>,
     favorites_button: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let tab = |menu: OpenMenu| {
@@ -124,7 +118,11 @@ pub fn menu_bar<'a>(
     };
 
     let bar = row(OpenMenu::ALL.into_iter().map(tab))
-        .push(space::horizontal())
+        .push(
+            container(folder_button)
+                .align_right(Length::Fill)
+                .height(Length::Fill),
+        )
         .push(favorites_button)
         .padding([2.0, BAR_PADDING])
         // What is placed below the toolbar counts on this height.
@@ -411,7 +409,7 @@ mod tests {
 
     #[test]
     fn menu_bar_shows_every_tab() {
-        let mut ui = simulator(menu_bar(None, None));
+        let mut ui = simulator(menu_bar(None, None, None));
         for tab in ["File", "Zoom", "Sort", "Layout"] {
             assert!(ui.find(tab).is_ok(), "missing tab: {tab}");
         }
@@ -419,7 +417,7 @@ mod tests {
 
     #[test]
     fn each_dropdown_starts_at_its_tab() {
-        let mut ui = simulator(menu_bar(None, None));
+        let mut ui = simulator(menu_bar(None, None, None));
         for menu in OpenMenu::ALL {
             let label = ui.find(menu.label().as_str()).unwrap();
             assert_eq!(label.bounds().x, menu.tab_x() + TAB_PADDING);
@@ -431,7 +429,7 @@ mod tests {
         for language in crate::i18n::LANGUAGES {
             crate::i18n::set(crate::config::LanguageChoice::Fixed(language));
             let one_line = 1.5 * LABEL_SIZE;
-            let mut bar = simulator(menu_bar(None, None));
+            let mut bar = simulator(menu_bar(None, None, None));
             for menu in OpenMenu::ALL {
                 let tab = bar.find(menu.label().as_str()).unwrap();
                 assert!(tab.bounds().height < one_line, "{}", menu.label());

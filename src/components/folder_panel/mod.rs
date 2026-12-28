@@ -26,7 +26,7 @@ use crate::paths::{absolute, same_path};
 
 use panel::{Panel, ROW_GAP, ROW_STEP};
 pub use reader::Contents;
-pub(crate) use view::{beside_menus, view};
+pub(crate) use view::{toolbar_button, view};
 
 #[derive(Debug, Clone)]
 pub enum Message {

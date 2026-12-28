@@ -40,6 +40,7 @@ favorites-tip = 즐겨찾기(Shift+S)
 ## Folder panel
 
 folder-panel-tip = 폴더 찾아보기 (B)
+folder-panel-favorites = 즐겨찾기
 folder-panel-filter = 입력하여 필터링
 folder-panel-count = { $total }개 중 { $shown }개
 folder-panel-open = 열기

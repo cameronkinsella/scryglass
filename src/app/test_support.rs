@@ -436,3 +436,41 @@ pub fn draw_at<Message>(
     );
     (redraw_request, renderer.screenshot(size, 1.0, Color::BLACK))
 }
+
+/// Where the text of a tooltip is with the pointer at this point of a window of
+/// this `size`, or `None` if nothing there has a tooltip.
+#[cfg(feature = "folder-panel")]
+pub fn tip_at<Message>(
+    mut element: iced::Element<'_, Message>,
+    size: Size,
+    pointer: iced::Point,
+) -> Option<iced::Rectangle> {
+    use iced::advanced::renderer::Headless;
+    use iced::advanced::{Layout, Shell, clipboard, layout, widget::Tree};
+    use iced::{Event, Font, Rectangle, Renderer, Vector, mouse, time::Instant};
+
+    let renderer = <Renderer as Headless>::new(Font::DEFAULT, 16.0.into(), Some("tiny-skia"));
+    let renderer = iced::futures::executor::block_on(renderer).unwrap();
+    let viewport = Rectangle::with_size(size);
+    let mut tree = Tree::new(&element);
+    let widget = element.as_widget_mut();
+    let node = widget.layout(&mut tree, &renderer, &layout::Limits::new(Size::ZERO, size));
+    widget.update(
+        &mut tree,
+        &Event::Window(window::Event::RedrawRequested(Instant::now())),
+        Layout::new(&node),
+        mouse::Cursor::Available(pointer),
+        &renderer,
+        &mut clipboard::Null,
+        &mut Shell::new(&mut Vec::new()),
+        &viewport,
+    );
+    let layout = Layout::new(&node);
+    let mut overlay = widget.overlay(&mut tree, layout, &renderer, &viewport, Vector::ZERO)?;
+    let node = overlay.as_overlay_mut().layout(&renderer, size);
+    let mut layout = Layout::new(&node);
+    while let Some(inner) = layout.children().next() {
+        layout = inner;
+    }
+    Some(layout.bounds())
+}

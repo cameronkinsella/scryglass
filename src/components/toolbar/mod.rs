@@ -34,8 +34,8 @@ use widget::LayoutVisibility;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
     let favorites_button = favorites::toolbar_button(win, shared);
-    let bar = widget::menu_bar(win.open_menu, favorites_button);
-    folder_panel::beside_menus(bar, win, shared)
+    let folder_button = folder_panel::toolbar_button(win, shared);
+    widget::menu_bar(win.open_menu, folder_button, favorites_button)
 }
 
 pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -209,8 +209,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 mod widget;
 
 pub(crate) use widget::OpenMenu;
-#[cfg(feature = "folder-panel")]
-pub(crate) use widget::menus_width;
 
 #[cfg(test)]
 mod tests {

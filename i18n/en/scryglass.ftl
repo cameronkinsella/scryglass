@@ -49,6 +49,8 @@ favorites-tip = Favorites (Shift+S)
 
 # The toolbar button that opens the folder panel.
 folder-panel-tip = Browse folders (B)
+# Named on that button while the favorites are open.
+folder-panel-favorites = Favorites
 folder-panel-filter = Type to filter
 folder-panel-count = { $shown } of { $total }
 # The button at the end of the path, for the folder being listed.

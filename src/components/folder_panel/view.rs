@@ -1,24 +1,28 @@
 //! Draws the panel and the toolbar button that opens it.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use iced::border;
 use iced::widget::text::Wrapping;
+use iced::widget::tooltip::Position;
 use iced::widget::{
-    Id, button, center, column, container, mouse_area, opaque, row, rule, scrollable, stack,
-    text_input, tooltip,
+    Id, button, center, column, container, mouse_area, opaque, responsive, row, rule, scrollable,
+    text_input,
 };
-use iced::{Alignment, Element, Length, Padding, padding, window};
+use iced::{Alignment, Element, Length, Padding, Theme, padding, window};
 
 use super::panel::{Listing, Panel, ROW_GAP, ROW_HEIGHT, ROW_STEP, rows_height};
 use super::{Container, Key, Message, display_name, is_enabled, open_container, places};
 use crate::app::{Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
-use crate::components::{empty, toolbar};
+use crate::components::{empty, favorites};
 use crate::i18n::{fl, font};
 use crate::paths::same_path;
+use crate::ui::cut_name::CutName;
 use crate::ui::spinner::spinner_sized;
-use crate::ui::{ACTION_PADDING, ButtonKind, icons, text, text_button, text_width, theme};
+use crate::ui::{
+    ACTION_PADDING, ButtonKind, icons, text, text_button, text_width, theme, with_tip,
+};
 
 const WIDTH: f32 = 480.0;
 /// Rows shown before the list scrolls.
@@ -50,7 +54,6 @@ const KEYS_PADDING: f32 = 14.0;
 const NAME_MAX_WIDTH: f32 = 240.0;
 /// Around the name on the toolbar button: padding, both icons, and gaps.
 const BUTTON_EXTRA: f32 = 2.0 * 10.0 + 13.0 + 11.0 + 2.0 * 7.0;
-const TIP_DELAY: Duration = Duration::from_millis(500);
 
 pub(super) fn list_id(window: window::Id) -> Id {
     Id::from(format!("folder-panel-{window:?}"))
@@ -73,8 +76,10 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
     };
     let shown = win.viewer().and_then(open_container);
     let width = WIDTH.min(win.window_size.width - 2.0 * SIDE_MARGIN);
-    let header = header(panel, shown.as_ref(), width);
-    let list = list(panel, win.id, shown, width, list_height(win, shared));
+    let theme = shared.theme();
+    let header = header(panel, shown.as_ref(), width, &theme);
+    let height = list_height(win, shared);
+    let list = list(panel, win.id, shown.as_ref(), width, height, &theme);
     let content = column![
         filter(&panel.filter),
         header,
@@ -125,7 +130,12 @@ fn filter<'a>(filter: &str) -> Element<'a, Message> {
 
 /// Where the listed folder is, how much of it the filter leaves, and a button
 /// that opens it in place of what is `shown`.
-fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'a, Message> {
+fn header<'a>(
+    panel: &Panel,
+    shown: Option<&Container>,
+    width: f32,
+    theme: &Theme,
+) -> Element<'a, Message> {
     /// Lines the path up with the rows below it.
     const LEFT: f32 = 14.0 - CRUMB_PADDING;
     const RIGHT: f32 = 14.0;
@@ -146,7 +156,8 @@ fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'
     let press = openable.is_ok().then_some(Message::Key(Key::OpenListed));
     let open = text_button(label, ButtonKind::Action).on_press_maybe(press);
     let tip = openable.err();
-    let open = with_tip(open, tip.unwrap_or_else(|| fl!("folder-panel-open-tip")));
+    let tip = tip.unwrap_or_else(|| fl!("folder-panel-open-tip"));
+    let open = with_tip(open, tip, Position::Top);
 
     let crumb = |label: iced::widget::Text<'a>, dir: PathBuf| -> Element<'a, Message> {
         button(label)
@@ -158,7 +169,11 @@ fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'
     // Only Windows has a level above its drives.
     let drives = cfg!(windows).then(|| {
         let icon = icons::hdd().size(SMALL_SIZE).width(SMALL_SIZE);
-        with_tip(crumb(icon, places::drives()), fl!("folder-panel-drives"))
+        with_tip(
+            crumb(icon, places::drives()),
+            fl!("folder-panel-drives"),
+            Position::Top,
+        )
     });
     let drives_width = if drives.is_some() {
         SMALL_SIZE + 2.0 * CRUMB_PADDING + CHEVRON_WIDTH
@@ -182,8 +197,9 @@ fn header<'a>(panel: &Panel, shown: Option<&Container>, width: f32) -> Element<'
             .style(theme::secondary_text);
         [crumb, chevron.into()]
     });
+    let label = container(name.view(theme, Length::Shrink)).padding([0.0, CRUMB_PADDING]);
     let path = row(above)
-        .push(container(line(name)).padding([0.0, CRUMB_PADDING]))
+        .push(with_full_name(label, &name, Position::Top))
         .width(Length::Fill)
         .align_y(Alignment::Center);
     row![path]
@@ -208,14 +224,14 @@ fn line<'a>(content: String) -> iced::widget::Text<'a> {
 /// The folders above `dir` and its name, without the topmost ones if they
 /// don't fit in `width`. An ellipsis takes their place. The list of drives isn't
 /// among them, because its icon is always there.
-pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<PathBuf>, String) {
+pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<PathBuf>, CutName) {
     let crumb = |label: &str| text_width(label, SMALL_SIZE) + 2.0 * CRUMB_PADDING;
     let parent_width = |parent: &Path| crumb(&display_name(parent)) + CHEVRON_WIDTH;
     let left_out = crumb(ELLIPSIS) + CHEVRON_WIDTH;
 
     let name_room = width - left_out - 2.0 * CRUMB_PADDING;
-    let name = ellipsize(&display_name(dir), SMALL_SIZE, name_room);
-    let mut room = width - crumb(&name);
+    let name = CutName::new(display_name(dir), SMALL_SIZE, name_room);
+    let mut room = width - name.width() - 2.0 * CRUMB_PADDING;
     let parents = places::ancestors(dir).skip(1);
     let parents: Vec<_> = parents.filter(|dir| !places::is_drives(dir)).collect();
     if parents.iter().map(|dir| parent_width(dir)).sum::<f32>() > room {
@@ -232,23 +248,26 @@ pub(super) fn crumbs(dir: &Path, width: f32) -> (Vec<PathBuf>, String) {
     (fitting, name)
 }
 
-/// `content`, cut short with an ellipsis if it is wider than `width`.
-pub(super) fn ellipsize(content: &str, size: f32, width: f32) -> String {
-    if text_width(content, size) <= width {
-        return content.to_owned();
+/// `content` with the full `name` in a tooltip, if it shows only its ends.
+fn with_full_name<'a>(
+    content: impl Into<Element<'a, Message>>,
+    name: &CutName,
+    position: Position,
+) -> Element<'a, Message> {
+    if name.is_cut() {
+        with_tip(content, name.full().to_owned(), position)
+    } else {
+        content.into()
     }
-    let cut = |end: usize| content[..end].trim_end().to_owned() + ELLIPSIS;
-    let ends: Vec<usize> = content.char_indices().map(|(index, _)| index).collect();
-    let fitting = ends.partition_point(|&end| text_width(&cut(end), size) <= width);
-    cut(ends[fitting.saturating_sub(1)])
 }
 
 fn list<'a>(
     panel: &Panel,
     window: window::Id,
-    shown: Option<Container>,
+    shown: Option<&Container>,
     width: f32,
     max_height: f32,
+    theme: &Theme,
 ) -> Element<'a, Message> {
     let list: Element<'a, Message> = match &panel.listing {
         Listing::Reading { since, .. } => {
@@ -285,7 +304,12 @@ fn list<'a>(
                 ..Padding::ZERO
             };
             let height = rows_height(panel.rows.len()).min(max_height);
-            let rows = visible.filter_map(|index| entry_row(panel, index, shown.as_ref(), width));
+            let open_now = shown.map(Container::path).and_then(|path| {
+                let is_here = same_path(places::parent(path)?, &panel.dir);
+                is_here.then(|| places::entry_name(path))
+            });
+            let rows = visible
+                .filter_map(|index| entry_row(panel, index, open_now.as_deref(), width, theme));
             scrollable(column(rows).spacing(ROW_GAP).padding(around))
                 .id(list_id(window))
                 .on_scroll(|viewport| Message::Scrolled(viewport.absolute_offset().y))
@@ -314,8 +338,9 @@ fn note<'a>(content: String) -> Element<'a, Message> {
 fn entry_row<'a>(
     panel: &Panel,
     index: usize,
-    shown: Option<&Container>,
+    open_now: Option<&OsStr>,
     width: f32,
+    theme: &Theme,
 ) -> Option<Element<'a, Message>> {
     const ICON_SIZE: f32 = 15.0;
     const ARROW_WIDTH: f32 = 34.0;
@@ -329,8 +354,8 @@ fn entry_row<'a>(
     } else {
         icons::folder().style(theme::secondary_text)
     };
-    let is_shown = shown.is_some_and(|shown| same_path(shown.path(), panel.dir.join(&entry.name)));
-    let tag = is_shown.then(|| fl!("folder-panel-open-now"));
+    let is_open = open_now.is_some_and(|open_now| same_path(open_now, &entry.name));
+    let tag = is_open.then(|| fl!("folder-panel-open-now"));
     let tag_width = tag
         .as_ref()
         .map_or(0.0, |tag| text_width(tag, SMALL_SIZE) + GAP);
@@ -338,19 +363,13 @@ fn entry_row<'a>(
     let has_arrow = !entry.is_archive && !places::is_drives(&panel.dir);
     let arrow_width = if has_arrow { ARROW_WIDTH } else { 0.0 };
     let room = width - AROUND - ICON_SIZE - GAP - tag_width - arrow_width;
-    let name = ellipsize(&display_name(Path::new(&entry.name)), ROW_SIZE, room);
+    let name = CutName::new(display_name(Path::new(&entry.name)), ROW_SIZE, room);
 
-    let label = row![
-        icon.size(ICON_SIZE),
-        text(name)
-            .size(ROW_SIZE)
-            .wrapping(Wrapping::None)
-            .width(Length::Fill),
-    ]
-    .push(tag.map(|tag| line(tag).style(theme::secondary_text)))
-    .spacing(GAP)
-    .align_y(Alignment::Center)
-    .height(Length::Fill);
+    let label = row![icon.size(ICON_SIZE), name.view(theme, Length::Fill),]
+        .push(tag.map(|tag| line(tag).style(theme::secondary_text)))
+        .spacing(GAP)
+        .align_y(Alignment::Center)
+        .height(Length::Fill);
     // A folder's two buttons meet with square corners.
     let corners = if !has_arrow {
         border::radius(RADIUS)
@@ -363,6 +382,7 @@ fn entry_row<'a>(
         .width(Length::Fill)
         .height(ROW_HEIGHT)
         .style(theme::with_corners(theme::menu_tab, corners));
+    let open = with_full_name(open, &name, Position::Bottom);
     let look_inside = has_arrow.then(|| {
         button(center(icons::chevron_right().size(SMALL_SIZE)))
             .on_press(Message::LookInside(index))
@@ -409,60 +429,51 @@ fn keys<'a>(width: f32) -> Element<'a, Message> {
         .into()
 }
 
-fn with_tip<'a, M: 'a>(content: impl Into<Element<'a, M>>, tip: String) -> Element<'a, M> {
-    let tip = text(tip).size(SMALL_SIZE);
-    tooltip(content, tip, tooltip::Position::Bottom)
-        .delay(TIP_DELAY)
-        .gap(4)
-        .padding(6)
-        .style(theme::panel)
-        .into()
-}
-
-/// The toolbar with a button at its right end that names the open folder or
-/// archive and opens the panel.
-pub(crate) fn beside_menus<'a>(
-    menus: Element<'a, AppMessage>,
-    win: &Window,
-    shared: &Shared,
-) -> Element<'a, AppMessage> {
+/// The toolbar button that opens the panel and names the open folder or archive.
+/// `None` while nothing is open or the button is turned off.
+pub(crate) fn toolbar_button<'a>(
+    win: &'a Window,
+    shared: &'a Shared,
+) -> Option<Element<'a, AppMessage>> {
     if !is_enabled(shared) || !shared.config.standard.chrome.folder_button {
-        return menus;
+        return None;
     }
-    let Some(shown) = win.viewer().and_then(open_container) else {
-        return menus;
+    let viewer = win.viewer()?;
+    let (icon, name): (fn() -> iced::widget::Text<'a>, _) = match open_container(viewer) {
+        Some(Container::Folder(dir)) => (icons::folder, display_name(&dir)),
+        Some(Container::Archive(path)) => (icons::file_zip, display_name(&path)),
+        None if favorites::is_open(win) => (icons::star, fl!("folder-panel-favorites")),
+        None => return None,
     };
-    let room = win.window_size.width - toolbar::menus_width() - GAP - BUTTON_EXTRA;
-    let name = display_name(shown.path());
-    let name = ellipsize(&name, SMALL_SIZE, room.min(NAME_MAX_WIDTH));
-    let icon = match shown {
-        Container::Folder(_) => icons::folder(),
-        Container::Archive(_) => icons::file_zip(),
-    };
-    let label = row![
-        icon.size(SMALL_SIZE),
-        line(name),
-        icons::chevron_down().size(11),
-    ]
-    .spacing(7)
-    .height(Length::Fill)
-    .align_y(Alignment::Center);
-    let button = button(label)
-        .on_press(AppMessage::FolderPanel(Message::Toggle))
-        .padding([0, 10])
+    let theme = shared.theme();
+    let button = responsive(move |free| {
+        let room = (free.width - BUTTON_EXTRA).min(NAME_MAX_WIDTH);
+        let name = CutName::new(name.clone(), SMALL_SIZE, room);
+        let mut tip = fl!("folder-panel-tip");
+        if name.is_cut() {
+            tip = format!("{}\n{tip}", name.full());
+        }
+        let label = row![
+            icon().size(SMALL_SIZE),
+            name.view(&theme, Length::Shrink),
+            icons::chevron_down().size(11),
+        ]
+        .spacing(7)
         .height(Length::Fill)
-        .style(if win.folder_panel.is_open() {
-            theme::menu_tab_active
-        } else {
-            theme::menu_tab
-        });
-    let button = with_tip(button, fl!("folder-panel-tip"));
-    // Laid over the menus, whose height it must not add to.
-    let end = container(button)
-        .align_right(Length::Fill)
-        .height(Length::Fill)
-        .padding([2, 4]);
-    stack![menus, end].into()
+        .align_y(Alignment::Center);
+        let button = button(label)
+            .on_press(AppMessage::FolderPanel(Message::Toggle))
+            .padding([0, 10])
+            .height(Length::Fill)
+            .style(if win.folder_panel.is_open() {
+                theme::menu_tab_active
+            } else {
+                theme::menu_tab
+            });
+        with_tip(button, tip, Position::Bottom)
+    });
+    // As wide as its content, in what the rest of the row leaves free.
+    Some(button.width(Length::Shrink).into())
 }
 
 #[cfg(test)]
@@ -477,7 +488,14 @@ mod tests {
     fn it_spins_only_until_the_folder_has_been_read() {
         let (mut panel, _) = Panel::open("pics".into(), None, false);
         let spins = |panel: &Panel| {
-            let list = list(panel, window::Id::unique(), None, WIDTH, 100.0);
+            let list = list(
+                panel,
+                window::Id::unique(),
+                None,
+                WIDTH,
+                100.0,
+                &theme::dark(),
+            );
             draw_at(list, Instant::now()).0 != RedrawRequest::Wait
         };
         assert!(spins(&panel));

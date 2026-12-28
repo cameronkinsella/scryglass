@@ -44,8 +44,10 @@ icons!(
     x_lg,
     zoom_in,
 );
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+icons!(star);
 #[cfg(feature = "favorites")]
-icons!(bookmark_fill, star, star_fill);
+icons!(bookmark_fill, star_fill);
 #[cfg(feature = "folder-panel")]
 icons!(chevron_down, file_zip, search);
 

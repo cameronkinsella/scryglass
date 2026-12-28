@@ -40,6 +40,7 @@ favorites-tip = Favoris (Maj+S)
 ## Folder panel
 
 folder-panel-tip = Parcourir les dossiers (B)
+folder-panel-favorites = Favoris
 folder-panel-filter = Saisir pour filtrer
 folder-panel-count = { $shown } sur { $total }
 folder-panel-open = Ouvrir

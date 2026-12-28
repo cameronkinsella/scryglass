@@ -170,6 +170,12 @@ pub fn secondary_text(theme: &Theme) -> text::Style {
     }
 }
 
+/// Primary text at this opacity.
+#[cfg(feature = "folder-panel")]
+pub fn faded_text(theme: &Theme, opacity: f32) -> Color {
+    with_alpha(tokens(theme).text_primary, opacity)
+}
+
 /// Accent-colored text for section labels.
 pub fn accent_text(theme: &Theme) -> text::Style {
     text::Style {

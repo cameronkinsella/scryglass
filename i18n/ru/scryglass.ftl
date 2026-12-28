@@ -40,6 +40,7 @@ favorites-tip = Избранное (Shift+S)
 ## Folder panel
 
 folder-panel-tip = Обзор папок (B)
+folder-panel-favorites = Избранное
 folder-panel-filter = Введите текст для поиска
 folder-panel-count = { $shown } из { $total }
 folder-panel-open = Открыть

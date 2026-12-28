@@ -40,6 +40,7 @@ favorites-tip = 收藏 (Shift+S)
 ## Folder panel
 
 folder-panel-tip = 浏览文件夹 (B)
+folder-panel-favorites = 收藏
 folder-panel-filter = 输入以筛选
 folder-panel-count = { $shown } / { $total }
 folder-panel-open = 打开

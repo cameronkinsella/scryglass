@@ -1,6 +1,8 @@
 //! Shared visual primitives and formatting helpers.
 
 pub mod checkerboard;
+#[cfg(feature = "folder-panel")]
+pub mod cut_name;
 pub mod geometry;
 pub mod icons;
 pub mod image_display;
@@ -99,6 +101,30 @@ pub fn text_button<'a, M: 'a>(
         ButtonKind::Confirm | ButtonKind::Delete | ButtonKind::Cancel => [5.0, 14.0],
     };
     button(text(label).size(13)).padding(padding).style(style)
+}
+
+/// `content` with a tooltip that shows once the pointer rests on it.
+#[cfg(feature = "folder-panel")]
+pub fn with_tip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    tip: String,
+    position: iced::widget::tooltip::Position,
+) -> Element<'a, M> {
+    use iced::widget::{container, text::Wrapping, tooltip};
+    use std::time::Duration;
+
+    /// Tests show it at once instead of waiting.
+    const DELAY: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
+    const MAX_WIDTH: f32 = 400.0;
+
+    // Names can be long and without a space to wrap at.
+    let tip = text(tip).size(13).wrapping(Wrapping::WordOrGlyph);
+    tooltip(content, container(tip).max_width(MAX_WIDTH), position)
+        .delay(DELAY)
+        .gap(4)
+        .padding(6)
+        .style(theme::panel)
+        .into()
 }
 
 /// The width `content` takes on one line at `size`.
@@ -217,6 +243,28 @@ mod tests {
             let plain = button(text("Clear").size(13)).padding(padding);
             let button = text_button("Clear", kind).style(button::secondary);
             assert!(pixels(button) == pixels(plain.style(button::secondary)));
+        }
+    }
+
+    #[cfg(feature = "folder-panel")]
+    #[test]
+    fn a_long_tooltip_wraps_and_stays_in_the_window() {
+        use crate::app::test_support::tip_at;
+        use iced::{Point, Size, widget::tooltip::Position};
+
+        let bounds = |tip: &str, window| {
+            let label = with_tip::<()>(text("name"), tip.to_owned(), Position::Bottom);
+            tip_at(label, window, Point::new(5.0, 5.0)).unwrap()
+        };
+        let line = bounds("short", Size::new(800.0, 600.0)).height;
+        for long in ["word ".repeat(40), "x".repeat(200)] {
+            for width in [160.0, 800.0] {
+                let tip = bounds(&long, Size::new(width, 600.0));
+                assert!(tip.height > 2.5 * line, "{width}: {tip:?}");
+                // With its padding around it.
+                assert!(tip.x >= 6.0, "{width}: {tip:?}");
+                assert!(tip.x + tip.width <= width - 6.0, "{width}: {tip:?}");
+            }
         }
     }
 

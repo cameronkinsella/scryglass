@@ -50,10 +50,6 @@ pub(crate) fn view<'a>(_: &'a Window, _: &'a Shared) -> Element<'a, AppMessage> 
     crate::components::empty()
 }
 
-pub(crate) fn beside_menus<'a>(
-    menus: Element<'a, AppMessage>,
-    _: &Window,
-    _: &Shared,
-) -> Element<'a, AppMessage> {
-    menus
+pub(crate) fn toolbar_button<'a>(_: &'a Window, _: &'a Shared) -> Option<Element<'a, AppMessage>> {
+    None
 }
