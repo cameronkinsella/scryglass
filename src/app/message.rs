@@ -177,7 +177,6 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::SortCompleted { .. }
                 | media::Message::ExifLoaded(_, _)
                 | media::Message::PromoteCurrent(_)
-                | media::Message::SpinnerTick
         ) | Message::Toast(toasts::Message::Dismiss(_))
             | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(
@@ -284,7 +283,9 @@ mod tests {
 
     #[test]
     fn passive_messages_do_not_close_menus() {
-        assert!(is_menu_message(&media::Message::SpinnerTick.into()));
+        assert!(is_menu_message(
+            &media::Message::TilesSettled { epoch: 0 }.into()
+        ));
         assert!(is_menu_message(&toasts::Message::Dismiss(7).into()));
         assert!(is_menu_message(
             &open::Message::FileDialogResult(None).into()
@@ -330,7 +331,7 @@ mod tests {
         // The shared passive set feeds both predicates identically, so a
         // background completion never closes either menu.
         for msg in [
-            Message::from(media::Message::SpinnerTick),
+            Message::from(media::Message::TilesSettled { epoch: 0 }),
             Message::from(toasts::Message::Dismiss(1)),
             Message::from(video_controls::Message::Tick),
             Message::from(viewer::Message::CursorLeft),
@@ -373,7 +374,9 @@ mod tests {
         assert!(is_context_menu_message(
             &context_menu::Message::CopyImage.into()
         ));
-        assert!(is_context_menu_message(&media::Message::SpinnerTick.into()));
+        assert!(is_context_menu_message(
+            &media::Message::TilesSettled { epoch: 0 }.into()
+        ));
         // Window-system events are background, not context-menu messages, but
         // still must not close the context menu.
         assert!(is_background_message(

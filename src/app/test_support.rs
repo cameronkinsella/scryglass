@@ -398,3 +398,40 @@ pub(crate) fn archive_source(dir: &tempfile::TempDir, entries: &[&str]) -> Sourc
     let index = crate::media::archive::ArchiveIndex::open(&path).unwrap();
     Source::Archive(std::sync::Arc::new(index))
 }
+
+/// Draw `element` as the frame at `now`. Returns when it wants the next one, and
+/// its pixels.
+pub fn draw_at<Message>(
+    element: iced::Element<'_, Message>,
+    now: iced::time::Instant,
+) -> (iced::window::RedrawRequest, Vec<u8>) {
+    use iced::advanced::renderer::{Headless, Style};
+    use iced::{Color, Event, Font, Renderer, Size, Theme, mouse, window};
+    use iced_runtime::user_interface::{Cache, State, UserInterface};
+
+    let renderer = <Renderer as Headless>::new(Font::DEFAULT, 16.0.into(), Some("tiny-skia"));
+    let mut renderer = iced::futures::executor::block_on(renderer).unwrap();
+    let size = Size::new(400, 200);
+    let bounds = Size::new(400.0, 200.0);
+    let mut ui = UserInterface::build(element, bounds, Cache::new(), &mut renderer);
+    let (state, _) = ui.update(
+        &[Event::Window(window::Event::RedrawRequested(now))],
+        mouse::Cursor::Unavailable,
+        &mut renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut Vec::new(),
+    );
+    let State::Updated { redraw_request, .. } = state else {
+        panic!("the interface is outdated");
+    };
+    let style = Style {
+        text_color: Color::WHITE,
+    };
+    ui.draw(
+        &mut renderer,
+        &Theme::Dark,
+        &style,
+        mouse::Cursor::Unavailable,
+    );
+    (redraw_request, renderer.screenshot(size, 1.0, Color::BLACK))
+}

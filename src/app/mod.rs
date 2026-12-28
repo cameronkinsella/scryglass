@@ -83,10 +83,6 @@ pub(crate) const ZOOM_MAX: f32 = 50.0;
 /// Height of the toolbar in logical pixels.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 30.0;
 
-/// Grace period before the loading spinner appears, so fast loads finish
-/// without any flash of UI.
-pub(crate) const SPINNER_DELAY: Duration = Duration::from_millis(150);
-
 /// How long the video controls stay up after the last mouse movement.
 pub(crate) const VIDEO_CONTROLS_TIMEOUT: Duration = Duration::from_millis(2500);
 /// Per-tick opacity step for the control-bar fade (~5 ticks at the 16ms tick).

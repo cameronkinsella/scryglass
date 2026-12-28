@@ -110,7 +110,6 @@ pub enum Message {
         revision: u64,
         explorer_active: bool,
     },
-    SpinnerTick,
 }
 use iced::Task;
 
@@ -506,8 +505,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             Task::none()
         }
-
-        Message::SpinnerTick => Task::none(),
 
         Message::SortCompleted {
             files,
@@ -1265,13 +1262,6 @@ mod tests {
             Message::Resorted(vec!["c.png".into(), "b.png".into(), "a.png".into()]),
         );
         assert_eq!(app.viewer().unwrap().nav.files()[0], PathBuf::from("c.png"));
-    }
-
-    #[test]
-    fn spinner_tick_changes_nothing() {
-        let mut app = viewing_app(&["a.png"], 0);
-        let _ = update(&mut app.window, &mut app.shared, Message::SpinnerTick);
-        assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
     }
 
     #[cfg(windows)]

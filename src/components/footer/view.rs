@@ -1,7 +1,6 @@
 //! Footer widget: image info on the left, directory position on the right.
 
-use std::time::Duration;
-
+use iced::time::Instant;
 use iced::widget::{button, container, row, space};
 use iced::{Alignment, Element, Length};
 
@@ -38,7 +37,7 @@ pub fn footer<'a>(
     file_size: &str,
     zoom: &str,
     position: &str,
-    loading: Option<Duration>,
+    loading_since: Option<Instant>,
     star: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     use crate::ui::icons;
@@ -78,8 +77,8 @@ pub fn footer<'a>(
     .width(POSITION_WIDTH);
 
     // Loading indicator lives down here so it never covers the image.
-    let loading_item: Element<'a, Message> = match loading {
-        Some(elapsed) => crate::ui::spinner::spinner_sized(elapsed, 14.0),
+    let loading_item: Element<'a, Message> = match loading_since {
+        Some(since) => crate::ui::spinner::spinner_sized(since, 14.0),
         None => space::horizontal().width(Length::Fixed(14.0)).into(),
     };
 
@@ -105,8 +104,10 @@ pub fn footer<'a>(
 #[cfg(test)]
 mod tests {
     use super::footer;
+    use crate::app::test_support::draw_at;
+    use iced::time::Instant;
+    use iced::window::RedrawRequest;
     use iced_test::simulator;
-    use std::time::Duration;
 
     #[test]
     fn shows_the_zoom_readout() {
@@ -122,15 +123,15 @@ mod tests {
     }
 
     #[test]
-    fn renders_with_a_loading_spinner() {
-        let mut ui = simulator(footer(
-            "…",
-            "…",
-            "50%",
-            "1 / 1",
-            Some(Duration::from_millis(500)),
-            None,
-        ));
-        assert!(ui.find("50%").is_ok());
+    fn a_loading_spinner_moves_nothing_and_only_it_asks_for_frames() {
+        let since = Instant::now();
+        let bar = |loading| footer("…", "…", "50%", "1 / 1", loading, None);
+        let place = |loading| {
+            let mut ui = simulator(bar(loading));
+            [" …", "50%", " 1 / 1"].map(|label| ui.find(label).unwrap().bounds())
+        };
+        assert_eq!(place(Some(since)), place(None));
+        assert_eq!(draw_at(bar(None), since).0, RedrawRequest::Wait);
+        assert_ne!(draw_at(bar(Some(since)), since).0, RedrawRequest::Wait);
     }
 }

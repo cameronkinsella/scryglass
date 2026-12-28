@@ -2,7 +2,7 @@ use iced::widget::{Space, Stack, center, column, container, mouse_area};
 use iced::{Element, Length, mouse};
 
 use crate::app::state::{Direction, DisplayedImage, Session, Viewer};
-use crate::app::{Message, SPINNER_DELAY, Shared, Window};
+use crate::app::{Message, Shared, Window};
 use crate::components::{
     context_menu, empty, filmstrip, footer, info_panel, nav_slider, video_controls,
 };
@@ -140,17 +140,12 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Messa
                         "…".to_string()
                     };
 
-                    let loading = viewer
-                        .pending_since
-                        .map(|since| since.elapsed())
-                        .filter(|elapsed| *elapsed >= SPINNER_DELAY);
-
                     let footer = footer::view(
                         &dims,
                         &ui::file_size_label(viewer.current_file_size),
                         &zoom,
                         &viewer.nav.position_label(),
-                        loading,
+                        viewer.pending_since,
                         crate::components::favorites::footer_star(win, shared),
                     );
                     col = col.push(footer);
@@ -393,44 +388,21 @@ fn edge_overlay<'a>(hovered: Option<Direction>, bottom_reserve: f32) -> Element<
 
 pub(crate) fn spinner<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     let footer_visible = shared.config.standard.chrome.footer && !win.fullscreen;
-    let opening = win
-        .opening_since
-        .filter(|since| since.elapsed() >= SPINNER_DELAY);
-    match win.viewer() {
-        _ if opening.is_some() => {
-            let elapsed = opening.map(|since| since.elapsed()).unwrap_or_default();
-            center(ui::spinner::spinner(elapsed)).into()
-        }
-        Some(viewer)
-            if matches!(viewer.displayed, DisplayedImage::None)
-                && viewer
-                    .pending_since
-                    .is_some_and(|since| since.elapsed() >= SPINNER_DELAY) =>
-        {
-            let elapsed = viewer
-                .pending_since
-                .map(|since| since.elapsed())
-                .unwrap_or_default();
-            center(ui::spinner::spinner(elapsed)).into()
-        }
-        Some(viewer)
-            if !footer_visible
-                && viewer
-                    .pending_since
-                    .is_some_and(|since| since.elapsed() >= SPINNER_DELAY) =>
-        {
-            let elapsed = viewer
-                .pending_since
-                .map(|since| since.elapsed())
-                .unwrap_or_default();
-            iced::widget::container(ui::spinner::spinner_sized(elapsed, 14.0))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .align_x(iced::Alignment::End)
-                .align_y(iced::Alignment::End)
-                .padding(12)
-                .into()
-        }
+    if let Some(since) = win.opening_since {
+        return center(ui::spinner::spinner(since)).into();
+    }
+    let loading = win
+        .viewer()
+        .and_then(|viewer| Some((&viewer.displayed, viewer.pending_since?)));
+    match loading {
+        Some((DisplayedImage::None, since)) => center(ui::spinner::spinner(since)).into(),
+        Some((_, since)) if !footer_visible => container(ui::spinner::spinner_sized(since, 14.0))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(iced::Alignment::End)
+            .align_y(iced::Alignment::End)
+            .padding(12)
+            .into(),
         _ => empty(),
     }
 }
@@ -441,6 +413,37 @@ mod tests {
     use crate::app::Modal;
     use crate::app::test_support::viewing_app;
     use crate::components::toolbar::OpenMenu;
+
+    #[test]
+    fn it_spins_only_while_something_loads_out_of_the_footers_sight() {
+        use crate::app::test_support::draw_at;
+        use iced::time::Instant;
+        use iced::window::RedrawRequest;
+        let since = Instant::now();
+        let spins = |app: &crate::app::test_support::TestApp| {
+            let (next, _) = draw_at(spinner(&app.window, &app.shared), since);
+            next != RedrawRequest::Wait
+        };
+        let mut app = viewing_app(&["a.png"], 0);
+        app.shared.config.standard.chrome.footer = true;
+        app.viewer_mut().unwrap().pending_since = None;
+        assert!(!spins(&app));
+        app.viewer_mut().unwrap().pending_since = Some(since);
+        assert!(spins(&app));
+
+        // Over an image, the footer has the spinner if it is there.
+        app.viewer_mut().unwrap().displayed = DisplayedImage::Full {
+            original_size: (10, 10),
+        };
+        assert!(!spins(&app));
+        app.shared.config.standard.chrome.footer = false;
+        assert!(spins(&app));
+
+        app.viewer_mut().unwrap().pending_since = None;
+        assert!(!spins(&app));
+        app.window.opening_since = Some(since);
+        assert!(spins(&app));
+    }
 
     #[test]
     fn edge_nav_is_on_by_default_with_several_files() {

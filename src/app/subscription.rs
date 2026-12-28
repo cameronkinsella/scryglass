@@ -1,6 +1,6 @@
 //! Subscriptions: translate runtime events (keyboard, mouse, file drops,
-//! window) into messages, and drive the timers for spinners, animation,
-//! and video frame pacing.
+//! window) into messages, and drive the timers for animation and video frame
+//! pacing.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use super::shortcuts;
 use super::{
-    App, Envelope, MediaMessage, Message, OpenMessage, VideoMessage, ViewerMessage, Window,
-    WindowMessage,
+    App, Envelope, Message, OpenMessage, VideoMessage, ViewerMessage, Window, WindowMessage,
 };
 
 /// Daemon subscription: per-window input events and timers, plus window
@@ -130,22 +129,7 @@ fn window_subscriptions(
         );
     }
 
-    // The opening spinner runs before any viewer exists.
-    if win.opening_since.is_some() {
-        subs.push(
-            iced::time::every(Duration::from_millis(33))
-                .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-        );
-    }
-
     if let Some(viewer) = win.viewer() {
-        if viewer.pending_since.is_some() && win.opening_since.is_none() {
-            subs.push(
-                iced::time::every(Duration::from_millis(33))
-                    .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-            );
-        }
-
         if viewer.pending_since.is_none()
             && !win.minimized
             && viewer.anim_player.is_animating()
