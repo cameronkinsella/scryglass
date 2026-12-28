@@ -190,6 +190,7 @@ error-name-empty = 名称不能为空
 error-name-invalid = 名称包含无效字符
 error-name-extension = 名称必须保留受支持的图像扩展名
 error-name-taken = 已存在同名文件
+error-explorer-busy = 之前的请求仍在等待文件资源管理器响应
 error-no-such-path = { $path }：没有这个文件或文件夹
 error-unsupported-type = 不支持的文件类型
 error-unsupported-extension = 不支持的文件类型（.{ $extension }）

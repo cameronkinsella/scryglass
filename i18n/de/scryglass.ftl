@@ -190,6 +190,7 @@ error-name-empty = Der Name darf nicht leer sein
 error-name-invalid = Der Name enthält ungültige Zeichen
 error-name-extension = Der Name muss eine unterstützte Bilddateiendung behalten
 error-name-taken = Eine Datei mit diesem Namen ist bereits vorhanden
+error-explorer-busy = eine frühere Anfrage wartet noch auf den Datei-Explorer
 error-no-such-path = { $path }: Datei oder Ordner nicht gefunden
 error-unsupported-type = nicht unterstützter Dateityp
 error-unsupported-extension = nicht unterstützter Dateityp (.{ $extension })

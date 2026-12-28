@@ -8,6 +8,7 @@ pub enum Message {
     CopyFilePath,
     CopyFilename,
     OpenImageLocation,
+    OpenImageLocationFinished(Result<(), String>),
     ImageProperties,
 }
 use iced::{Element, Task};
@@ -159,9 +160,25 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let Some(viewer) = win.viewer() else {
                 return Task::none();
             };
-            crate::platform::reveal_in_file_manager(&viewer.current_disk_path());
-            Task::none()
+            Task::perform(
+                crate::platform::reveal_in_file_manager(viewer.current_disk_path()),
+                |result| {
+                    AppMessage::ContextMenu(ContextMenuMessage::OpenImageLocationFinished(
+                        result.map_err(|e| e.to_string()),
+                    ))
+                },
+            )
         }
+
+        Message::OpenImageLocationFinished(result) => match result {
+            Ok(()) => Task::none(),
+            Err(e) => push_toast(
+                win,
+                shared,
+                ToastKind::Error,
+                fl!("failed-open", reason = e),
+            ),
+        },
 
         Message::ImageProperties => {
             win.context_menu_pos = None;
@@ -194,6 +211,31 @@ mod tests {
         app.window.context_menu_pos = Some(iced::Point::ORIGIN);
         let _ = update(&mut app.window, &mut app.shared, Message::Dismiss);
         assert!(app.window.context_menu_pos.is_none());
+    }
+
+    #[test]
+    fn open_image_location_leaves_the_file_manager_to_a_task() {
+        let mut app = viewing_app(&["a.png"], 0);
+        app.window.context_menu_pos = Some(iced::Point::ORIGIN);
+        // Never run the task, it would open a real file manager window.
+        let task = update(&mut app.window, &mut app.shared, Message::OpenImageLocation);
+        assert!(app.window.context_menu_pos.is_none());
+        assert_eq!(task.units(), 1);
+    }
+
+    #[tokio::test]
+    async fn open_image_location_finished_toasts_only_on_failure() {
+        let mut app = viewing_app(&["a.png"], 0);
+        let mut finish = |result| {
+            let message = Message::OpenImageLocationFinished(result);
+            let _ = update(&mut app.window, &mut app.shared, message);
+            app.window.toasts.clone()
+        };
+        assert!(finish(Ok(())).is_empty());
+        let toasts = finish(Err("nope".into()));
+        assert_eq!(toasts.len(), 1);
+        assert_eq!(toasts[0].kind, ToastKind::Error);
+        assert!(toasts[0].text.contains("nope"));
     }
 
     // push_toast schedules a tokio timer, so this needs a runtime in scope.
