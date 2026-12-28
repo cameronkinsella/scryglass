@@ -8,4 +8,6 @@ use serde::{Deserialize, Serialize};
 pub struct FolderPanelConfig {
     /// Offer the panel.
     pub enabled: bool,
+    /// List what the system hides, too.
+    pub show_hidden: bool,
 }

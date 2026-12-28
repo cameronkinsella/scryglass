@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn it_spins_only_until_the_folder_has_been_read() {
-        let (mut panel, _) = Panel::open("pics".into(), None);
+        let (mut panel, _) = Panel::open("pics".into(), None, false);
         let spins = |panel: &Panel| {
             let list = list(panel, window::Id::unique(), None, WIDTH, 100.0);
             draw_at(list, Instant::now()).0 != RedrawRequest::Wait

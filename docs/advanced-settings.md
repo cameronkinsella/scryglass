@@ -206,6 +206,7 @@ something.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enabled` | bool | `false` | Offer the panel. When off, its shortcut and toolbar button are gone and it uses no resources. |
+| `show_hidden` | bool | `false` | Also list what is hidden: entries with the hidden attribute on Windows, and names that start with a dot elsewhere. Applies the next time the panel opens. |
 
 `Up` and `Down` select, `Right` looks inside a folder, `Left` goes up, and
 `Enter` opens the selected folder or archive. A click on a folder in the path

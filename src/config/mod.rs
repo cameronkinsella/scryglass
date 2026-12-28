@@ -590,7 +590,10 @@ mod tests {
                         trim_after: Duration::from_secs(12),
                     },
                 },
-                folder_panel: FolderPanelConfig { enabled: true },
+                folder_panel: FolderPanelConfig {
+                    enabled: true,
+                    show_hidden: true,
+                },
                 startup: StartupConfig {
                     present_mode: PresentMode::NoVsync,
                 },

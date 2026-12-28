@@ -58,13 +58,18 @@ pub(super) struct Panel {
     /// instant. Each is the parent of the next.
     above: Vec<(PathBuf, Arc<[Entry]>)>,
     turn: Arc<Semaphore>,
+    show_hidden: bool,
 }
 
 impl Panel {
     /// Open on `dir`, with the entry called `target` selected.
-    pub fn open(dir: PathBuf, target: Option<OsString>) -> (Self, Task<Message>) {
+    pub fn open(
+        dir: PathBuf,
+        target: Option<OsString>,
+        show_hidden: bool,
+    ) -> (Self, Task<Message>) {
         let turn = Arc::new(Semaphore::new(1));
-        let (task, listing) = start_read(&dir, &turn);
+        let (task, listing) = start_read(&dir, &turn, show_hidden);
         let panel = Self {
             dir,
             listing,
@@ -76,6 +81,7 @@ impl Panel {
             target,
             above: Vec::new(),
             turn,
+            show_hidden,
         };
         (panel, task)
     }
@@ -161,7 +167,7 @@ impl Panel {
     }
 
     fn go(&mut self, dir: PathBuf, target: Option<OsString>) -> Task<Message> {
-        let (task, listing) = start_read(&dir, &self.turn);
+        let (task, listing) = start_read(&dir, &self.turn, self.show_hidden);
         self.dir = dir;
         self.listing = listing;
         self.target = target;
@@ -217,8 +223,10 @@ impl Panel {
     }
 }
 
-fn start_read(dir: &Path, turn: &Arc<Semaphore>) -> (Task<Message>, Listing) {
-    let (task, read) = reader::read(dir.to_path_buf(), turn.clone(), reader::list_folder);
+fn start_read(dir: &Path, turn: &Arc<Semaphore>, show_hidden: bool) -> (Task<Message>, Listing) {
+    let list =
+        move |dir: &Path, wanted: &dyn Fn() -> bool| reader::list_folder(dir, show_hidden, wanted);
+    let (task, read) = reader::read(dir.to_path_buf(), turn.clone(), list);
     let since = Instant::now();
     (task, Listing::Reading { since, _read: read })
 }
@@ -233,7 +241,7 @@ mod tests {
     }
 
     fn panel(dir: &str, names: &[&str]) -> Panel {
-        let (mut panel, _) = Panel::open(dir.into(), None);
+        let (mut panel, _) = Panel::open(dir.into(), None, false);
         panel.listed(Path::new(dir), Ok(listing(names)));
         panel
     }
@@ -289,7 +297,7 @@ mod tests {
 
     #[test]
     fn a_filter_typed_during_a_read_applies_to_its_result() {
-        let (mut panel, _) = Panel::open("pics".into(), None);
+        let (mut panel, _) = Panel::open("pics".into(), None, false);
         panel.set_filter("b".into());
         panel.listed(Path::new("pics"), Ok(listing(&["a", "b"])));
         assert_eq!(shown(&panel), ["b"]);
@@ -354,7 +362,7 @@ mod tests {
 
     #[test]
     fn a_target_that_is_gone_selects_the_first_row() {
-        let (mut panel, _) = Panel::open("pics".into(), Some("gone.zip".into()));
+        let (mut panel, _) = Panel::open("pics".into(), Some("gone.zip".into()), false);
         panel.listed(Path::new("pics"), Ok(listing(&["a", "b"])));
         assert_eq!(selected(&panel), Some("a"));
     }

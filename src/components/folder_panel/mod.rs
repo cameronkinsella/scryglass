@@ -123,7 +123,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
     let height = view::list_height(win, shared);
     let Some(panel) = win.folder_panel.open.as_deref_mut() else {
         return match message {
-            Message::Show | Message::Toggle => show(win),
+            Message::Show | Message::Toggle => show(win, shared),
             _ => Task::none(),
         };
     };
@@ -174,7 +174,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
     ])
 }
 
-fn show(win: &mut Window) -> Task<AppMessage> {
+fn show(win: &mut Window, shared: &Shared) -> Task<AppMessage> {
     if win.modal.is_some() {
         return Task::none();
     }
@@ -192,7 +192,8 @@ fn show(win: &mut Window) -> Task<AppMessage> {
     };
     win.help_open = false;
     win.zoom_slider_open = false;
-    let (panel, read) = Panel::open(dir, target);
+    let show_hidden = shared.config.advanced.folder_panel.show_hidden;
+    let (panel, read) = Panel::open(dir, target, show_hidden);
     win.folder_panel.open = Some(Box::new(panel));
     read.map(AppMessage::FolderPanel)
 }

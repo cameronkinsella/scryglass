@@ -336,7 +336,7 @@ fn only_what_arrives_by_itself_is_passive() {
 fn shown(names: &[&str]) -> (App, window::Id) {
     let mut app = enabled(viewing_app(&["/pics/iceland/a.png"], 0));
     let dir = absolute(Path::new("/pics")).unwrap();
-    let (mut panel, _) = Panel::open(dir.clone(), None);
+    let (mut panel, _) = Panel::open(dir.clone(), None, false);
     let entry = |name: &&str| Entry::new(name.into(), name.ends_with(".zip"));
     panel.listed(&dir, Ok(names.iter().map(entry).collect()));
     app.window.folder_panel.open = Some(Box::new(panel));
@@ -459,7 +459,7 @@ async fn every_folder_in_the_path_can_be_clicked_but_the_last() {
     let (mut app, id) = shown(&["day 1"]);
     let dir = absolute(Path::new("/pics/trips/iceland")).unwrap();
     let open = &mut app.windows.get_mut(&id).unwrap().folder_panel.open;
-    *open = Some(Box::new(Panel::open(dir.clone(), None).0));
+    *open = Some(Box::new(Panel::open(dir.clone(), None, false).0));
     let click = |name: &str| {
         let mut ui = simulator(app_view(&app, id));
         ui.click(name).unwrap();
@@ -476,7 +476,7 @@ async fn every_folder_in_the_path_can_be_clicked_but_the_last() {
 /// The window with the panel on `dir`, before it has been read.
 fn reading(dir: &Path) -> (App, window::Id) {
     let (mut app, id) = shown(&[]);
-    *open_panel(&mut app, id) = Panel::open(dir.to_path_buf(), None).0;
+    *open_panel(&mut app, id) = Panel::open(dir.to_path_buf(), None, false).0;
     (app, id)
 }
 

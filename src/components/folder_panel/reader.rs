@@ -1,6 +1,7 @@
 //! Reads one folder for the panel, off the UI thread.
 
 use std::ffi::OsString;
+use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -69,13 +70,20 @@ pub(super) fn read(
 
 /// The subfolders of `dir` and then its archives, each in the order of the
 /// platform's file manager.
-pub(super) fn list_folder(dir: &Path, wanted: &dyn Fn() -> bool) -> io::Result<Vec<Entry>> {
+pub(super) fn list_folder(
+    dir: &Path,
+    show_hidden: bool,
+    wanted: &dyn Fn() -> bool,
+) -> io::Result<Vec<Entry>> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir)? {
         if !wanted() {
             return Ok(Vec::new());
         }
         let entry = entry?;
+        if !show_hidden && is_hidden(&entry) {
+            continue;
+        }
         let Ok(mut kind) = entry.file_type() else {
             continue;
         };
@@ -95,6 +103,21 @@ pub(super) fn list_folder(dir: &Path, wanted: &dyn Fn() -> bool) -> io::Result<V
         a_archive.cmp(b_archive).then_with(|| name_key_cmp(a, b))
     });
     Ok(found.into_iter().map(|(_, _, entry)| entry).collect())
+}
+
+#[cfg(windows)]
+fn is_hidden(entry: &DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_HIDDEN;
+
+    // The attributes came with the listing, so this doesn't touch the disk.
+    let metadata = entry.metadata();
+    metadata.is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+}
+
+#[cfg(not(windows))]
+fn is_hidden(entry: &DirEntry) -> bool {
+    entry.file_name().as_encoded_bytes().starts_with(b".")
 }
 
 #[cfg(test)]
@@ -132,7 +155,7 @@ mod tests {
         for file in ["b 10.zip", "b 2.cbz", "photo.png", "notes.txt", "A.7z"] {
             std::fs::write(dir.path().join(file), []).unwrap();
         }
-        let entries = list_folder(dir.path(), &|| true).unwrap();
+        let entries = list_folder(dir.path(), false, &|| true).unwrap();
         assert_eq!(
             names(&entries),
             [
@@ -152,7 +175,7 @@ mod tests {
     fn a_folder_named_like_an_archive_is_a_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("old.zip")).unwrap();
-        let entries = list_folder(dir.path(), &|| true).unwrap();
+        let entries = list_folder(dir.path(), false, &|| true).unwrap();
         assert!(!entries[0].is_archive);
     }
 
@@ -166,13 +189,16 @@ mod tests {
         std::fs::create_dir(&shown).unwrap();
         symlink(dir.path().join("elsewhere"), shown.join("linked")).unwrap();
         symlink(dir.path().join("gone"), shown.join("broken")).unwrap();
-        assert_eq!(names(&list_folder(&shown, &|| true).unwrap()), ["linked"]);
+        assert_eq!(
+            names(&list_folder(&shown, false, &|| true).unwrap()),
+            ["linked"]
+        );
     }
 
     #[test]
     fn a_missing_folder_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(list_folder(&dir.path().join("gone"), &|| true).is_err());
+        assert!(list_folder(&dir.path().join("gone"), false, &|| true).is_err());
     }
 
     #[test]
@@ -183,8 +209,35 @@ mod tests {
         }
         let asked = AtomicUsize::new(0);
         let wanted = || asked.fetch_add(1, Ordering::Relaxed) < 3;
-        assert!(list_folder(dir.path(), &wanted).unwrap().is_empty());
+        assert!(list_folder(dir.path(), false, &wanted).unwrap().is_empty());
         assert_eq!(asked.into_inner(), 4);
+    }
+
+    #[test]
+    fn hidden_entries_are_listed_only_on_request() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".dot.zip"), []).unwrap();
+        std::fs::write(dir.path().join("shown.zip"), []).unwrap();
+        #[cfg(windows)]
+        for (name, attribute) in [("hidden.zip", 2), ("system.zip", 4)] {
+            use std::os::windows::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create_new(true).attributes(attribute);
+            options.open(dir.path().join(name)).unwrap();
+        }
+        let listed = |show_hidden| {
+            let mut names = names(&list_folder(dir.path(), show_hidden, &|| true).unwrap());
+            names.sort();
+            names
+        };
+        if cfg!(windows) {
+            assert_eq!(listed(false), [".dot.zip", "shown.zip", "system.zip"]);
+            let all = [".dot.zip", "hidden.zip", "shown.zip", "system.zip"];
+            assert_eq!(listed(true), all);
+        } else {
+            assert_eq!(listed(false), ["shown.zip"]);
+            assert_eq!(listed(true), [".dot.zip", "shown.zip"]);
+        }
     }
 
     #[test]
