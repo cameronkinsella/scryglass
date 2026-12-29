@@ -925,10 +925,11 @@ mod tests {
         ] {
             std::fs::write(path, vec![0; size]).unwrap();
         }
-        // Watch an empty folder, so no notification can clear the seeded values.
-        // macOS can report writes from just before a watch began.
-        let quiet = tempfile::tempdir().unwrap();
-        let watch = crate::app::folder_watch::FolderWatch::new(quiet.path().to_path_buf()).unwrap();
+        let mut watch =
+            crate::app::folder_watch::FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        // Give the test a cache the watcher doesn't know. macOS can still report
+        // the new folder after the watch began, which clears the watcher's own.
+        Arc::get_mut(&mut watch).unwrap().metadata = Default::default();
         for rescan_only in [true, false] {
             // Seed older values, which only a fresh read replaces.
             watch.metadata.read(old_files.to_vec(), true);
