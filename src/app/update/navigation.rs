@@ -407,6 +407,26 @@ fn unsupported_file_message(path: &Path) -> Option<String> {
     }
 }
 
+/// Opens the folder of `image` at that image. If it is gone, the folder opens at
+/// its first one.
+#[cfg(feature = "favorites")]
+pub(crate) fn open_at(win: &mut Window, shared: &Shared, image: PathBuf) -> Task<Message> {
+    let opening_since = Instant::now();
+    win.opening_since = Some(opening_since);
+    let display = shared.config.standard.display.clone();
+    let disk = shared.pipeline.disk();
+    let target = async move {
+        let kept = image.clone();
+        tokio::task::spawn_blocking(move || match image.parent() {
+            Some(folder) if !image.exists() => folder.to_path_buf(),
+            _ => image,
+        })
+        .await
+        .unwrap_or(kept)
+    };
+    Task::future(target).then(move |path| open_path(path, &display, opening_since, disk.clone()))
+}
+
 /// Shared logic for opening a path (from drop, dialog, or CLI argument).
 ///
 /// A file opens at that file within its parent directory. A directory

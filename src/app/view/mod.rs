@@ -60,7 +60,7 @@ fn window_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> 
 
 fn help<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     if win.help_open {
-        crate::components::help::view(crate::components::favorites::is_enabled(shared))
+        crate::components::help::view(shared)
     } else {
         empty()
     }

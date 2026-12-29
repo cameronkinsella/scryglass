@@ -2,8 +2,8 @@ mod view;
 
 use iced::Element;
 
-use crate::app::Message;
+use crate::app::{Message, Shared};
 
-pub(crate) fn view<'a>(favorites: bool) -> Element<'a, Message> {
-    view::help_overlay(favorites)
+pub(crate) fn view<'a>(shared: &Shared) -> Element<'a, Message> {
+    view::help_overlay(shared)
 }

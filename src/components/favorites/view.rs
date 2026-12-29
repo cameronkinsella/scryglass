@@ -16,7 +16,7 @@ pub(crate) fn footer_star<'a>(win: &Window, shared: &Shared) -> Option<Element<'
     let is_fs = target.is_fs();
     let starred = is_fs && shared.favorites.contains(&target.path);
     let icon = if starred {
-        icons::star_fill().style(theme::star)
+        icons::star_fill().style(theme::gold)
     } else {
         icons::star()
     };

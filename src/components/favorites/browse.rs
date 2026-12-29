@@ -16,7 +16,7 @@ use crate::app::state::{Session, Viewer};
 use crate::app::target::Target;
 use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{
-    complete_navigation, fire_resort, open_path, open_viewer, push_toast, resolve_sort,
+    complete_navigation, fire_resort, open_at, open_path, open_viewer, push_toast, resolve_sort,
     sorting_changed,
 };
 use crate::app::{Message as AppMessage, OpenMessage, Shared, Window};
@@ -364,23 +364,7 @@ pub(super) fn leave(win: &mut Window, shared: &mut Shared) -> Task<AppMessage> {
         }
         Some((Source::Fs, image)) => {
             let image = image.clone();
-            let opening_since = Instant::now();
-            win.opening_since = Some(opening_since);
-            let display = shared.config.standard.display.clone();
-            let disk = shared.pipeline.disk();
-            // A deleted image leaves its folder to go back to.
-            let target = async move {
-                let kept = image.clone();
-                tokio::task::spawn_blocking(move || match image.parent() {
-                    Some(folder) if !image.exists() => folder.to_path_buf(),
-                    _ => image,
-                })
-                .await
-                .unwrap_or(kept)
-            };
-            Task::future(target)
-                .then(move |path| open_path(path, &display, opening_since, disk.clone()))
-                .map(close_if_unreadable)
+            open_at(win, shared, image).map(close_if_unreadable)
         }
     }
 }

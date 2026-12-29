@@ -40,12 +40,12 @@ pub(crate) use media_tasks::{
     show_placeholder, try_start_shared_anim,
 };
 pub(crate) use navigation::open_path;
-#[cfg(feature = "favorites")]
-pub(crate) use navigation::resolve_sort;
 pub(crate) use navigation::{
     complete_navigation, fire_resort, fire_resort_if_changed, navigate, open_viewer,
     resolve_pending_nav, scrub_to,
 };
+#[cfg(feature = "favorites")]
+pub(crate) use navigation::{open_at, resolve_sort};
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
 use super::message::{

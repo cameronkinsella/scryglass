@@ -175,9 +175,9 @@ pub fn accent_text(theme: &Theme) -> text::Style {
     }
 }
 
-/// The gold of a favorite's star.
+/// The gold of a star.
 #[cfg(feature = "favorites")]
-pub fn star(theme: &Theme) -> text::Style {
+pub fn gold(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(theme.palette().warning),
     }
