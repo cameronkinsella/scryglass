@@ -95,7 +95,10 @@ fn run_pipeline(
     looping: &Arc<AtomicBool>,
 ) -> Result<(), ffmpeg::Error> {
     init_ffmpeg()?;
-    let mut input = ffmpeg::format::input(path)?;
+    // FFmpeg asks before every read, so ending playback also ends a slow open.
+    let interrupt = stop.clone();
+    let mut input =
+        ffmpeg::format::input_with_interrupt(path, move || interrupt.load(Ordering::Relaxed))?;
 
     let container_secs = if input.duration() > 0 {
         // `duration()` is in AV_TIME_BASE units (microseconds).
@@ -630,6 +633,29 @@ mod tests {
         let displayed = turned_size((frame.width, frame.height), frame.rotation);
         assert_eq!((still.width, still.height), displayed);
         assert_eq!(still.native_size, displayed);
+    }
+
+    #[test]
+    fn ending_playback_stops_the_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mp4");
+        std::fs::write(&path, "not a video").unwrap();
+        let (tx, _frames) = mpsc::sync_channel(1);
+        let (pcm_tx, _pcm) = mpsc::sync_channel(1);
+        let result = run_pipeline(
+            &path,
+            Duration::ZERO,
+            &Arc::new(AtomicBool::new(true)),
+            &AtomicU64::default(),
+            &AtomicU64::default(),
+            &Arc::default(),
+            tx,
+            pcm_tx,
+            false,
+            &Arc::default(),
+        );
+        // Reading the file would give `InvalidData`.
+        assert_eq!(result, Err(ffmpeg::Error::Exit));
     }
 
     #[test]
