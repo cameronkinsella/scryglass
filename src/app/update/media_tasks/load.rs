@@ -70,7 +70,7 @@ pub(crate) fn fire_load(
         if store.tracks(lease) {
             // Keep the higher demand, and reconcile even when it is unchanged:
             // the touch heals an entry whose completion message was lost, and
-            // renewal unparks one whose uploads kept failing.
+            // renewal unparks one whose upload failed.
             let outcome = store.renew(lease, want.max(lease.want()));
             return run_jobs(window, outcome.jobs, pipeline, lane, view);
         }

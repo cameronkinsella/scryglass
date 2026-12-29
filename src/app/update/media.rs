@@ -625,7 +625,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
             // Raise the on-screen image's lease to a full-res texture for crisp
             // zoom. The store re-uploads from the RAM it already holds, and the
-            // renewal unparks an entry whose uploads kept failing.
+            // renewal unparks an entry whose upload failed.
             let Some(lease) = viewer.cache.get(&path) else {
                 return Task::none();
             };
