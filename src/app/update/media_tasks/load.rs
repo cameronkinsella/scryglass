@@ -10,6 +10,7 @@ use crate::app::{MediaMessage, Message, Shared};
 use crate::config::PrefetchVram;
 use crate::media::DecodedMedia;
 use crate::media::pipeline::{Lane, Pipeline};
+use crate::media::registry::DecodeOpts;
 use crate::media::store::{Anim, ImageKey, Job, RamImage, Store, Tier};
 
 use super::{fit_zoom, lane_for, prefetch_want, submit_and_wait, view_target};
@@ -181,13 +182,21 @@ fn run_job(
     zoom_override: Option<f32>,
 ) -> Task<Message> {
     match job {
-        Job::Decode { key, path, source } => {
+        Job::Decode {
+            key,
+            path,
+            source,
+            replaces,
+        } => {
             let generation = pipeline.generation_for(window);
             let load = pipeline.load_for(
                 window,
                 source,
                 path.clone(),
-                pipeline.decode_opts(),
+                DecodeOpts {
+                    refuse_partial: replaces,
+                    ..pipeline.decode_opts()
+                },
                 lane,
                 generation,
             );

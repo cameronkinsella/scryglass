@@ -479,7 +479,7 @@ impl Viewer {
     /// now (its lease's cell is filled). The store-era replacement for the old
     /// "is it cached" check: a lease without a texture (still decoding, or
     /// decayed) does not count, so navigation never moves onto a blank.
-    fn has_resident_texture(&self, path: &std::path::Path) -> bool {
+    pub fn has_resident_texture(&self, path: &std::path::Path) -> bool {
         self.cache
             .get(path)
             .is_some_and(|lease| lease.texture().is_some())

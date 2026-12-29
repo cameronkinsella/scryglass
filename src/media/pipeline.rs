@@ -259,6 +259,9 @@ impl Pipeline {
             let background = matches!(lane, Lane::Prefetch);
             let media = tokio::task::spawn_blocking(move || {
                 let decode = || {
+                    if opts.refuse_partial && jpeg_is_cut_short(&bytes) {
+                        return Err(MediaError::Decode("the file is not complete".into()));
+                    }
                     let src_size = bytes.len() as u64;
                     let magic = &bytes[..bytes.len().min(16)];
                     let format = registry::global()
@@ -292,6 +295,36 @@ impl Pipeline {
                 return Err(MediaError::Cancelled);
             }
             Ok(media)
+        }
+    }
+}
+
+/// Whether `bytes` is a JPEG that stops before its end marker. The decoder
+/// fills what is missing with grey and reports no error. The search starts at
+/// the image data, since an embedded preview has an end marker of its own.
+/// Marker layout: ITU-T T.81, annex B.
+fn jpeg_is_cut_short(bytes: &[u8]) -> bool {
+    const START_OF_SCAN: u8 = 0xDA;
+    let Some(mut rest) = bytes.strip_prefix(&[0xFF, 0xD8]) else {
+        return false;
+    };
+    loop {
+        // Any number of fill bytes may come before a marker.
+        while let [0xFF, 0xFF, ..] = rest {
+            rest = &rest[1..];
+        }
+        let [0xFF, marker, high, low, ..] = *rest else {
+            // Zeros where a marker belongs are space the writer has set aside.
+            // Anything else is the decoder's to judge.
+            return rest.len() < 4 || rest[0] == 0;
+        };
+        let end = 2 + usize::from(u16::from_be_bytes([high, low]));
+        let Some(next) = rest.get(end..) else {
+            return true;
+        };
+        rest = next;
+        if marker == START_OF_SCAN {
+            return !rest.windows(2).rev().any(|pair| pair == [0xFF, 0xD9]);
         }
     }
 }
@@ -651,6 +684,75 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, out.into_inner()).unwrap();
         path
+    }
+
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let gradient = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 5) as u8, (x * y) as u8])
+        });
+        let mut out = Cursor::new(Vec::new());
+        gradient
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_jpeg_cut_anywhere_is_not_complete() {
+        let whole = jpeg(64, 48);
+        assert!(!jpeg_is_cut_short(&whole));
+        for cut in (2..whole.len()).step_by(37).chain([whole.len() - 1]) {
+            assert!(jpeg_is_cut_short(&whole[..cut]), "cut at {cut}");
+        }
+        // Space set aside first and filled in later.
+        let mut reserved = whole.clone();
+        reserved[whole.len() / 2..].fill(0);
+        assert!(jpeg_is_cut_short(&reserved));
+    }
+
+    #[test]
+    fn an_embedded_preview_does_not_complete_a_jpeg() {
+        let preview = jpeg(8, 8);
+        let mut whole = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        whole.extend(u16::try_from(preview.len() + 2).unwrap().to_be_bytes());
+        whole.extend(&preview);
+        whole.extend(&jpeg(64, 48)[2..]);
+        assert!(!jpeg_is_cut_short(&whole));
+        assert!(jpeg_is_cut_short(&whole[..whole.len() - 40]));
+    }
+
+    #[test]
+    fn data_after_the_end_and_other_formats_pass() {
+        let mut trailing = jpeg(16, 16);
+        trailing.extend([1, 2, 3]);
+        assert!(!jpeg_is_cut_short(&trailing));
+        assert!(!jpeg_is_cut_short(b"\x89PNG\r\n\x1a\n"));
+        assert!(!jpeg_is_cut_short(&[]));
+    }
+
+    #[tokio::test]
+    async fn only_a_changed_file_is_refused_for_being_cut_short() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a.jpg");
+        let whole = jpeg(64, 48);
+        std::fs::write(&path, &whole[..whole.len() - 40]).unwrap();
+        let pipeline = Pipeline::new(None);
+        let window = window::Id::unique();
+        for refuse_partial in [false, true] {
+            let opts = DecodeOpts {
+                refuse_partial,
+                ..DecodeOpts::default()
+            };
+            let load = pipeline.load_for(
+                window,
+                Source::Fs,
+                path.clone(),
+                opts,
+                Lane::Current,
+                pipeline.generation_for(window),
+            );
+            assert_eq!(load.await.is_err(), refuse_partial);
+        }
     }
 
     #[tokio::test]

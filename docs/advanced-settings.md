@@ -194,7 +194,8 @@ adds or removes the current image, and `Shift+S` browses the list. `Enter`, or
 The list is saved as `favorites.toml` beside `config.toml`. It is read when
 scryglass starts, so close scryglass before editing it by hand. Files that can't
 be found are left out while browsing but stay in the list, since their drive may
-only be disconnected. Images inside archives can't be added.
+only be disconnected. Images inside archives can't be added. An image that
+another program changes isn't refreshed while browsing the list.
 
 ### Folder panel (`[advanced.folder_panel]`)
 

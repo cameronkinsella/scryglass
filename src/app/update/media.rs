@@ -110,15 +110,20 @@ pub enum Message {
         revision: u64,
         explorer_active: bool,
     },
+    /// Files in the open folder were just written, maybe not completely yet.
+    FilesChanged(Changes),
+    /// The folder went quiet after changes to these files.
+    FilesSettled(Changes),
 }
 use iced::Task;
 
 use crate::anim::AnimMessage;
+use crate::app::folder_watch::Changes;
 use crate::app::state::DisplayedImage;
 use crate::app::update::media_tasks::fire_thumb;
 use crate::app::update::{
-    complete_navigation, fire_thumbnailer, refresh_thumbs, resolve_pending_nav, run_jobs,
-    show_loaded, show_placeholder,
+    complete_navigation, fire_thumbnailer, refresh, refresh_thumbs, resolve_pending_nav, run_jobs,
+    run_jobs_at, show_loaded, show_placeholder,
 };
 use crate::app::viewer_math::compute_zoom;
 use crate::app::{Message as AppMessage, Shared, Window};
@@ -140,6 +145,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let pipeline = shared.pipeline.clone();
             let original_size = ram.original_size;
             let turnable = fits_one_texture(&ram);
+            let mut zoom = None;
             // Install the RAM source. The store answers with the upload job that
             // mints the texture at the tier this image is wanted.
             let outcome = shared.store.on_decoded(key, *ram);
@@ -156,7 +162,17 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 }
                 // Put it on screen now. The texture lands shortly via
                 // TextureReady, and the blur stands in until it does.
-                if viewer.nav.current() == path {
+                if viewer.has_resident_texture(&path) || viewer.anim_player.has_cached(&path) {
+                    // Except a changed file: its old version stays up until
+                    // then. An unfocused window draws a copy made for its zoom,
+                    // so the new one is made for the same zoom.
+                    let size = turned_size(original_size, viewer.rotation);
+                    if viewer.nav.current() == path
+                        && viewer.displayed.original_size() == Some(size)
+                    {
+                        zoom = Some(viewer.zoom);
+                    }
+                } else if viewer.nav.current() == path {
                     if !turnable {
                         // A larger file took this one's place, and tiles never turn.
                         viewer.rotation = 0;
@@ -164,7 +180,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     show_loaded(viewer, &path, original_size, zoom_mode, viewport);
                 }
             }
-            let upload = run_jobs(win.id, outcome.jobs, &pipeline, Lane::Current, viewport);
+            let upload = run_jobs_at(
+                win.id,
+                outcome.jobs,
+                &pipeline,
+                Lane::Current,
+                viewport,
+                zoom,
+            );
             Task::batch([upload, resolve_pending_nav(win, shared)])
         }
 
@@ -269,6 +292,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             thumb,
         } => {
             // Not a still: the still store forgets it, and the leftover still lease drops.
+            let stale = shared.store.is_stale(&key);
             shared.store.abandon(&key);
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
@@ -312,7 +336,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             } else {
                 Task::none()
             };
-            Task::batch([play, toast, resolve_pending_nav(win, shared)])
+            let again = if stale {
+                refresh::files_changed(win, shared, [path])
+            } else {
+                Task::none()
+            };
+            Task::batch([play, toast, again, resolve_pending_nav(win, shared)])
         }
 
         Message::DecodeFailed { key, path, err } => {
@@ -320,8 +349,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let pipeline = shared.pipeline.clone();
             // Cancelled by a newer navigation: retry it if a holder still wants
             // it. A real failure or an animation: forget it.
-            let retry = matches!(err, MediaError::Cancelled);
-            let outcome = shared.store.on_decode_failed(&key, retry);
+            let cancelled = matches!(err, MediaError::Cancelled);
+            let outcome = shared.store.on_decode_failed(&key, cancelled);
             let retry_jobs = run_jobs(win.id, outcome.jobs, &pipeline, Lane::Current, viewport);
 
             let Some(viewer) = win.viewer_mut() else {
@@ -329,7 +358,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             };
             viewer.in_flight.remove(&path);
             viewer.in_flight_thumbs.remove(&path);
-            if retry {
+            // A changed file that cannot be read yet is no error either: it is
+            // tried again later, and any old version stays until then.
+            let kept = viewer
+                .cache
+                .get(&path)
+                .is_some_and(|lease| shared.store.tracks(lease))
+                || viewer.anim_player.has_cached(&path);
+            if cancelled || kept {
                 return retry_jobs;
             }
 
@@ -506,6 +542,15 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::none()
         }
 
+        Message::FilesChanged(changes) => {
+            let paths = refresh::affected(win, changes);
+            refresh::files_changed(win, shared, paths)
+        }
+        Message::FilesSettled(changes) => {
+            let paths = refresh::affected(win, changes);
+            refresh::files_settled(win, shared, &paths)
+        }
+
         Message::SortCompleted {
             files,
             request,
@@ -643,12 +688,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
     }
 }
-/// If this window's view is still standing in with its blur (or nothing at
-/// all) for exactly the image behind `key`, promote it to the full display
-/// now that a texture exists. This covers the image that became resident via
-/// a shared upload (another window's decode), so no decode of this window's
-/// own ever fired show_loaded. The store answers one window's upload job,
-/// and the router sweeps every other window through here on its completion.
+
 /// Whether a finished exact production should schedule the paced retry: it
 /// failed, and its target layer is still resident. A resting view runs no
 /// ambient demand passes, so nothing else would re-request the tile. An
@@ -661,6 +701,13 @@ fn exact_retry_wanted(
     failed && tiles.exact_serves(target)
 }
 
+/// If this window's view is still standing in with its blur (or nothing at
+/// all, or an older version of the file) for exactly the image behind `key`,
+/// promote it to the full display now that a texture exists. This covers the
+/// image that became resident via a shared upload (another window's decode),
+/// so no decode of this window's own ever fired show_loaded. The store answers
+/// one window's upload job, and the router sweeps every other window through
+/// here on its completion.
 pub(crate) fn promote_if_waiting(win: &mut Window, shared: &Shared, key: &ImageKey) {
     let viewport = win.viewport_size;
     let zoom_mode = shared.config.standard.display.zoom_mode;
@@ -668,18 +715,34 @@ pub(crate) fn promote_if_waiting(win: &mut Window, shared: &Shared, key: &ImageK
         return;
     };
     let target = match &viewer.displayed {
-        DisplayedImage::Placeholder(_) => viewer.displayed_path.clone(),
         // Nothing on screen at all (no thumbnail to stand in): the cursor
         // names what this window is waiting for. A fresh window opening an
         // image another window already holds in RAM runs no decode, so
         // this upload is its only signal.
         DisplayedImage::None => Some(viewer.nav.current().to_path_buf()),
-        _ => None,
+        _ => viewer.displayed_path.clone(),
     };
     let target = target.filter(|path| ImageKey::new(&viewer.source, path) == *key);
     if let Some(path) = target
         && let Some(ram) = shared.store.ram(key)
     {
+        let was_animation = viewer.anim_player.is_active_on(&path);
+        if was_animation && !viewer.has_resident_texture(&path) {
+            // This window has yet to hear that the file changed.
+            return;
+        }
+        if !fits_one_texture(&ram) {
+            viewer.rotation = 0;
+        }
+        let size = turned_size(ram.original_size, viewer.rotation);
+        if matches!(viewer.displayed, DisplayedImage::Full { original_size } if original_size == size)
+        {
+            return;
+        }
+        if was_animation {
+            viewer.anim_player.stop();
+            viewer.anim_player.remove(&path);
+        }
         show_loaded(viewer, &path, ram.original_size, zoom_mode, viewport);
     }
 }
@@ -687,13 +750,14 @@ pub(crate) fn promote_if_waiting(win: &mut Window, shared: &Shared, key: &ImageK
 /// Register decoded frames in the shared animation store and lease them into
 /// this window, so a second window on this GIF shares the one decode and its
 /// decay. The request's decode job is dropped: `on_decoded` resolves the
-/// demand from the frames already in hand. If another window decoded it
-/// first, `on_decoded` is a no-op and the lease shares those frames.
+/// demand from the frames already in hand, which reach every window that
+/// leases the image.
 /// Playback starts if the GIF is on screen, unless a dormant playback is
 /// already in place (a re-decode after a shared eviction): that resumes from
-/// where it was on its own once the frames are back. The AnimDecoded core,
-/// shared with the orphaned-completion path so a closed window's decode
-/// lands for whichever window waits on it.
+/// where it was on its own once the frames are back. Frames that replace
+/// resident ones come from a changed file and play from the start. The
+/// AnimDecoded core, shared with the orphaned-completion path so a closed
+/// window's decode lands for whichever window waits on it.
 pub(crate) fn register_animation(
     viewer: &mut Viewer,
     anim_store: &mut crate::media::store::Store<crate::media::store::Anim>,
@@ -701,6 +765,7 @@ pub(crate) fn register_animation(
     path: &std::path::Path,
     ram: AnimRam,
 ) -> Task<AppMessage> {
+    let changed = viewer.anim_player.has_cached(path);
     let (lease, _) = anim_store.request(
         key.clone(),
         path.to_path_buf(),
@@ -709,7 +774,7 @@ pub(crate) fn register_animation(
     );
     anim_store.on_decoded(key, ram);
     viewer.anim_player.insert(path.to_path_buf(), lease);
-    if viewer.nav.current() == path && !viewer.anim_player.is_active_on(path) {
+    if viewer.nav.current() == path && (changed || !viewer.anim_player.is_active_on(path)) {
         viewer
             .anim_player
             .try_start_from_cache(path)
@@ -763,7 +828,11 @@ pub(crate) fn update_anim(
 
     if let Some(size) = ready {
         let (w, h) = turned_size(size, viewer.rotation);
-        if is_first_frame && (!viewer.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio) {
+        let resized = viewer.displayed.original_size() != Some((w, h));
+        if (is_first_frame || resized)
+            && (!viewer.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio)
+        {
+            viewer.manual_zoom = false;
             viewer.zoom = compute_zoom(zoom_mode, w, h, viewport);
             viewer.pan = (0.0, 0.0);
         }

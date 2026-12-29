@@ -11,7 +11,7 @@ mod tiles;
 pub(crate) use load::{
     fire_load, fire_prefetch, run_jobs, run_jobs_at, set_prefetch_scaler, try_start_shared_anim,
 };
-pub(crate) use meta::{fire_exif, probe_size};
+pub(crate) use meta::{fire_exif, load_exif, probe_size};
 pub(crate) use pixels::load_pixels;
 pub(crate) use thumbs::{
     fire_archive_video_thumb, fire_thumb, fire_thumbnailer, pin_thumbs, refresh_thumbs,
@@ -75,14 +75,19 @@ pub(crate) fn show_loaded(
     // navigation's placeholder swapping to full (its fit zoom is already set), or a
     // decayed image re-decoding after eviction (still shown Full through its blur,
     // and it must return to the zoom it was viewed at). Only a fresh display, where
-    // the path differs or nothing is shown, recomputes.
+    // the path differs or nothing is shown, recomputes, or a file that came back
+    // with other dimensions.
     let resuming = viewer.displayed_path.as_deref() == Some(path)
-        && matches!(
-            viewer.displayed,
-            DisplayedImage::Placeholder(_) | DisplayedImage::Full { .. }
-        );
+        && match viewer.displayed {
+            DisplayedImage::Placeholder(_) => true,
+            DisplayedImage::Full {
+                original_size: shown,
+            } => shown == original_size,
+            _ => false,
+        };
     if !resuming {
         if !viewer.manual_zoom || zoom_mode != ZoomMode::LockZoomRatio {
+            viewer.manual_zoom = false;
             viewer.zoom = compute_zoom(zoom_mode, w, h, viewport);
         }
         viewer.pan = (0.0, 0.0);

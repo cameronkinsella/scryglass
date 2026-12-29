@@ -182,6 +182,8 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::SortCompleted { .. }
                 | media::Message::ExifLoaded(_, _)
                 | media::Message::PromoteCurrent(_)
+                | media::Message::FilesChanged(_)
+                | media::Message::FilesSettled(_)
         ) | Message::Toast(toasts::Message::Dismiss(_))
             | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(

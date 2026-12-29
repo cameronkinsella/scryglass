@@ -35,6 +35,9 @@ pub struct DecodeOpts {
     pub ram_budget: u64,
     /// Who the decode is for.
     pub intent: DecodeIntent,
+    /// Fail on a file that is only partly written, even if the decoder would
+    /// make do with it.
+    pub refuse_partial: bool,
 }
 
 impl Default for DecodeOpts {
@@ -46,6 +49,7 @@ impl Default for DecodeOpts {
             ram_budget: crate::config::RamBudget::default()
                 .resolve(crate::config::total_system_ram()),
             intent: DecodeIntent::Display,
+            refuse_partial: false,
         }
     }
 }

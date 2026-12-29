@@ -1,16 +1,49 @@
 //! Start watching before scanning, retaining changes until the viewer subscribes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use notify::{RecursiveMode, Watcher};
 
+/// Media files written, created or renamed in a folder.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Changes {
+    pub files: HashSet<PathBuf>,
+    /// The system dropped events, so any other file may have changed too.
+    pub lost: bool,
+}
+
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty() && !self.lost
+    }
+
+    pub fn extend(&mut self, more: &Self) {
+        self.files.extend(more.files.iter().cloned());
+        self.lost |= more.lost;
+    }
+
+    fn note(&mut self, event: &notify::Result<notify::Event>, folder: &std::path::Path) {
+        match event {
+            Ok(event) => {
+                self.lost |= event.need_rescan();
+                self.files
+                    .extend(changed_names(event).map(|name| folder.join(name)));
+            }
+            Err(_) => self.lost = true,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct FolderWatch {
     id: u64,
     pub metadata: Arc<crate::nav::metadata::MetadataCache>,
     pub dir: PathBuf,
+    /// What changed since [`Self::take_changed`].
+    changed: Arc<Mutex<Changes>>,
     _watcher: Mutex<notify::RecommendedWatcher>,
     receiver: Mutex<Option<tokio::sync::mpsc::Receiver<()>>>,
 }
@@ -22,9 +55,14 @@ impl FolderWatch {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         let metadata = Arc::new(crate::nav::metadata::MetadataCache::default());
         let changed_metadata = metadata.clone();
+        let changed = Arc::new(Mutex::new(Changes::default()));
+        let (noted, folder) = (changed.clone(), dir.clone());
         let watched_dir = std::path::absolute(&dir).ok()?;
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                if let Ok(mut noted) = noted.lock() {
+                    noted.note(&event, &folder);
+                }
                 if invalidate_metadata(&changed_metadata, &watched_dir, event) {
                     let _ = tx.try_send(());
                 }
@@ -35,6 +73,7 @@ impl FolderWatch {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             dir,
             metadata,
+            changed,
             _watcher: Mutex::new(watcher),
             receiver: Mutex::new(Some(rx)),
         }))
@@ -42,6 +81,13 @@ impl FolderWatch {
 
     pub fn take_receiver(&self) -> Option<tokio::sync::mpsc::Receiver<()>> {
         self.receiver.lock().ok()?.take()
+    }
+
+    pub fn take_changed(&self) -> Changes {
+        self.changed
+            .lock()
+            .map(|mut changed| std::mem::take(&mut *changed))
+            .unwrap_or_default()
     }
 }
 
@@ -55,6 +101,22 @@ impl std::hash::Hash for FolderWatch {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.id.hash(state);
     }
+}
+
+/// The media files an event says were written, created or renamed.
+fn changed_names(event: &notify::Event) -> impl Iterator<Item = &std::ffi::OsStr> {
+    use notify::EventKind::{Access, Modify, Remove};
+    use notify::event::ModifyKind::Metadata;
+    let counts = !matches!(event.kind, Access(_) | Remove(_) | Modify(Metadata(_)));
+    let paths = if counts { event.paths.as_slice() } else { &[] };
+    paths
+        .iter()
+        .filter(|path| {
+            path.extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(crate::config::AppConfig::is_supported_extension)
+        })
+        .filter_map(|path| path.file_name())
 }
 
 /// Keep invalidation independent of the bounded wakeup channel: every filename
@@ -104,6 +166,54 @@ mod tests {
     use super::*;
     use notify::event::{Flag, ModifyKind, RenameMode};
     use notify::{Event, EventKind};
+
+    #[test]
+    fn only_written_media_files_count_as_changed() {
+        use notify::event::{AccessKind, CreateKind, MetadataKind, RemoveKind};
+        for (kind, name, counts) in [
+            (EventKind::Modify(ModifyKind::Any), "a.png", true),
+            (EventKind::Create(CreateKind::File), "a.jpg", true),
+            (
+                EventKind::Modify(ModifyKind::Name(RenameMode::To)),
+                "holiday~1.png",
+                true,
+            ),
+            (EventKind::Modify(ModifyKind::Any), "a.txt", false),
+            (EventKind::Remove(RemoveKind::File), "a.png", false),
+            (EventKind::Access(AccessKind::Any), "a.png", false),
+            // Only its permissions or dates, not what it shows.
+            (
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                "a.png",
+                false,
+            ),
+        ] {
+            let event = Event::new(kind).add_path(PathBuf::from("folder").join(name));
+            assert_eq!(
+                changed_names(&event).count(),
+                usize::from(counts),
+                "{event:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn dropped_events_and_watcher_errors_count_as_lost() {
+        let modified = || Event::new(EventKind::Modify(ModifyKind::Any)).add_path("a.png".into());
+        for (event, lost) in [
+            (Ok(modified()), false),
+            (Ok(modified().set_flag(Flag::Rescan)), true),
+            (
+                Ok(Event::new(EventKind::Other).set_flag(Flag::Rescan)),
+                true,
+            ),
+            (Err(notify::Error::generic("watch failed")), true),
+        ] {
+            let mut changes = Changes::default();
+            changes.note(&event, std::path::Path::new("folder"));
+            assert_eq!(changes.lost, lost, "{event:?}");
+        }
+    }
 
     #[test]
     fn precise_events_invalidate_both_rename_paths_but_keep_unaffected_values() {

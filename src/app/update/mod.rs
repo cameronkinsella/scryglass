@@ -13,6 +13,7 @@ pub(crate) mod media;
 pub(super) mod media_tasks;
 pub(super) mod navigation;
 pub(crate) mod open;
+mod refresh;
 pub(super) mod settings;
 pub(crate) mod video_flow;
 pub(crate) mod window;
@@ -27,6 +28,7 @@ use crate::components::toasts::{Message as ToastMessage, Toast, ToastKind};
 use crate::config::AppConfig;
 use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
+use crate::media::store::Tier;
 
 pub(crate) use copy_image::{CopyOrder, copy_image, write, write_text};
 pub(crate) use file_ops::{
@@ -94,10 +96,17 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
                     viewer.forget_prepared_thumbs();
                 }
             }
-            let Some(win) = app.windows.get_mut(&id) else {
-                // The window closed mid-flight, but a store completion still
-                // owns shared state: dropping it would leave the entry's
-                // pending mark set, wedging the image for every other window.
+            let is_animation =
+                matches!(&message, Message::Media(media::Message::AnimDecoded { .. }));
+            let Some(win) = app
+                .windows
+                .get_mut(&id)
+                .filter(|win| win.viewer().is_some() || !is_animation)
+            else {
+                // The window or its file closed mid-flight, but a store
+                // completion still owns shared state: dropping it would leave
+                // the entry's pending mark set, wedging the image for every
+                // other window.
                 return orphaned_media(app, message);
             };
             let vp_before = win.viewport_size;
@@ -107,7 +116,10 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             // but other windows can be waiting on the same file. Sweep them
             // after the owner's dispatch, so the shared state is installed.
             let anim_landed = match &message {
-                Message::Media(media::Message::AnimDecoded { path, .. }) => Some(path.clone()),
+                Message::Media(media::Message::AnimDecoded { key, path, .. }) => {
+                    let replaced = app.shared.anim_store.tier(key) > Tier::Evicted;
+                    Some((path.clone(), replaced))
+                }
                 _ => None,
             };
             let texture_landed = match &message {
@@ -161,15 +173,14 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             } else {
                 wrapped
             };
-            if let Some(key) = texture_landed {
-                for (&wid, win) in app.windows.iter_mut() {
-                    if wid != id {
-                        media::promote_if_waiting(win, &app.shared, &key);
-                    }
-                }
-            }
+            let wrapped = match texture_landed {
+                Some(key) => Task::batch([wrapped, show_landed_texture(app, Some(id), &key)]),
+                None => wrapped,
+            };
             match anim_landed {
-                Some(path) => Task::batch([wrapped, start_waiting_anims(app, Some(id), &path)]),
+                Some((path, replaced)) => {
+                    Task::batch([wrapped, start_waiting_anims(app, Some(id), &path, replaced)])
+                }
                 None => wrapped,
             }
         }
@@ -329,8 +340,26 @@ fn pump_store(app: &mut App) -> Task<Envelope> {
     run_shared_jobs(app, outcome)
 }
 
-/// Apply a store completion whose window no longer exists. The shared cell,
-/// tier, and pending mark move exactly as they would have. Only the closed
+/// Show the texture that just landed in every window waiting on it, except
+/// `skip`, which the completion already handled.
+fn show_landed_texture(
+    app: &mut App,
+    skip: Option<iced::window::Id>,
+    key: &crate::media::store::ImageKey,
+) -> Task<Envelope> {
+    let mut tasks = Vec::new();
+    for (&wid, win) in app.windows.iter_mut() {
+        if Some(wid) != skip {
+            media::promote_if_waiting(win, &app.shared, key);
+            // A new pyramid starts without the tiles this view needs.
+            tasks.push(Envelope::wrap(wid, fire_tiles(win, &app.shared)));
+        }
+    }
+    Task::batch(tasks)
+}
+
+/// Apply a store completion whose window or viewer no longer exists. The shared
+/// cell, tier, and pending mark move exactly as they would have. Only the closed
 /// window's display effects are dropped.
 fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
     // An archive-video extraction that outlives its window wrote a real temp
@@ -347,9 +376,9 @@ fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
         return Task::none();
     };
     // An animation the closed window decoded can have other windows waiting
-    // on it (their still leases went inert when the store forgot the key).
-    // Register the frames through the first waiting window instead of
-    // dropping them, then start any others.
+    // on it (their still leases went inert when the store forgot the key), or
+    // playing an older version. Register the frames through one of them instead
+    // of dropping them, then start any others.
     if let media::Message::AnimDecoded {
         key,
         path,
@@ -358,42 +387,63 @@ fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
         ..
     } = &message
     {
+        let stale = app.shared.store.is_stale(key);
         app.shared.store.abandon(key);
-        let adopter = app.windows.iter_mut().find_map(|(&wid, win)| {
-            let viewer = win.viewer_mut()?;
-            (viewer.nav.current() == *path).then_some((wid, viewer))
-        });
+        let on_screen = |win: &Window| win.viewer().is_some_and(|v| v.nav.current() == *path);
+        let leases = |win: &Window| win.viewer().is_some_and(|v| v.anim_player.has_cached(path));
+        let adopter = app
+            .windows
+            .iter_mut()
+            .filter(|(_, win)| on_screen(win) || leases(win))
+            .max_by_key(|(_, win)| on_screen(win))
+            .and_then(|(&wid, win)| Some((wid, win.viewer_mut()?)));
         let Some((wid, viewer)) = adopter else {
             // Nobody waits on the frames, so they drop here, exactly as if
             // no window had ever asked.
             return Task::none();
         };
         viewer.cache.remove(path);
+        let replaced = app.shared.anim_store.tier(key) > Tier::Evicted;
         let ram = crate::media::store::AnimRam {
             frames: anim.clone(),
             decode_time: Some(*decode_time),
         };
         let play =
             media::register_animation(viewer, &mut app.shared.anim_store, key.clone(), path, ram);
+        let waiting = start_waiting_anims(app, Some(wid), path, replaced);
+        let again = match app.windows.get_mut(&wid) {
+            Some(win) if stale => refresh::files_changed(win, &mut app.shared, [path.clone()]),
+            _ => Task::none(),
+        };
         return Task::batch([
             Envelope::wrap(wid, play),
-            start_waiting_anims(app, Some(wid), path),
+            waiting,
+            Envelope::wrap(wid, again),
         ]);
     }
-    match apply_store_transition(&mut app.shared, &message) {
-        Some(outcome) => run_shared_jobs(app, outcome),
-        None => Task::none(),
+    let Some(outcome) = apply_store_transition(&mut app.shared, &message) else {
+        return Task::none();
+    };
+    let jobs = run_shared_jobs(app, outcome);
+    match message {
+        media::Message::TextureReady { key, .. } => {
+            Task::batch([jobs, show_landed_texture(app, None, &key)])
+        }
+        _ => jobs,
     }
 }
 
 /// Start playback in every window sitting on `path` whose animation is not
 /// running yet, reusing the just-registered shared frames. Their still
 /// leases went inert when the still store forgot the key, so they are
-/// dropped here. `skip` is the window the completion already handled.
+/// dropped here. `skip` is the window the completion already handled. When the
+/// frames `replaced` those of an older version of the file, windows already
+/// playing it start over.
 fn start_waiting_anims(
     app: &mut App,
     skip: Option<iced::window::Id>,
     path: &std::path::Path,
+    replaced: bool,
 ) -> Task<Envelope> {
     let mut tasks = Vec::new();
     for (&wid, win) in app.windows.iter_mut() {
@@ -407,7 +457,12 @@ fn start_waiting_anims(
             continue;
         }
         viewer.cache.remove(path);
-        if let Some(task) = try_start_shared_anim(&mut app.shared.anim_store, viewer, path) {
+        let play = if replaced && viewer.anim_player.is_active_on(path) {
+            viewer.anim_player.try_start_from_cache(path)
+        } else {
+            try_start_shared_anim(&mut app.shared.anim_store, viewer, path)
+        };
+        if let Some(task) = play {
             tasks.push(Envelope::wrap(wid, task.map(Message::Anim)));
         }
     }

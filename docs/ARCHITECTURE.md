@@ -49,8 +49,8 @@ animations, and video rotate the same way. Copying turns the copied pixels.
 Update handlers split by message source. A component's update handles only
 interactions with its own widget and delegates the real work. app/update
 handles everything that is not a widget interaction: OS window events
-(window.rs), async completions (media.rs), the open flow (open.rs), and the
-shared domain machinery both layers call into (navigation, media_tasks,
-decay). Cross-cutting UI policy (menu auto-dismiss, modal keyboard capture)
-and window routing live in app/update/mod.rs. Nothing in app/update calls
-into a component's update.
+(window.rs), async completions (media.rs), the open flow (open.rs), files
+changed by other programs (refresh.rs), and the shared domain machinery both
+layers call into (navigation, media_tasks, decay). Cross-cutting UI policy
+(menu auto-dismiss, modal keyboard capture) and window routing live in
+app/update/mod.rs. Nothing in app/update calls into a component's update.

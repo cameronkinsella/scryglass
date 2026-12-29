@@ -195,12 +195,14 @@ impl AnimPlayer {
 
         let pixels = canvas.pixels().to_vec();
         let handle = Handle::from_rgba(frames.width, frames.height, pixels);
+        // Restarting on a changed file keeps the old frame up until this one is.
+        let shown = self.active.take().filter(|active| active.path == path);
 
         self.active = Some(Box::new(ActiveAnim {
             path: path.to_path_buf(),
             canvas,
             frame_index: 0,
-            frame_texture: None,
+            frame_texture: shown.and_then(|active| active.frame_texture),
         }));
 
         upload_frame(handle, path.to_path_buf())

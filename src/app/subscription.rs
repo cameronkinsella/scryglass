@@ -11,13 +11,14 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::{Event, Subscription, event, keyboard, mouse, window};
 
-use super::folder_watch::FolderWatch;
+use super::folder_watch::{Changes, FolderWatch};
 use crate::anim::AnimMessage;
 use std::sync::Arc;
 
 use super::shortcuts;
 use super::{
-    App, Envelope, Message, OpenMessage, VideoMessage, ViewerMessage, Window, WindowMessage,
+    App, Envelope, MediaMessage, Message, OpenMessage, VideoMessage, ViewerMessage, Window,
+    WindowMessage,
 };
 
 /// Daemon subscription: per-window input events and timers, plus window
@@ -264,6 +265,8 @@ fn config_watch_stream() -> impl Stream<Item = Envelope> {
 }
 
 /// Buffered changes from the scan and later filesystem events share one stream.
+/// Changed files are announced at once, and again with the rescan when the
+/// folder has gone quiet.
 fn watch_stream(watch: &Arc<FolderWatch>) -> impl Stream<Item = Message> + use<> {
     let watch = watch.clone();
     iced::stream::channel(
@@ -274,11 +277,26 @@ fn watch_stream(watch: &Arc<FolderWatch>) -> impl Stream<Item = Message> + use<>
             };
             let dir = watch.dir.clone();
             while rx.recv().await.is_some() {
+                let mut burst = Changes::default();
                 // Drain the burst until the folder goes quiet, then refresh once.
-                while let Ok(again) =
-                    tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-                {
-                    if again.is_none() {
+                loop {
+                    let changed = watch.take_changed();
+                    if !changed.is_empty() {
+                        burst.extend(&changed);
+                        let message = Message::Media(MediaMessage::FilesChanged(changed));
+                        if output.send(message).await.is_err() {
+                            return;
+                        }
+                    }
+                    match tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+                        Ok(Some(())) => {}
+                        Ok(None) => return,
+                        Err(_) => break,
+                    }
+                }
+                if !burst.is_empty() {
+                    let message = Message::Media(MediaMessage::FilesSettled(burst));
+                    if output.send(message).await.is_err() {
                         return;
                     }
                 }
@@ -444,6 +462,80 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
 mod tests {
     use super::*;
 
+    /// The next message from a watched folder. The limit only ends a test that
+    /// would wait forever.
+    async fn next_message(stream: &mut (impl Stream<Item = Message> + Unpin)) -> Message {
+        use iced::futures::StreamExt;
+        tokio::time::timeout(Duration::from_secs(60), stream.next())
+            .await
+            .expect("the watcher should report this")
+            .unwrap()
+    }
+
+    /// The next message that asks for a rescan, past the ones naming files.
+    async fn next_rescan(stream: &mut (impl Stream<Item = Message> + Unpin)) -> Message {
+        loop {
+            let message = next_message(stream).await;
+            if !matches!(message, Message::Media(_)) {
+                return message;
+            }
+        }
+    }
+
+    /// Wait until the folder has settled after a change to `path`. Returns the
+    /// files named as changed up to then.
+    async fn settled(
+        stream: &mut (impl Stream<Item = Message> + Unpin),
+        path: &std::path::Path,
+    ) -> std::collections::HashSet<std::path::PathBuf> {
+        let mut named = std::collections::HashSet::new();
+        loop {
+            match next_message(stream).await {
+                Message::Media(MediaMessage::FilesChanged(changes)) => named.extend(changes.files),
+                Message::Media(MediaMessage::FilesSettled(changes))
+                    if changes.files.contains(path) =>
+                {
+                    return named;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Write `name` and wait for its event. The system reports events in order,
+    /// so none from before are left, however late it reports them.
+    async fn catch_up(
+        stream: &mut (impl Stream<Item = Message> + Unpin),
+        dir: &std::path::Path,
+        name: &str,
+    ) -> std::collections::HashSet<std::path::PathBuf> {
+        let marker = dir.join(name);
+        std::fs::write(&marker, []).unwrap();
+        let named = settled(stream, &marker).await;
+        next_rescan(stream).await;
+        named
+    }
+
+    #[tokio::test]
+    async fn every_way_of_saving_names_the_file_at_once_and_when_settled() {
+        let dir = tempfile::tempdir().unwrap();
+        let [in_place, replaced] = ["a.png", "b.png"].map(|name| dir.path().join(name));
+        std::fs::write(&in_place, [0]).unwrap();
+        std::fs::write(&replaced, [0]).unwrap();
+        let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        let stream = watch_stream(&watch);
+        tokio::pin!(stream);
+        catch_up(&mut stream, dir.path(), "marker.png").await;
+
+        std::fs::write(&in_place, [1; 2]).unwrap();
+        assert!(settled(&mut stream, &in_place).await.contains(&in_place));
+
+        let temp = dir.path().join("b.tmp");
+        std::fs::write(&temp, [2; 3]).unwrap();
+        std::fs::rename(&temp, &replaced).unwrap();
+        assert!(settled(&mut stream, &replaced).await.contains(&replaced));
+    }
+
     #[tokio::test]
     async fn unchanged_folder_does_not_trigger_an_attachment_rescan() {
         use iced::futures::StreamExt;
@@ -465,7 +557,6 @@ mod tests {
 
     #[tokio::test]
     async fn folder_watch_buffers_opening_changes_and_reports_external_changes() {
-        use iced::futures::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
         std::fs::write(dir.path().join("during_open.png"), []).unwrap();
@@ -478,10 +569,7 @@ mod tests {
             if step == 2 {
                 std::fs::remove_file(dir.path().join("added.png")).unwrap();
             }
-            let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
-                .await
-                .expect("watcher should notify without polling")
-                .unwrap();
+            let event = next_rescan(&mut stream).await;
             assert!(
                 matches!(event, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
             );
@@ -490,7 +578,6 @@ mod tests {
 
     #[tokio::test]
     async fn external_edits_and_replacements_refresh_cached_sort_metadata() {
-        use iced::futures::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("a.png");
         let renamed = dir.path().join("b.png");
@@ -509,10 +596,7 @@ mod tests {
                 2 => std::fs::remove_file(&renamed).unwrap(),
                 _ => std::fs::write(&original, [0; 3]).unwrap(),
             }
-            tokio::time::timeout(Duration::from_secs(5), stream.next())
-                .await
-                .unwrap()
-                .unwrap();
+            next_rescan(&mut stream).await;
             let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
             let values = watch.metadata.read(files, false);
             if step == 2 {
