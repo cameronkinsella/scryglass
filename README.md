@@ -59,19 +59,19 @@ How you remove scryglass depends on how it was installed:
 
 - **Windows installer**: run *Uninstall scryglass* from the Start menu or
   Settings > Apps. It removes the file type registration and offers to also
-  delete your settings and thumbnail cache. Choose No to keep them for a
-  reinstall.
+  delete your settings, favorites, and thumbnail cache. Choose No to keep them
+  for a reinstall.
 - **macOS**: drag `scryglass.app` to the Trash.
 - **Linux AppImage**: delete the file.
-- **Portable archive**: delete the folder. Your settings and thumbnails are in
-  its `data` folder, so they go with it.
+- **Portable archive**: delete the folder. Your settings, favorites, and
+  thumbnails are in its `data` folder, so they go with it.
 
 Otherwise, apart from the Windows installer's prompt, removal leaves your data
 in the standard per-user locations, all safe to delete by hand:
 
 | Data                      | Windows                    | Linux                 | macOS                                    |
 |---------------------------|----------------------------|-----------------------|------------------------------------------|
-| Settings (`config.toml`)  | `%APPDATA%\scryglass`      | `~/.config/scryglass` | `~/Library/Application Support/scryglass` |
+| Settings and favorites    | `%APPDATA%\scryglass`      | `~/.config/scryglass` | `~/Library/Application Support/scryglass` |
 | Thumbnail cache           | `%LOCALAPPDATA%\scryglass` | `~/.cache/scryglass`  | `~/Library/Caches/scryglass`             |
 
 The thumbnail cache is the larger of the two and can also be cleared anytime
