@@ -1,7 +1,8 @@
 //! Context menu widget: right-click menu on the image area.
 //!
 //! Renders a floating panel at the cursor position with options:
-//! toolbar toggle, copy image/path/filename, open location, properties.
+//! toolbar toggle, copy image/path/filename, open in a new window, open
+//! location, properties.
 //! On a thumbnail it starts with a header naming the file.
 
 use iced::widget::{button, column, container, opaque, row, rule, toggler};
@@ -33,6 +34,7 @@ fn entries_width() -> f32 {
         fl!("context-copy-file"),
         fl!("context-copy-path"),
         fl!("context-copy-filename"),
+        fl!("context-new-window"),
         fl!("context-open-location"),
         fl!("context-properties"),
         fl!("context-rename"),
@@ -51,9 +53,9 @@ fn entries_width() -> f32 {
 /// renders so flip placement anchors the cursor to a corner without a gap, and
 /// it grows when the header or the editing actions (rename, delete) are shown.
 pub fn menu_size(can_modify: bool, has_header: bool) -> Size {
-    // toggler + 4 copy + 2 location rows and 2 separator rules; editing adds a
+    // toggler + 4 copy + 3 opening rows and 2 separator rules. Editing adds a
     // third rule plus the rename and delete rows.
-    let rows = if can_modify { 9.0 } else { 7.0 };
+    let rows = if can_modify { 10.0 } else { 8.0 };
     let rules = if can_modify { 3.0 } else { 2.0 };
     let header = if has_header {
         header::HEIGHT + RULE_HEIGHT
@@ -160,6 +162,11 @@ pub fn context_menu<'a>(
             run(Action::CopyName),
         ),
         rule::horizontal(1).into(),
+        item(
+            icons::window_plus,
+            fl!("context-new-window"),
+            run(Action::OpenNewWindow),
+        ),
         item(
             icons::folder,
             fl!("context-open-location"),
@@ -317,7 +324,7 @@ mod tests {
     #[test]
     fn items_carry_their_file() {
         let mut ui = menu(true, None);
-        for label in ["Copy image", "Rename", "Delete"] {
+        for label in ["Copy image", "Open in new window", "Rename", "Delete"] {
             ui.click(label).unwrap();
         }
         let files: Vec<_> = ui
@@ -330,6 +337,6 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
-        assert_eq!(files, [std::path::Path::new("b.png"); 3]);
+        assert_eq!(files, [std::path::Path::new("b.png"); 4]);
     }
 }

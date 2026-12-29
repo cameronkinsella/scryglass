@@ -123,6 +123,7 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
                 | video_controls::Message::SeekBy(_)
                 | video_controls::Message::StepFrame(_)
         ) | Message::Toolbar(toolbar::Message::ToggleToolbar)
+            | Message::ContextMenu(context_menu::Message::OpenNewWindow)
             | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
     )
 }
@@ -231,6 +232,9 @@ mod tests {
         ));
         assert!(is_modal_blocked(&toolbar::Message::ToggleToolbar.into()));
         assert!(is_modal_blocked(&modal::Message::RequestRename.into()));
+        assert!(is_modal_blocked(
+            &context_menu::Message::OpenNewWindow.into()
+        ));
         // Typing into the field and the passive video tick still flow.
         assert!(!is_modal_blocked(
             &modal::Message::RenameInput("photo.png".to_string()).into()

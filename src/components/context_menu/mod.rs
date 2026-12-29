@@ -4,7 +4,7 @@ use iced::{Element, Task};
 
 use crate::app::target::{Origin, Target};
 use crate::app::update::{copy_image, fire_thumb, push_toast, write, write_text};
-use crate::app::{Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
+use crate::app::{Message as AppMessage, OpenMessage, Shared, TOOLBAR_HEIGHT, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
 use crate::i18n::fl;
@@ -27,6 +27,7 @@ pub enum Message {
     /// Shortcuts, acting on [`Window::shortcut_target`].
     CopyImage,
     CopyFilePath,
+    OpenNewWindow,
     CopyImageFinished(Result<(), String>),
     OpenLocationFinished(Result<(), String>),
 }
@@ -37,6 +38,7 @@ pub enum Action {
     CopyFile,
     CopyPath,
     CopyName,
+    OpenNewWindow,
     OpenLocation,
     Properties,
 }
@@ -176,6 +178,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
 
         Message::CopyImage => run_shortcut(win, shared, Action::CopyImage),
         Message::CopyFilePath => run_shortcut(win, shared, Action::CopyPath),
+        Message::OpenNewWindow => run_shortcut(win, shared, Action::OpenNewWindow),
         Message::Run(action, target) => run(win, shared, action, target),
     }
 }
@@ -203,6 +206,9 @@ fn run(win: &mut Window, shared: &mut Shared, action: Action, target: Target) ->
         Action::Properties => {
             crate::platform::show_properties(&target.disk_path());
             return Task::none();
+        }
+        Action::OpenNewWindow => {
+            return Task::done(AppMessage::Open(OpenMessage::NewWindow(target)));
         }
         Action::CopyFile => {
             let path = target.disk_path();
@@ -335,6 +341,29 @@ mod tests {
 
     fn thumbnail(path: &str) -> Target {
         Target::thumbnail(Source::Fs, path.into())
+    }
+
+    #[tokio::test]
+    async fn the_menu_and_its_shortcut_open_their_file_in_a_new_window() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let item = Message::Run(Action::OpenNewWindow, thumbnail("b.png"));
+        for (menu_on, message, expected) in [
+            (None, item, "b.png"),
+            (None, Message::OpenNewWindow, "a.png"),
+            (Some("b.png"), Message::OpenNewWindow, "b.png"),
+        ] {
+            if let Some(path) = menu_on {
+                open_menu_on(&mut app, path);
+            }
+            let task = update(&mut app.window, &mut app.shared, message);
+            assert!(app.window.context_menu_pos.is_none());
+            let opened = finish(task).await;
+            assert!(matches!(
+                opened.as_slice(),
+                [AppMessage::Open(OpenMessage::NewWindow(target))]
+                    if target.path == std::path::Path::new(expected)
+            ));
+        }
     }
 
     #[test]

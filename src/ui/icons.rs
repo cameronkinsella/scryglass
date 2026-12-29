@@ -40,6 +40,7 @@ icons!(
     trash,
     volume_mute,
     volume_up,
+    window_plus,
     x_lg,
     zoom_in,
 );
@@ -69,6 +70,7 @@ mod tests {
             super::trash(),
             super::volume_mute(),
             super::volume_up(),
+            super::window_plus(),
             super::x_lg(),
             super::zoom_in(),
         ] {

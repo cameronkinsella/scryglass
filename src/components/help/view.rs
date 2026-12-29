@@ -30,6 +30,7 @@ fn shortcuts() -> Vec<(String, String)> {
         (ctrl("C"), fl!("help-copy-image")),
         (ctrl(&shift("C")), fl!("help-copy-path")),
         (ctrl("O"), fl!("help-open")),
+        (ctrl("N"), fl!("help-open-new-window")),
         (format!("R / {}", shift("R")), fl!("help-rotate")),
         (fl!("key-delete"), fl!("help-delete")),
         ("F2".into(), fl!("help-rename")),
@@ -111,6 +112,7 @@ mod tests {
         assert!(ui.find("Keyboard shortcuts").is_ok());
         assert!(ui.find("General").is_ok());
         assert!(ui.find("First / last image").is_ok());
+        assert!(ui.find("Open in new window").is_ok());
     }
 
     #[cfg(feature = "video")]
