@@ -17,8 +17,8 @@ file only says what lives where.
         update/         message handlers: navigation, media, windows, decay
           media_tasks/  async task spawners: loads, tiles, thumbs, metadata
       components/       widgets, one directory each: mod.rs state + view/widget
-        favorites/      the favorites list and its star. favorites_stub.rs
-                        replaces it when it is off
+        favorites/      the favorites list: its shared file, browsing it, its
+                        buttons. favorites_stub.rs replaces it when it is off
       media/            decode, caches, and the shared texture store
         decoders/       one file per format family behind the ImageFormat trait
         store/          typestate texture lifecycle, shared across windows

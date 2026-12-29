@@ -28,6 +28,11 @@ pub fn comparable(path: &Path) -> PathBuf {
     }
 }
 
+/// Whether two paths or names are the same to the platform.
+pub fn same_path(a: impl AsRef<Path>, b: impl AsRef<Path>) -> bool {
+    comparable(a.as_ref()) == comparable(b.as_ref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,9 +47,8 @@ mod tests {
 
     #[test]
     fn case_only_matters_where_the_platform_says_so() {
-        let same = |a: &str, b: &str| comparable(Path::new(a)) == comparable(Path::new(b));
-        assert!(same("Pics", "Pics"));
-        assert_eq!(same("Pics", "pics"), cfg!(windows));
-        assert!(!same("Pics", "Pic"));
+        assert!(same_path("Pics", "Pics"));
+        assert_eq!(same_path("Pics", "pics"), cfg!(windows));
+        assert!(!same_path("Pics", "Pic"));
     }
 }

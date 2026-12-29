@@ -305,7 +305,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Some(Modal::ConfirmDelete(_)) => update(win, shared, Message::ConfirmDeleteNow),
             Some(Modal::Rename { .. }) => update(win, shared, Message::CommitRename),
             Some(Modal::Settings) => update(win, shared, Message::Cancel),
-            None => Task::none(),
+            None => {
+                let target = win.shortcut_target();
+                win.context_menu_pos = None;
+                match target {
+                    Some(target) => crate::components::favorites::open_folder(win, shared, target),
+                    None => Task::none(),
+                }
+            }
         },
 
         Message::Cancel => {

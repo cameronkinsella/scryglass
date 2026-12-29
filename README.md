@@ -92,7 +92,8 @@ from File → Settings.
   art
 - **EXIF aware**: orientation applied, embedded thumbnails for instant previews, and an info panel with camera metadata
 - **File management**: recycle-bin delete and in-place rename, with an optional read-only mode
-- **Favorites** (off by default): star images from any folder with `S`. Turn it on in the [advanced settings](docs/advanced-settings.md)
+- **Favorites** (off by default): star images from any folder with `S` and browse them as one list with `Shift+S`. Turn
+  it on in the [advanced settings](docs/advanced-settings.md)
 - **Native sorting**: files order exactly like your file manager, with date and size options
 - **Nine languages**: follows the system language or your choice in Settings. [Help translate](docs/translating.md)
 - **Comfortable**: dark and light themes, a virtualized filmstrip, position slider, context menu, persistent settings,
@@ -124,7 +125,8 @@ from File → Settings.
 | `I`                                | Info panel                                       |
 | `R` / `Shift+R`                    | Rotate view                                      |
 | `Delete`, `F2`                     | Recycle / rename                                 |
-| `S`                                | Favorites: add / remove the image                |
+| `S`, `Shift+S`                     | Favorites: add / remove the image, open the list |
+| `Enter`                            | Favorites: open the image's own folder           |
 | `Space`, `J` / `L`, `M`, `↑` / `↓` | Video: play/pause, seek, mute, volume            |
 | `?`                                | Shortcut help                                    |
 | `Ctrl+N`                           | Open the image in a new window                   |

@@ -1,8 +1,12 @@
 //! Stands in for the favorites in builds without them.
 
+use std::path::PathBuf;
+
 use iced::keyboard::Modifiers;
 use iced::{Element, Task, window};
 
+use crate::app::state::Viewer;
+use crate::app::target::Target;
 use crate::app::{App, Envelope, Message as AppMessage, Shared, Window};
 use crate::config::AppConfig;
 
@@ -19,6 +23,10 @@ impl Message {
         match *self {}
     }
 }
+
+/// No viewer browses favorites.
+#[derive(Debug)]
+pub enum Browsing {}
 
 #[derive(Debug, Default)]
 pub struct Favorites;
@@ -57,7 +65,17 @@ pub(crate) fn share(_: &mut App, _: window::Id, change: Change) -> Task<Envelope
     match change {}
 }
 
+pub(crate) fn files_to_sort(viewer: &Viewer) -> Vec<PathBuf> {
+    viewer.nav.files().to_vec()
+}
+
 pub(crate) fn on_config_change(_: &mut App, _was_enabled: bool) -> Task<Envelope> {
+    Task::none()
+}
+
+pub(crate) fn keep_image(_: &mut Window) {}
+
+pub(crate) fn open_folder(_: &mut Window, _: &mut Shared, _: Target) -> Task<AppMessage> {
     Task::none()
 }
 

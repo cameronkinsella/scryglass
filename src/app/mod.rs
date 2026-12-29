@@ -231,6 +231,9 @@ pub struct Window {
     /// When an open started (directory scan or archive indexing), until
     /// its listing arrives. Drives the spinner for slow archives.
     pub(crate) opening_since: Option<iced::time::Instant>,
+    /// The `opening_since` of the last open that was the favorites list.
+    #[cfg(feature = "favorites")]
+    pub(crate) favorites_opening: Option<iced::time::Instant>,
     /// Live toast notifications, oldest first.
     pub(crate) toasts: Vec<Toast>,
     /// Monotonic toast ID source.

@@ -229,7 +229,32 @@ pub fn is_context_menu_message(msg: &Message) -> bool {
             msg,
             Message::ContextMenu(_)
                 | Message::Toolbar(toolbar::Message::ToggleToolbar)
-                | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+                | Message::Modal(
+                    modal::Message::RequestDelete
+                        | modal::Message::RequestRename
+                        | modal::Message::Submit
+                )
+        )
+}
+
+/// Whether the user did something with the image, more than move the pointer
+/// over it.
+pub fn is_image_action(msg: &Message) -> bool {
+    !is_passive_message(msg)
+        && matches!(
+            msg,
+            Message::Viewer(_)
+                | Message::Toolbar(_)
+                | Message::NavSlider(_)
+                | Message::Filmstrip(_)
+                | Message::Favorites(_)
+                | Message::Modal(_)
+                | Message::ContextMenu(_)
+                | Message::VideoControls(_)
+        )
+        && !matches!(
+            msg,
+            Message::Viewer(viewer::Message::EdgeEnter(_) | viewer::Message::EdgeExit)
         )
 }
 

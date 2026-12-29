@@ -173,6 +173,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 && shared.config.standard.display.explorer_sort
                 && win.viewer().is_some_and(|viewer| {
                     matches!(viewer.source, crate::media::pipeline::Source::Fs)
+                        && viewer.favorites.is_none()
                 }) {
                 super::fire_resort(win, shared)
             } else {

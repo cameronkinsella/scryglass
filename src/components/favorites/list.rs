@@ -12,7 +12,7 @@ use crate::i18n::fl;
 use crate::paths;
 
 /// Files by their [`key`].
-type Files = BTreeMap<PathBuf, PathBuf>;
+pub(super) type Files = BTreeMap<PathBuf, PathBuf>;
 
 #[derive(Debug, Default)]
 pub struct Favorites {
@@ -58,7 +58,7 @@ impl Favorites {
         }
     }
 
-    /// The list, for changing it. Tries again if it couldn't be
+    /// The list, for changing or browsing it. Tries again if it couldn't be
     /// read, since the file may have been fixed.
     ///
     /// # Errors
@@ -74,7 +74,6 @@ impl Favorites {
         }
     }
 
-    #[cfg(test)]
     pub(super) fn files(&self) -> &Arc<Files> {
         &self.files
     }
@@ -146,10 +145,15 @@ pub(super) fn full(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.into())
 }
 
-/// The same for every spelling of `path`. Only for comparing, since leaving out
-/// a `..` that follows a link leads somewhere else.
-fn key(path: &Path) -> PathBuf {
-    paths::comparable(&paths::absolute(path).unwrap_or_else(|| path.into()))
+/// `path` without the detours a command line can have in it. Only for comparing,
+/// since leaving out a `..` that follows a link leads somewhere else.
+pub(super) fn direct(path: &Path) -> PathBuf {
+    paths::absolute(path).unwrap_or_else(|| path.into())
+}
+
+/// The same for every spelling of `path`.
+pub(super) fn key(path: &Path) -> PathBuf {
+    paths::comparable(&direct(path))
 }
 
 #[cfg(test)]

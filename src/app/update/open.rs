@@ -293,6 +293,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 return Task::none();
             };
             if !matches!(viewer.source, Source::Fs)
+                || viewer.favorites.is_some()
                 || viewer.nav.current().parent() != Some(dir.as_path())
             {
                 return Task::none();

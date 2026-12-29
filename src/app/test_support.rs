@@ -87,6 +87,8 @@ pub(crate) fn empty_app() -> TestApp {
             opening_since: None,
             #[cfg(windows)]
             explorer_source: None,
+            #[cfg(feature = "favorites")]
+            favorites_opening: None,
             toasts: Vec::new(),
             next_toast_id: 0,
         },

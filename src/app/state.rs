@@ -290,6 +290,8 @@ pub struct Viewer {
     pub scan_needed: std::cell::Cell<bool>,
     /// Whether Explorer supplied the current order, distinct from the shared toggle.
     pub explorer_sort_active: bool,
+    /// Set while this shows the favorites, whose files can be in many folders.
+    pub favorites: Option<Box<crate::components::favorites::Browsing>>,
     /// Resume point for the background thumbnail scan, so each completion
     /// continues where the walk left off instead of rescanning from the
     /// center (quadratic over the directory).
@@ -389,6 +391,7 @@ impl Viewer {
             rescan_only: std::cell::Cell::new(false),
             scan_needed: std::cell::Cell::new(false),
             explorer_sort_active: false,
+            favorites: None,
             thumb_scan: None,
         }
     }

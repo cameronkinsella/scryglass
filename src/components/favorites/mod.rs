@@ -1,20 +1,26 @@
 //! The favorites list, shared by every window.
 
+mod browse;
 mod list;
 mod view;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use iced::keyboard::Modifiers;
+use iced::time::Instant;
 use iced::{Task, window};
 
 use crate::app::target::Target;
 use crate::app::update::push_toast;
 use crate::app::{App, Envelope, Message as AppMessage, ModalMessage, Shared, Window};
 use crate::components::toasts::ToastKind;
+use crate::config::DisplayConfig;
 use crate::i18n::fl;
-use list::full;
+use list::{Files, full};
 
+pub use browse::Browsing;
+pub(crate) use browse::{files_to_sort, keep_image, open_folder};
 pub use list::Favorites;
 pub(crate) use view::footer_star;
 
@@ -24,6 +30,21 @@ pub enum Message {
     ToggleFile(Target),
     /// The same as a shortcut, acting on [`Window::shortcut_target`].
     Toggle,
+    /// Browse the list, or go back to what was open before it.
+    ToggleList,
+    /// The first favorites that exist, in the order `display` asked for. Empty
+    /// if there are none at all.
+    Found {
+        opened: Instant,
+        files: Vec<PathBuf>,
+        looked_for: Arc<Files>,
+        display: DisplayConfig,
+    },
+    /// More of them, after the list opened.
+    Arrived {
+        opened: Instant,
+        files: Vec<PathBuf>,
+    },
     /// The list couldn't be saved, for this reason.
     SaveFailed(String),
 }
@@ -31,7 +52,7 @@ pub enum Message {
 impl Message {
     /// Whether this reports finished work instead of something the user did.
     pub fn is_passive(&self) -> bool {
-        !matches!(self, Self::ToggleFile(_) | Self::Toggle)
+        !matches!(self, Self::ToggleFile(_) | Self::Toggle | Self::ToggleList)
     }
 
     /// Whether this acts on the file of an open context menu.
@@ -40,11 +61,15 @@ impl Message {
     }
 }
 
-/// What a window did to a file that can be in the list.
+/// What one window did that the others need to know about.
 #[derive(Debug)]
 pub(crate) enum Change {
+    Toggled,
     /// A file was renamed, or deleted if it has no new name.
-    Moved { old: PathBuf, new: Option<PathBuf> },
+    Moved {
+        old: PathBuf,
+        new: Option<PathBuf>,
+    },
 }
 
 pub(crate) fn is_enabled(shared: &Shared) -> bool {
@@ -53,8 +78,14 @@ pub(crate) fn is_enabled(shared: &Shared) -> bool {
 
 /// What `S` does with these modifiers held.
 pub(crate) fn shortcut(modifiers: Modifiers) -> Option<AppMessage> {
-    let held = modifiers.command() || modifiers.shift();
-    (!held).then_some(AppMessage::Favorites(Message::Toggle))
+    if modifiers.command() {
+        return None;
+    }
+    Some(AppMessage::Favorites(if modifiers.shift() {
+        Message::ToggleList
+    } else {
+        Message::Toggle
+    }))
 }
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
@@ -64,6 +95,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Some(target) => toggle_file(win, shared, target),
             None => Task::none(),
         },
+        Message::ToggleList => browse::toggle(win, shared),
+        Message::Found {
+            opened,
+            files,
+            looked_for,
+            display,
+        } => browse::open(win, shared, opened, files, looked_for, &display),
+        Message::Arrived { opened, files } => browse::arrive(win, shared, opened, files),
         Message::SaveFailed(reason) => {
             let text = fl!("favorites-unsaved", reason = reason);
             push_toast(win, shared, ToastKind::Error, text)
@@ -123,6 +162,7 @@ pub(crate) fn change_in(envelope: &Envelope) -> Option<(window::Id, Change)> {
         new: new.map(|new| full(new)),
     };
     let change = match message {
+        AppMessage::Favorites(Message::Toggle | Message::ToggleFile(_)) => Change::Toggled,
         AppMessage::Modal(ModalMessage::DeleteFinished(old, Ok(()), _)) => moved(old, None),
         AppMessage::Modal(ModalMessage::RenameFinished(old, new, Ok(()), _)) => {
             moved(old, Some(new))
@@ -132,22 +172,45 @@ pub(crate) fn change_in(envelope: &Envelope) -> Option<(window::Id, Change)> {
     Some((*id, change))
 }
 
-/// Carries a change into the list. The window it comes `from` may be closed by
-/// now.
+/// Carries a change into every window that is browsing the list, after the
+/// window `from` handled it. That one may be closed by now.
 pub(crate) fn share(app: &mut App, from: window::Id, change: Change) -> Task<Envelope> {
-    let Change::Moved { old, new } = change;
-    if !is_enabled(&app.shared) || !app.shared.favorites.replace(&old, new) {
+    let App { shared, windows } = app;
+    if !is_enabled(shared) {
         return Task::none();
     }
-    Envelope::wrap(from, save(&app.shared.favorites))
+    let mut tasks = Vec::new();
+    if let Change::Moved { old, new } = &change
+        && shared.favorites.replace(old, new.clone())
+    {
+        tasks.push(Envelope::wrap(from, save(&shared.favorites)));
+    }
+    for (&id, win) in windows.iter_mut() {
+        keep_image(win);
+        if let Change::Moved { old, new } = &change {
+            let followed = browse::follow(win, shared, old, new.as_deref());
+            tasks.push(Envelope::wrap(id, followed));
+        }
+        tasks.push(Envelope::wrap(id, browse::look_for_new(win, shared)));
+    }
+    Task::batch(tasks)
 }
 
-/// Reads the list when favorites are turned on.
+/// Reads the list when favorites are turned on, and closes it in every window
+/// when they are turned off.
 pub(crate) fn on_config_change(app: &mut App, was_enabled: bool) -> Task<Envelope> {
-    if !was_enabled && is_enabled(&app.shared) {
-        app.shared.favorites = Favorites::new(&app.shared.config);
+    let App { shared, windows } = app;
+    match (was_enabled, is_enabled(shared)) {
+        (false, true) => {
+            shared.favorites = Favorites::new(&shared.config);
+            Task::none()
+        }
+        (true, false) => Task::batch(windows.iter_mut().map(|(&id, win)| {
+            browse::cancel(win);
+            Envelope::wrap(id, browse::leave(win, shared))
+        })),
+        _ => Task::none(),
     }
-    Task::none()
 }
 
 #[cfg(test)]

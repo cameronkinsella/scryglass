@@ -40,6 +40,8 @@ pub(crate) use media_tasks::{
     show_placeholder, try_start_shared_anim,
 };
 pub(crate) use navigation::open_path;
+#[cfg(feature = "favorites")]
+pub(crate) use navigation::resolve_sort;
 pub(crate) use navigation::{
     complete_navigation, fire_resort, fire_resort_if_changed, navigate, open_viewer,
     resolve_pending_nav, scrub_to,
@@ -47,7 +49,8 @@ pub(crate) use navigation::{
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
 use super::message::{
-    is_background_message, is_context_menu_message, is_menu_message, is_modal_blocked,
+    is_background_message, is_context_menu_message, is_image_action, is_menu_message,
+    is_modal_blocked,
 };
 use super::state::Direction;
 use super::{App, Envelope, Message, Shared, ViewerMessage, Window};
@@ -217,7 +220,10 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     }
 }
 
-fn sorting_changed(a: &crate::config::DisplayConfig, b: &crate::config::DisplayConfig) -> bool {
+pub(crate) fn sorting_changed(
+    a: &crate::config::DisplayConfig,
+    b: &crate::config::DisplayConfig,
+) -> bool {
     #[cfg(windows)]
     if a.explorer_sort != b.explorer_sort {
         return true;
@@ -582,6 +588,10 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
     // text input doesn't capture never navigate, delete, or nudge the video.
     if win.modal.is_some() && is_modal_blocked(&message) {
         return Task::none();
+    }
+
+    if is_image_action(&message) {
+        crate::components::favorites::keep_image(win);
     }
 
     match message {

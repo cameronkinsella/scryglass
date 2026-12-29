@@ -591,7 +591,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             replace_files_keeping_pending(viewer, files);
 
             if viewer.resort_to_first {
-                viewer.resort_to_first = false;
+                // More favorites can still be found.
+                viewer.resort_to_first = viewer.favorites.is_some();
                 if viewer.nav.cursor() != 0 {
                     return complete_navigation(win, shared, 0, true);
                 }

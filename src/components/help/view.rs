@@ -47,7 +47,11 @@ fn shortcuts(favorites: bool) -> Vec<(String, String)> {
         (fl!("key-esc"), fl!("help-escape")),
     ];
     if favorites {
-        shortcuts.push(("S".into(), fl!("help-favorite")));
+        shortcuts.extend([
+            ("S".into(), fl!("help-favorite")),
+            (shift("S"), fl!("help-favorites")),
+            (fl!("key-enter"), fl!("help-favorite-folder")),
+        ]);
     }
     shortcuts
 }
@@ -120,10 +124,12 @@ mod tests {
     }
 
     #[test]
-    fn the_favorites_shortcut_is_listed_only_when_it_works() {
+    fn favorites_shortcuts_are_listed_only_when_they_work() {
         for favorites in [false, true] {
             let mut ui = simulator(help_overlay(favorites));
-            assert_eq!(ui.find("S").is_ok(), favorites);
+            for shortcut in ["S", "Shift+S", "Enter"] {
+                assert_eq!(ui.find(shortcut).is_ok(), favorites, "{shortcut}");
+            }
         }
     }
 

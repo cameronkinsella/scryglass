@@ -182,15 +182,17 @@ the OS reclaims idle memory on its own.
 ### Favorites (`[advanced.favorites]`)
 
 A list of images to come back to, from any folder. `S` or the star in the footer
-adds or removes the current image.
+adds or removes the current image, and `Shift+S` browses the list. `Enter` leaves
+it for the folder of the image.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | Offer favorites. When off, `S` and the star are gone and they use no resources. The saved list is kept, but doesn't follow renamed or deleted files. |
+| `enabled` | bool | `false` | Offer favorites. When off, their shortcuts and buttons are gone and they use no resources. The saved list is kept, but doesn't follow renamed or deleted files. |
 
 The list is saved as `favorites.toml` beside `config.toml`. It is read when
-scryglass starts, so close scryglass before editing it by hand. Images inside
-archives can't be added.
+scryglass starts, so close scryglass before editing it by hand. Files that can't
+be found are left out while browsing but stay in the list, since their drive may
+only be disconnected. Images inside archives can't be added.
 
 ### Startup (`[advanced.startup]`)
 

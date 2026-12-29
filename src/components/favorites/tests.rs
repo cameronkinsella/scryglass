@@ -1,5 +1,4 @@
 use std::path::Path;
-use std::sync::Arc;
 
 use iced::futures::StreamExt;
 use iced::futures::executor::block_on_stream;
@@ -7,10 +6,12 @@ use iced::{Task, window};
 use iced_test::simulator;
 
 use super::*;
-use crate::app::WindowMessage;
-use crate::app::test_support::{TestApp, into_app, viewing_app};
+use crate::app::state::Session;
+use crate::app::test_support::{TestApp, empty_app, into_app, viewing_app};
 use crate::app::update::update as update_app;
+use crate::app::{Modal, OpenMessage, ToolbarMessage, ViewerMessage, WindowMessage};
 use crate::components::toolbar::OpenMenu;
+use crate::config::SortKey;
 use crate::media::pipeline::Source;
 
 /// The list saved in `dir`.
@@ -126,6 +127,17 @@ fn press(app: &mut TestApp, message: Message) {
     let _ = update(&mut app.window, &mut app.shared, message);
 }
 
+fn viewer(app: &App, id: window::Id) -> &crate::app::state::Viewer {
+    app.windows[&id].viewer().unwrap()
+}
+
+fn names(app: &App, id: window::Id) -> Vec<String> {
+    let files = viewer(app, id).nav.files().iter();
+    files
+        .map(|file| file.file_name().unwrap().to_string_lossy().into_owned())
+        .collect()
+}
+
 fn toasts(app: &App, id: window::Id) -> Vec<&str> {
     let toasts = app.windows[&id].toasts.iter();
     toasts.map(|toast| toast.text.as_str()).collect()
@@ -238,6 +250,203 @@ fn the_footer_star_shows_and_toggles_the_current_image() {
 }
 
 #[test]
+fn the_list_opens_at_the_current_favorite_and_closes_where_it_was_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    let b = image(dir.path(), "two/b.png");
+    let c = image(dir.path(), "two/c.png");
+    let other = image(dir.path(), "two/other.png");
+    let (mut app, id) = window_at(dir.path(), &b, &[c, b.clone(), a]);
+
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["a.png", "b.png", "c.png"]);
+    assert_eq!(viewer(&app, id).nav.current(), b);
+    assert!(app.windows[&id].opening_since.is_none());
+
+    send(&mut app, id, ViewerMessage::First);
+    send(&mut app, id, Message::ToggleList);
+    assert!(viewer(&app, id).favorites.is_none());
+    assert_eq!(names(&app, id), ["b.png", "c.png", "other.png"]);
+    assert_eq!(viewer(&app, id).nav.current(), b);
+
+    // An image that isn't a favorite has no place in the list.
+    send(&mut app, id, OpenMessage::FileDropped(other.clone()));
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(viewer(&app, id).nav.cursor(), 0);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(viewer(&app, id).nav.current(), other);
+}
+
+#[test]
+fn closing_the_list_goes_back_to_an_archive_or_an_empty_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let mut app = archive_app(dir.path());
+    enable(&mut app, dir.path(), std::slice::from_ref(&a));
+    let (mut app, id) = into_app(app);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(viewer(&app, id).nav.current(), a);
+    send(&mut app, id, Message::ToggleList);
+    assert!(!viewer(&app, id).is_fs());
+    assert_eq!(viewer(&app, id).nav.current(), Path::new("2.png"));
+
+    let mut app = empty_app();
+    enable(&mut app, dir.path(), std::slice::from_ref(&a));
+    let (mut app, id) = into_app(app);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(viewer(&app, id).nav.current(), a);
+    send(&mut app, id, Message::ToggleList);
+    assert!(matches!(app.windows[&id].session, Session::Empty));
+}
+
+#[test]
+fn going_back_to_a_deleted_image_opens_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    let b = image(dir.path(), "two/b.png");
+    image(dir.path(), "two/c.png");
+    let (mut app, id) = window_at(dir.path(), &b, std::slice::from_ref(&a));
+    send(&mut app, id, Message::ToggleList);
+    std::fs::remove_file(&b).unwrap();
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["c.png"]);
+}
+
+#[test]
+fn an_empty_list_does_not_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[]);
+    send(&mut app, id, Message::ToggleList);
+    assert!(viewer(&app, id).favorites.is_none());
+    assert!(toasts(&app, id)[0].starts_with("No favorites yet"));
+}
+
+#[test]
+fn pressing_again_while_the_list_is_opening_cancels_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let task = update_app(&mut app, Envelope::Win(id, Message::ToggleList.into()));
+    assert!(app.windows[&id].opening_since.is_some());
+    send(&mut app, id, Message::ToggleList);
+    settle(&mut app, task);
+    assert!(viewer(&app, id).favorites.is_none());
+    assert!(app.windows[&id].opening_since.is_none());
+}
+
+#[test]
+fn files_found_late_do_not_move_a_list_opened_at_the_current_favorite() {
+    let dir = tempfile::tempdir().unwrap();
+    let b = image(dir.path(), "b.png");
+    let [a, c] = ["a.png", "c.png"].map(|name| dir.path().join(name));
+    let (mut app, id) = window_at(dir.path(), &b, &[a.clone(), b.clone(), c.clone()]);
+    send(&mut app, id, Message::ToggleList);
+    let opened = app.windows[&id].favorites_opening.unwrap();
+    let files = vec![a, b.clone()];
+    send(&mut app, id, Message::Arrived { opened, files });
+    assert_eq!(names(&app, id), ["a.png", "b.png"]);
+    assert_eq!(viewer(&app, id).nav.current(), b);
+
+    // From a list that was closed since.
+    let opened = opened + std::time::Duration::from_secs(1);
+    let files = vec![c];
+    send(&mut app, id, Message::Arrived { opened, files });
+    assert_eq!(names(&app, id), ["a.png", "b.png"]);
+}
+
+#[test]
+fn an_unstarred_image_stays_until_the_list_is_opened_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let b = image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, id, Message::Toggle);
+    assert_eq!(saved(dir.path()), [b]);
+    assert_eq!(names(&app, id), ["a.png", "b.png"]);
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["b.png"]);
+}
+
+#[test]
+fn the_list_follows_the_sort_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    let b = image(dir.path(), "two/b.png");
+    let long = image(dir.path(), "two/0 long name.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b, long]);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["0 long name.png", "a.png", "b.png"]);
+
+    // The images hold their names, so the long one is the largest.
+    send(&mut app, id, ToolbarMessage::SetSortKey(SortKey::Size));
+    assert_eq!(names(&app, id).last().unwrap(), "0 long name.png");
+    assert_eq!(viewer(&app, id).nav.current(), a);
+}
+
+#[test]
+fn a_change_in_the_folder_left_behind_does_not_replace_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    send(&mut app, id, Message::ToggleList);
+    let changed = OpenMessage::DirectoryChanged(dir.path().to_path_buf());
+    send(&mut app, id, changed);
+    assert_eq!(names(&app, id), ["a.png"]);
+}
+
+#[test]
+fn enter_opens_the_folder_of_a_favorite_unless_a_dialog_uses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    image(dir.path(), "one/0.png");
+    let b = image(dir.path(), "two/b.png");
+    image(dir.path(), "two/c.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
+
+    // In a folder it does nothing, not even read it again.
+    send(&mut app, id, ModalMessage::Submit);
+    assert_eq!(names(&app, id), ["a.png"]);
+
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, id, ViewerMessage::Last);
+    app.windows.get_mut(&id).unwrap().modal = Some(Modal::Settings);
+    send(&mut app, id, ModalMessage::Submit);
+    assert!(viewer(&app, id).favorites.is_some());
+
+    let win = app.windows.get_mut(&id).unwrap();
+    let cursor = win
+        .viewer()
+        .unwrap()
+        .nav
+        .files()
+        .iter()
+        .position(|f| *f == b);
+    win.viewer_mut().unwrap().nav.set_cursor(cursor.unwrap());
+    send(&mut app, id, ModalMessage::Submit);
+    assert!(viewer(&app, id).favorites.is_none());
+    assert_eq!(names(&app, id), ["b.png", "c.png"]);
+    assert_eq!(viewer(&app, id).nav.current(), b);
+}
+
+#[test]
+fn a_dialog_keeps_the_keys_but_not_the_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let opening = update_app(&mut app, Envelope::Win(id, Message::ToggleList.into()));
+    app.windows.get_mut(&id).unwrap().modal = Some(Modal::Settings);
+    send(&mut app, id, Message::Toggle);
+    send(&mut app, id, Message::ToggleList);
+    assert!(app.shared.favorites.contains(&a));
+    settle(&mut app, opening);
+    assert!(viewer(&app, id).favorites.is_some());
+}
+
+#[test]
 fn a_delete_that_outlives_its_window_still_updates_the_list() {
     let dir = tempfile::tempdir().unwrap();
     let a = image(dir.path(), "a.png");
@@ -263,9 +472,82 @@ fn nothing_shows_and_no_key_works_while_favorites_are_off() {
         assert_eq!(ui.find(star_glyph(false)).is_ok(), shown);
     }
     send(&mut app, id, Message::Toggle);
+    send(&mut app, id, Message::ToggleList);
     assert!(app.windows[&id].open_menu.is_some());
     assert!(app.windows[&id].toasts.is_empty());
     assert!(app.shared.favorites.files().is_empty());
+}
+
+#[test]
+fn missing_files_are_skipped_but_stay_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let missing = dir.path().join("gone/b.png");
+    let favorites = [a.clone(), missing.clone()];
+    let (mut app, id) = window_at(dir.path(), &a, &favorites);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["a.png"]);
+    assert_eq!(saved(dir.path()), favorites);
+
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id) = window_at(dir.path(), &a, &[missing]);
+    send(&mut app, id, Message::ToggleList);
+    assert!(viewer(&app, id).favorites.is_none());
+    assert_eq!(toasts(&app, id), ["None of your favorites could be found"]);
+}
+
+#[test]
+fn windows_browsing_the_list_follow_what_the_others_do() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let b = image(dir.path(), "b.png");
+    let c = image(dir.path(), "c.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
+    let other = second_window(&mut app, &c);
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, other, Message::Toggle);
+    assert_eq!(names(&app, id), ["a.png", "b.png", "c.png"]);
+    send(&mut app, other, Message::ToggleList);
+    let win = app.windows.get_mut(&other).unwrap();
+    win.viewer_mut().unwrap().nav.set_cursor(0);
+
+    let z = dir.path().join("z.png");
+    std::fs::rename(&a, &z).unwrap();
+    let renamed = ModalMessage::RenameFinished(a, z.clone(), Ok(()), None);
+    send(&mut app, id, renamed);
+    assert_eq!(saved(dir.path()), [b.clone(), c.clone(), z.clone()]);
+    for id in [id, other] {
+        assert_eq!(names(&app, id), ["b.png", "c.png", "z.png"]);
+        assert_eq!(viewer(&app, id).nav.current(), z);
+    }
+
+    std::fs::remove_file(&z).unwrap();
+    send(&mut app, id, ModalMessage::DeleteFinished(z, Ok(()), None));
+    for id in [id, other] {
+        assert_eq!(names(&app, id), ["b.png", "c.png"]);
+        assert_eq!(viewer(&app, id).nav.current(), c);
+    }
+
+    let failed = ModalMessage::DeleteFinished(b.clone(), Err("in use".into()), None);
+    send(&mut app, id, failed);
+    let left = app.shared.favorites.save();
+    runtime().block_on(left).unwrap();
+    assert_eq!(saved(dir.path()), [b, c]);
+}
+
+#[test]
+fn going_back_follows_a_rename_made_in_the_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    send(&mut app, id, Message::ToggleList);
+    let z = dir.path().join("z.png");
+    std::fs::rename(&a, &z).unwrap();
+    let renamed = ModalMessage::RenameFinished(a, z.clone(), Ok(()), None);
+    send(&mut app, id, renamed);
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(viewer(&app, id).nav.current(), z);
 }
 
 #[test]
@@ -314,6 +596,21 @@ fn closing_the_window_saves_the_last_change() {
 }
 
 #[test]
+fn turning_favorites_off_closes_the_list_and_keeps_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    send(&mut app, id, Message::ToggleList);
+    let mut config = app.shared.config.clone();
+    config.advanced.favorites.enabled = false;
+    let task = update_app(&mut app, Envelope::ConfigReloaded(Box::new(config)));
+    settle(&mut app, task);
+    assert_eq!(names(&app, id), ["a.png", "b.png"]);
+    assert_eq!(saved(dir.path()), [a]);
+}
+
+#[test]
 fn turning_favorites_on_reads_the_saved_list() {
     let (mut app, id) = into_app(viewing_app(&["a.png"], 0));
     let mut config = app.shared.config.clone();
@@ -345,4 +642,340 @@ fn a_name_that_text_cannot_hold_is_refused() {
     press(&mut app, Message::Toggle);
     assert!(app.window.toasts[0].text.starts_with("Couldn't save"));
     assert!(app.shared.favorites.files().is_empty());
+}
+
+/// A window that isn't at a favorite and has opened the list at `c.png`. The
+/// others, `a.png` and `b.png`, weren't there to be found.
+fn list_at_c(dir: &Path) -> (App, window::Id, [PathBuf; 2]) {
+    let c = image(dir, "c.png");
+    let late = ["a.png", "b.png"].map(|name| dir.join(name));
+    let other = image(dir, "other.png");
+    let (mut app, id) = window_at(dir, &other, &[&late[..], &[c]].concat());
+    send(&mut app, id, Message::ToggleList);
+    assert_eq!(names(&app, id), ["c.png"]);
+    (app, id, late)
+}
+
+fn arrived(app: &App, id: window::Id, file: &Path) -> Message {
+    Message::Arrived {
+        opened: app.windows[&id].favorites_opening.unwrap(),
+        files: vec![file.to_path_buf()],
+    }
+}
+
+#[test]
+fn an_untouched_list_shows_its_first_image_as_files_are_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, b]) = list_at_c(dir.path());
+    for message in [
+        AppMessage::Viewer(ViewerMessage::EdgeEnter(
+            crate::app::state::Direction::Forward,
+        )),
+        AppMessage::Viewer(ViewerMessage::DragMove(iced::Point::ORIGIN)),
+        AppMessage::Window(WindowMessage::Focused(true)),
+    ] {
+        let _ = apply_in_runtime(&mut app, id, message);
+    }
+    for file in [b, a] {
+        let message = arrived(&app, id, &file);
+        send(&mut app, id, message);
+        assert_eq!(viewer(&app, id).nav.current(), file);
+    }
+
+    // Both while the first is still being sorted.
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, b]) = list_at_c(dir.path());
+    let sorts = [b, a.clone()].map(|file| {
+        let message = arrived(&app, id, &file);
+        apply_in_runtime(&mut app, id, message)
+    });
+    settle(&mut app, Task::batch(sorts));
+    assert_eq!(names(&app, id), ["a.png", "b.png", "c.png"]);
+    assert_eq!(viewer(&app, id).nav.current(), a);
+}
+
+#[test]
+fn a_list_in_use_keeps_its_image_as_files_are_found() {
+    use crate::app::ContextMenuMessage;
+    for message in [
+        AppMessage::Viewer(ViewerMessage::ZoomStep(1)),
+        AppMessage::Viewer(ViewerMessage::Next),
+        AppMessage::Viewer(ViewerMessage::Rotate(1)),
+        AppMessage::Modal(ModalMessage::RequestRename),
+        AppMessage::ContextMenu(ContextMenuMessage::Show),
+        AppMessage::Favorites(Message::Toggle),
+    ] {
+        for already_found in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, id, [a, _]) = list_at_c(dir.path());
+            let found = arrived(&app, id, &a);
+            let sort = if already_found {
+                let sort = apply_in_runtime(&mut app, id, found);
+                let _ = apply_in_runtime(&mut app, id, message.clone());
+                sort
+            } else {
+                let _ = apply_in_runtime(&mut app, id, message.clone());
+                apply_in_runtime(&mut app, id, found)
+            };
+            settle(&mut app, sort);
+            assert_eq!(names(&app, id), ["a.png", "c.png"]);
+            assert_eq!(viewer(&app, id).nav.cursor(), 1, "{message:?}");
+        }
+    }
+}
+
+/// Handles `message` and returns the work it starts.
+fn apply_in_runtime(
+    app: &mut App,
+    id: window::Id,
+    message: impl Into<AppMessage>,
+) -> Task<Envelope> {
+    let runtime = runtime();
+    let _context = runtime.enter();
+    apply(app, Envelope::Win(id, message.into()))
+}
+
+#[test]
+fn starring_in_another_window_does_not_move_the_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, _]) = list_at_c(dir.path());
+    let early = image(dir.path(), "0.png");
+    let other = second_window(&mut app, &early);
+    send(&mut app, other, Message::Toggle);
+    assert_eq!(names(&app, id), ["0.png", "c.png"]);
+    assert_eq!(viewer(&app, id).nav.cursor(), 1);
+    assert!(app.shared.favorites.contains(&a));
+}
+
+#[test]
+fn turning_favorites_off_stops_a_list_that_is_opening() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let opening = apply_in_runtime(&mut app, id, Message::ToggleList);
+    assert!(app.windows[&id].opening_since.is_some());
+    let mut config = app.shared.config.clone();
+    config.advanced.favorites.enabled = false;
+    let task = update_app(&mut app, Envelope::ConfigReloaded(Box::new(config)));
+    settle(&mut app, Task::batch([task, opening]));
+    assert!(app.windows[&id].opening_since.is_none());
+    assert!(viewer(&app, id).favorites.is_none());
+}
+
+#[test]
+fn the_list_closes_even_if_its_folder_is_empty_or_gone() {
+    for gone in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let a = image(dir.path(), "one/a.png");
+        let b = image(dir.path(), "two/b.png");
+        let (mut app, id) = window_at(dir.path(), &b, &[a]);
+        send(&mut app, id, Message::ToggleList);
+        std::fs::remove_file(&b).unwrap();
+        if gone {
+            std::fs::remove_dir(dir.path().join("two")).unwrap();
+        }
+        send(&mut app, id, Message::ToggleList);
+        assert!(matches!(app.windows[&id].session, Session::Empty));
+        assert!(app.windows[&id].opening_since.is_none());
+    }
+}
+
+#[test]
+fn a_file_renamed_and_then_starred_joins_the_open_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let x = image(dir.path(), "x.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let other = second_window(&mut app, &x);
+    send(&mut app, id, Message::ToggleList);
+    let y = dir.path().join("y.png");
+    std::fs::rename(&x, &y).unwrap();
+    let renamed = ModalMessage::RenameFinished(x, y, Ok(()), None);
+    send(&mut app, other, renamed);
+    send(&mut app, other, Message::Toggle);
+    assert_eq!(names(&app, id), ["a.png", "y.png"]);
+}
+
+#[test]
+fn a_deleted_favorite_that_is_restored_and_starred_joins_the_open_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let b = image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
+    send(&mut app, id, Message::ToggleList);
+    std::fs::remove_file(&b).unwrap();
+    let deleted = ModalMessage::DeleteFinished(b, Ok(()), None);
+    send(&mut app, window::Id::unique(), deleted);
+    assert_eq!(names(&app, id), ["a.png"]);
+    let b = image(dir.path(), "b.png");
+    let other = second_window(&mut app, &b);
+    send(&mut app, other, Message::Toggle);
+    assert_eq!(names(&app, id), ["a.png", "b.png"]);
+}
+
+#[test]
+fn changes_while_the_list_is_opening_are_in_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, c, d] = ["a.png", "b.png", "c.png", "d.png"].map(|name| image(dir.path(), name));
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone(), d.clone()]);
+    let other = second_window(&mut app, &c);
+    let dropped = second_window(&mut app, &d);
+    let looked_for = app.shared.favorites.files().clone();
+    let opening = apply_in_runtime(&mut app, id, Message::ToggleList);
+    // It has seen the files, but the window hasn't heard of it.
+    drop(opening);
+    let found = Message::Found {
+        opened: app.windows[&id].opening_since.unwrap(),
+        files: vec![a, b.clone(), d],
+        looked_for,
+        display: app.shared.config.standard.display.clone(),
+    };
+    send(&mut app, other, Message::Toggle);
+    send(&mut app, dropped, Message::Toggle);
+    let z = dir.path().join("z.png");
+    std::fs::rename(&b, &z).unwrap();
+    let renamed = ModalMessage::RenameFinished(b, z, Ok(()), None);
+    send(&mut app, window::Id::unique(), renamed);
+    send(&mut app, id, found);
+    assert_eq!(names(&app, id), ["a.png", "c.png", "z.png"]);
+}
+
+#[test]
+fn a_list_whose_only_file_is_renamed_while_opening_still_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let opening = apply_in_runtime(&mut app, id, Message::ToggleList);
+    let z = dir.path().join("z.png");
+    std::fs::rename(&a, &z).unwrap();
+    let renamed = ModalMessage::RenameFinished(a, z.clone(), Ok(()), None);
+    send(&mut app, window::Id::unique(), renamed);
+    settle(&mut app, opening);
+    assert!(viewer(&app, id).favorites.is_some());
+    assert_eq!(viewer(&app, id).nav.files(), [z]);
+}
+
+#[test]
+fn another_spelling_of_a_path_is_the_same_favorite() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    std::fs::create_dir(dir.path().join("sub")).unwrap();
+    let mut spellings = vec![dir.path().join("sub/../a.png")];
+    if cfg!(windows) {
+        spellings.push(dir.path().join("A.PNG"));
+    }
+    for spelling in spellings {
+        let text = format!("files = ['{}', '{}']", a.display(), spelling.display());
+        let file = dir.path().join("favorites.toml");
+        std::fs::write(&file, text).unwrap();
+        let (mut app, id) = window_at(dir.path(), &spelling, std::slice::from_ref(&a));
+        assert!(app.shared.favorites.contains(&spelling));
+        send(&mut app, id, Message::ToggleList);
+        assert_eq!(viewer(&app, id).nav.len(), 1, "{spelling:?}");
+        send(&mut app, id, Message::Toggle);
+        assert!(app.shared.favorites.files().is_empty());
+        std::fs::remove_file(&file).unwrap();
+    }
+}
+
+#[test]
+fn the_rename_dialog_keeps_its_file_when_the_list_opens_behind_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let b = image(dir.path(), "b.png");
+    let (mut app, id) = window_at(dir.path(), &b, std::slice::from_ref(&a));
+    let opening = apply_in_runtime(&mut app, id, Message::ToggleList);
+    send(&mut app, id, ModalMessage::RequestRename);
+    send(&mut app, id, ModalMessage::RenameInput("new.png".into()));
+    settle(&mut app, opening);
+    assert_eq!(viewer(&app, id).nav.current(), a);
+    send(&mut app, id, ModalMessage::CommitRename);
+    assert!(a.exists() && !b.exists());
+    assert_eq!(std::fs::read(dir.path().join("new.png")).unwrap(), b"b.png");
+}
+
+#[test]
+fn a_place_that_answers_late_joins_the_open_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    let b = image(dir.path(), "two/b.png");
+    let other = image(dir.path(), "other.png");
+    let (mut app, id) = window_at(dir.path(), &other, &[a.clone(), b.clone()]);
+    drop(apply_in_runtime(&mut app, id, Message::ToggleList));
+
+    let (places, batches) = iced::futures::channel::mpsc::unbounded();
+    let mut found = Box::pin(browse::find(
+        app.windows[&id].opening_since.unwrap(),
+        app.shared.favorites.files().clone(),
+        batches,
+        None,
+        app.shared.config.standard.display.clone(),
+    ));
+    let runtime = runtime();
+    places.unbounded_send(vec![b.clone()]).unwrap();
+    let message = runtime.block_on(found.next()).unwrap();
+    send(&mut app, id, message);
+    assert_eq!(viewer(&app, id).nav.files(), std::slice::from_ref(&b));
+
+    places.unbounded_send(vec![a.clone()]).unwrap();
+    drop(places);
+    let message = runtime.block_on(found.next()).unwrap();
+    send(&mut app, id, message);
+    assert_eq!(viewer(&app, id).nav.files(), [a, b]);
+    assert!(runtime.block_on(found.next()).is_none());
+}
+
+/// A window browsing two favorites, at the first, with the menu open on the
+/// thumbnail of the second.
+fn menu_on_second(dir: &Path) -> (App, window::Id, [PathBuf; 2]) {
+    use crate::app::ContextMenuMessage;
+    let files = ["one/a.png", "two/b.png"].map(|name| image(dir, name));
+    image(dir, "two/c.png");
+    let (mut app, id) = window_at(dir, &files[0], &files);
+    send(&mut app, id, Message::ToggleList);
+    let target = Target::thumbnail(Source::Fs, files[1].clone());
+    let _ = apply_in_runtime(&mut app, id, ContextMenuMessage::ShowFile(target));
+    (app, id, files)
+}
+
+#[test]
+fn a_star_acts_on_the_file_of_an_open_menu_but_the_footer_on_the_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, b]) = menu_on_second(dir.path());
+    let _ = apply_in_runtime(&mut app, id, Message::Toggle);
+    assert!(app.windows[&id].context_menu_pos.is_none());
+    assert!(app.shared.favorites.contains(&a) && !app.shared.favorites.contains(&b));
+    assert_eq!(toasts(&app, id), ["Removed from favorites"]);
+
+    let (mut app, id, [a, b]) = menu_on_second(dir.path());
+    let mut ui = simulator(footer_star(&app.windows[&id], &app.shared).unwrap());
+    let _ = ui.click(star_glyph(true));
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert_eq!(messages.len(), 1);
+    for message in messages {
+        let _ = apply_in_runtime(&mut app, id, message);
+    }
+    assert!(!app.shared.favorites.contains(&a) && app.shared.favorites.contains(&b));
+}
+
+#[test]
+fn a_rename_that_only_changes_the_case_is_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "a.png");
+    let (mut app, id) = window_at(dir.path(), &a, std::slice::from_ref(&a));
+    let other = second_window(&mut app, &a);
+    for id in [id, other] {
+        send(&mut app, id, Message::ToggleList);
+    }
+    let used = app.windows.get_mut(&id).unwrap().viewer_mut().unwrap();
+    used.rotation = 1;
+    let new = dir.path().join("A.png");
+    std::fs::rename(&a, &new).unwrap();
+    let renamed = ModalMessage::RenameFinished(a, new.clone(), Ok(()), None);
+    send(&mut app, id, renamed);
+    assert_eq!(saved(dir.path()), std::slice::from_ref(&new));
+    for id in [id, other] {
+        assert_eq!(names(&app, id), ["A.png"]);
+    }
+    assert_eq!(viewer(&app, id).rotation, 1, "it shows the file already");
 }

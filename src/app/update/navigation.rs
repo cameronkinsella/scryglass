@@ -91,7 +91,7 @@ pub(super) fn fire_refresh(win: &Window, shared: &Shared, rescan_only: bool) -> 
     let files = if viewer.scan_needed.get() {
         None
     } else {
-        Some(viewer.nav.files().to_vec())
+        Some(crate::components::favorites::files_to_sort(viewer))
     };
     #[cfg(windows)]
     let explorer = ExplorerQuery {
@@ -103,6 +103,12 @@ pub(super) fn fire_refresh(win: &Window, shared: &Shared, rescan_only: bool) -> 
         .as_ref()
         .map(|watch| (watch.metadata.clone(), !rescan_only));
     let source = viewer.source.clone();
+    // No Explorer window shows the favorites, so they follow the Sort menu.
+    #[cfg(windows)]
+    let display = crate::config::DisplayConfig {
+        explorer_sort: display.explorer_sort && viewer.favorites.is_none(),
+        ..display
+    };
     let gate = viewer.sort_gate.clone();
     Task::perform(
         async move {
@@ -162,7 +168,7 @@ async fn refresh_listing(
 /// How to ask Explorer for its order.
 #[cfg(windows)]
 #[derive(Clone, Copy, Default)]
-pub(super) struct ExplorerQuery {
+pub(crate) struct ExplorerQuery {
     /// The window the open came from.
     pub source: Option<isize>,
     /// Ask again before giving up an order already in use.
@@ -170,7 +176,7 @@ pub(super) struct ExplorerQuery {
 }
 
 /// Shell calls have their own bounded worker; manual sorts never wait for them.
-pub(super) async fn resolve_sort(
+pub(crate) async fn resolve_sort(
     files: Vec<PathBuf>,
     source: Source,
     display: crate::config::DisplayConfig,

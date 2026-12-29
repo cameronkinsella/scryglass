@@ -102,7 +102,10 @@ mod tests {
                 map_press(&ch(key), Modifiers::default()),
                 Some(Message::Favorites(favorites::Message::Toggle))
             ));
-            assert!(map_press(&ch(key), Modifiers::SHIFT).is_none());
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::SHIFT),
+                Some(Message::Favorites(favorites::Message::ToggleList))
+            ));
             assert!(map_press(&ch(key), cmd()).is_none());
         }
     }

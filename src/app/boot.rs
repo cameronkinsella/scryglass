@@ -207,6 +207,8 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         opening_since: None,
         #[cfg(windows)]
         explorer_source: None,
+        #[cfg(feature = "favorites")]
+        favorites_opening: None,
         toasts: Vec::new(),
         next_toast_id: 0,
     }
