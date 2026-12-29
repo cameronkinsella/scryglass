@@ -117,6 +117,12 @@ impl<T> ImageCache<T> {
         self.enforce_budget();
     }
 
+    /// Change the budget, evicting right away if it shrank.
+    pub fn set_budget(&mut self, budget_bytes: usize) {
+        self.budget = budget_bytes;
+        self.enforce_budget();
+    }
+
     /// Evict least-recently-used unpinned entries until the budget is met.
     /// If everything over budget is pinned, nothing happens and the working
     /// set always stays resident.
@@ -283,6 +289,22 @@ mod tests {
         assert!(!cache.contains(Path::new("b.png")));
         assert!(cache.contains(Path::new("c.png")));
         assert!(cache.contains(Path::new("d.png")));
+    }
+
+    #[test]
+    fn a_smaller_budget_evicts_right_away_but_spares_pins() {
+        let mut cache: ImageCache<u8> = ImageCache::new(120);
+        cache.insert("a.png".into(), 1, 40);
+        cache.insert("b.png".into(), 2, 40);
+        cache.insert("c.png".into(), 3, 40);
+        cache.set_pinned(pins(&["a.png"]));
+        cache.set_budget(80);
+        assert!(cache.contains(Path::new("a.png")));
+        assert!(!cache.contains(Path::new("b.png")));
+        assert!(cache.contains(Path::new("c.png")));
+        cache.set_budget(0);
+        assert!(cache.contains(Path::new("a.png")));
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]

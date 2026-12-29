@@ -14,9 +14,6 @@ use crate::media::store::Lease;
 use crate::nav::Nav;
 use crate::ui::geometry::turned_size;
 
-/// Thumbnail cache budget, about 500 thumbs. Split across live windows.
-pub(crate) const THUMB_BUDGET_BYTES: usize = 128 * 1024 * 1024;
-
 /// Room to leave for a thumbnail that isn't loaded yet: a full RGBA8 square.
 const MAX_THUMB_BYTES: usize = (crate::media::THUMB_DIM * crate::media::THUMB_DIM * 4) as usize;
 
@@ -321,12 +318,14 @@ fn fan_step(
 }
 
 /// Frontier of one background thumbnail walk. Valid only for the focus it
-/// was computed for: any center, range, or file list change resets it.
+/// was computed for: any center, range, file list, or budget change resets it.
 struct ThumbScan {
     center: usize,
     range: std::ops::Range<usize>,
     /// The file list the walk started on.
     revision: u64,
+    /// The cache budget the walk started with.
+    budget: usize,
     /// Fan steps below this hold nothing pickable until the focus moves.
     next_d: usize,
     /// Bytes of the thumbnails cached below `next_d`.
@@ -505,9 +504,13 @@ impl Viewer {
         prepare: bool,
     ) -> Option<ThumbJob> {
         let revision = self.nav.revision();
+        let budget = thumbs.budget();
         let mut scan = match self.thumb_scan.take() {
             Some(scan)
-                if scan.center == center && scan.range == range && scan.revision == revision =>
+                if scan.center == center
+                    && scan.range == range
+                    && scan.revision == revision
+                    && scan.budget == budget =>
             {
                 scan
             }
@@ -517,6 +520,7 @@ impl Viewer {
                     center,
                     range,
                     revision,
+                    budget,
                     next_d: 0,
                     kept_bytes: 0,
                     full: false,
@@ -534,7 +538,7 @@ impl Viewer {
 
     /// Put the cached thumbs nearest `center` last in line for eviction, the
     /// very nearest at the end.
-    fn evict_farthest_first(
+    pub(crate) fn evict_farthest_first(
         &self,
         thumbs: &mut ImageCache<Thumb>,
         center: usize,

@@ -527,6 +527,8 @@ pub struct ResourceConfig {
     /// Ceiling for one image's decoded bytes: `"50%"` of RAM or `"2GB"`.
     /// Kept before the sub-tables so the TOML serializer accepts it.
     pub large_image_ram_budget: RamBudget,
+    /// What the thumbnails of all windows may take in RAM together.
+    pub thumbnail_memory_limit: ByteSize,
     /// Decay timers for an unfocused window, by media kind.
     pub unfocused: StateDecay,
     /// Decay timers for a minimized window, by media kind.
@@ -550,6 +552,13 @@ pub struct StateDecayRef<'a> {
 }
 
 impl ResourceConfig {
+    /// `thumbnail_memory_limit` in bytes, held to a floor of 128 full-size
+    /// thumbnails. The thumbnailer stops at the limit, so one below the
+    /// visible row would leave empty tiles in the filmstrip.
+    pub fn thumbnail_budget(&self) -> usize {
+        self.thumbnail_memory_limit.0.max(32 << 20) as usize
+    }
+
     /// The decay tree governing a backgrounded window in the given state.
     pub fn for_state(&self, minimized: bool) -> StateDecayRef<'_> {
         if minimized {
@@ -577,6 +586,7 @@ impl Default for ResourceConfig {
             prefetch_scaler: PrefetchScaler::default(),
             prefetch_parallelism: PrefetchParallelism::default(),
             large_image_ram_budget: RamBudget::default(),
+            thumbnail_memory_limit: ByteSize(128 << 20),
             unfocused: StateDecay {
                 still: DecayPipeline {
                     demote_vram_after: Some(Duration::from_secs(15)),
@@ -810,6 +820,20 @@ mod tests {
             ResourceConfig::default().large_image_ram_budget,
             RamBudget::Percent(50)
         );
+    }
+
+    #[test]
+    fn thumbnail_memory_limit_defaults_to_128_mib_and_has_a_floor() {
+        let budget = |toml: &str| {
+            let config = AppConfig::try_from_toml(toml).unwrap();
+            config.advanced.resource.thumbnail_budget()
+        };
+        let limit =
+            |size: &str| format!("[advanced.resource]\nthumbnail_memory_limit = \"{size}\"\n");
+        assert_eq!(budget(""), 128 * 1024 * 1024);
+        assert_eq!(budget(&limit("64MB")), 64_000_000);
+        assert_eq!(budget(&limit("1GiB")), 1 << 30);
+        assert_eq!(budget(&limit("0MB")), 32 << 20);
     }
 
     #[test]

@@ -33,7 +33,8 @@ pub(crate) use file_ops::{
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{
     fire_exif, fire_load, fire_prefetch, fire_thumbnailer, fire_tiles, run_jobs, run_jobs_at,
-    set_prefetch_scaler, settle_tiles, show_loaded, show_placeholder, try_start_shared_anim,
+    set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded, show_placeholder,
+    try_start_shared_anim,
 };
 pub(crate) use navigation::open_path;
 pub(crate) use navigation::{
@@ -238,6 +239,10 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             let scroll = crate::components::filmstrip::show_at_cursor(win);
             tasks.push(Envelope::wrap(*id, scroll));
         }
+    }
+    let thumbnail_budget = app.shared.config.advanced.resource.thumbnail_budget();
+    if thumbnail_budget != app.shared.thumbs.budget() {
+        tasks.extend(set_thumbnail_budget(app, thumbnail_budget));
     }
     Task::batch(tasks)
 }

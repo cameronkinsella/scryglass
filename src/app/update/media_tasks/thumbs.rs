@@ -7,7 +7,7 @@ use std::pin::Pin;
 use iced::Task;
 
 use crate::app::state::{Thumb, ThumbJob, Viewer};
-use crate::app::{MediaMessage, Message};
+use crate::app::{App, Envelope, MediaMessage, Message, Window};
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Pipeline, Source, ThumbUrgency, thumb_key};
 use crate::media::{MediaError, ThumbData};
@@ -202,6 +202,52 @@ pub(crate) fn fire_thumbnailer(
     tasks
 }
 
+/// Change the memory limit. A lower one drops the thumbs farthest from what
+/// the windows show, a higher one starts loading more.
+pub(crate) fn set_thumbnail_budget(app: &mut App, budget: usize) -> Vec<Task<Envelope>> {
+    let App { shared, windows } = app;
+    let thumbs = &mut shared.thumbs;
+    let show = shared.config.standard.chrome.filmstrip;
+
+    if budget > thumbs.budget() {
+        thumbs.set_budget(budget);
+        let mut tasks = Vec::new();
+        for (id, win) in windows {
+            let width = win.strip_width();
+            // A running job continues the walk by itself.
+            if let Some(viewer) = win.viewer_mut()
+                && viewer.in_flight_thumbs.is_empty()
+            {
+                let jobs = fire_thumbnailer(&shared.pipeline, thumbs, viewer, 3, width, show);
+                tasks.push(Envelope::wrap(*id, Task::batch(jobs)));
+            }
+        }
+        return tasks;
+    }
+
+    // The latest in line are dropped last: every visible row, then what else is
+    // near the focused window's image.
+    let mut windows: Vec<&Window> = windows.values().collect();
+    windows.sort_by_key(|win| win.focused);
+    for visible_only in [false, true] {
+        for win in &windows {
+            let Some(viewer) = win.viewer() else {
+                continue;
+            };
+            let width = win.strip_width();
+            let (center, mut range) = thumb_focus(viewer, width, show);
+            if visible_only && show {
+                let scroll = viewer.filmstrip_scroll_x;
+                let len = viewer.nav.len();
+                range = crate::components::filmstrip::visible_range(scroll, width, len);
+            }
+            viewer.evict_farthest_first(thumbs, center, &range);
+        }
+    }
+    thumbs.set_budget(budget);
+    Vec::new()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,9 +376,13 @@ mod tests {
     }
 
     fn cached(app: &TestApp) -> Vec<usize> {
-        let files = app.viewer().unwrap().nav.files();
+        cached_in(&app.window, &app.shared.thumbs)
+    }
+
+    fn cached_in(win: &Window, thumbs: &ImageCache<Thumb>) -> Vec<usize> {
+        let files = win.viewer().unwrap().nav.files();
         (0..files.len())
-            .filter(|i| app.shared.thumbs.contains(&files[*i]))
+            .filter(|i| thumbs.contains(&files[*i]))
             .collect()
     }
 
@@ -451,16 +501,21 @@ mod tests {
         assert_eq!(picked.len(), ROOM);
     }
 
+    fn on_screen(win: &Window) -> std::ops::Range<usize> {
+        let viewer = win.viewer().unwrap();
+        crate::components::filmstrip::visible_range(
+            viewer.filmstrip_scroll_x,
+            win.strip_width(),
+            viewer.nav.len(),
+        )
+    }
+
     /// Files no thumbnail is cached for among the ones on screen.
     fn blank_on_screen(app: &TestApp) -> Vec<usize> {
-        let viewer = app.viewer().unwrap();
-        let visible = crate::components::filmstrip::visible_range(
-            viewer.filmstrip_scroll_x,
-            app.window.strip_width(),
-            viewer.nav.len(),
-        );
         let cached = cached(app);
-        visible.filter(|i| !cached.contains(i)).collect()
+        on_screen(&app.window)
+            .filter(|i| !cached.contains(i))
+            .collect()
     }
 
     #[test]
@@ -521,5 +576,118 @@ mod tests {
         assert_eq!(app.viewer().unwrap().nav.cursor(), 102);
         finish_walk(&mut app, false);
         assert_eq!(blank_on_screen(&app), [0; 0]);
+    }
+
+    /// [`walking_app`] with the filmstrip on and room for the default limit.
+    fn default_limit_app(len: usize, cursor: usize) -> TestApp {
+        let mut app = walking_app(len, cursor);
+        app.shared.config.standard.chrome.filmstrip = true;
+        let resource = &app.shared.config.advanced.resource;
+        app.shared.thumbs = ImageCache::new(resource.thumbnail_budget());
+        app
+    }
+
+    /// Take on a memory limit edited in the config file.
+    fn edit_limit(app: &mut crate::app::App, limit: &str) {
+        let mut config = app.shared.config.clone();
+        config.advanced.resource.thumbnail_memory_limit = limit.parse().unwrap();
+        let _ = crate::app::update::apply_config(app, config);
+    }
+
+    /// [`edit_limit`] with a single window open.
+    fn with_limit(app: TestApp, limit: &str) -> TestApp {
+        let (mut app, id) = crate::app::test_support::into_app(app);
+        edit_limit(&mut app, limit);
+        let window = app.windows.remove(&id).unwrap();
+        TestApp {
+            shared: app.shared,
+            window,
+        }
+    }
+
+    /// The `count` files nearest to `center`.
+    fn nearest(center: usize, count: usize) -> Vec<usize> {
+        (center - (count - 1) / 2..=center + count / 2).collect()
+    }
+
+    /// Full-size thumbnails in the smallest limit of 32 MiB.
+    const SMALLEST: usize = 128;
+
+    #[test]
+    fn the_smallest_limit_fills_a_wide_strip() {
+        let mut app = with_limit(default_limit_app(400, 200), "0MB");
+        app.window.window_size.width = 2560.0;
+        go_to(&mut app, 200);
+        finish_walk(&mut app, false);
+        assert_eq!(cached(&app).len(), SMALLEST);
+        assert_eq!(blank_on_screen(&app), [0; 0]);
+    }
+
+    #[test]
+    fn a_lower_limit_keeps_the_nearest_thumbs() {
+        let mut app = default_limit_app(300, 150);
+        go_to(&mut app, 150);
+        finish_walk(&mut app, false);
+        // The current image is still on screen, near the edge.
+        app.viewer_mut().unwrap().filmstrip_scroll_x += 350.0;
+
+        let app = with_limit(app, "32MiB");
+        assert_eq!(cached(&app), nearest(150, SMALLEST));
+        assert_eq!(blank_on_screen(&app), [0; 0]);
+    }
+
+    #[test]
+    fn a_lower_limit_keeps_every_strip_and_favors_the_focused_window() {
+        let mut other = default_limit_app(200, 100).window;
+        let files: Vec<PathBuf> = names(200)
+            .iter()
+            .map(|n| PathBuf::from("other").join(n))
+            .collect();
+        other.viewer_mut().unwrap().nav = crate::nav::Nav::new(files.clone(), &files[100]).unwrap();
+        let other_id = other.id;
+        let (mut app, id) = crate::app::test_support::into_app(default_limit_app(200, 100));
+        app.windows.insert(other_id, other);
+        let config = app.shared.config.clone();
+
+        for focused in [id, other_id] {
+            app.shared.config = config.clone();
+            app.shared.thumbs = ImageCache::new(config.advanced.resource.thumbnail_budget());
+            for (id, win) in &mut app.windows {
+                win.focused = *id == focused;
+                for path in win.viewer().unwrap().nav.files() {
+                    let thumb = crate::app::test_support::thumb(1, 1);
+                    let cost = (SIDE * SIDE * 4) as usize;
+                    app.shared.thumbs.insert(path.clone(), thumb, cost);
+                }
+            }
+            edit_limit(&mut app, "32MiB");
+            for win in app.windows.values() {
+                let row = on_screen(win);
+                let kept = if win.focused {
+                    nearest(100, SMALLEST - row.len())
+                } else {
+                    row.collect()
+                };
+                assert_eq!(cached_in(win, &app.shared.thumbs), kept);
+            }
+        }
+    }
+
+    #[test]
+    fn a_raised_limit_loads_more_at_once() {
+        let mut app = default_limit_app(300, 150);
+        go_to(&mut app, 150);
+        finish_walk(&mut app, false);
+        let running = |app: &TestApp| app.viewer().unwrap().in_flight_thumbs.len();
+
+        let app = with_limit(app, "32MiB");
+        assert_eq!(running(&app), 0);
+        let app = with_limit(app, "48MiB");
+        assert_eq!(running(&app), 3);
+        // A walk already running gets no extra jobs.
+        let mut app = with_limit(app, "64MiB");
+        assert_eq!(running(&app), 3);
+        finish_walk(&mut app, false);
+        assert_eq!(cached(&app), nearest(150, 2 * SMALLEST));
     }
 }
