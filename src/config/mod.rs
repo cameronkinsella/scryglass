@@ -276,6 +276,11 @@ pub enum DataDir {
 /// the per-user OS directories are used.
 pub fn data_dir() -> &'static DataDir {
     static DATA_DIR: LazyLock<DataDir> = LazyLock::new(|| {
+        // No test may touch the files of whoever runs it. The test program is a
+        // file, so nothing can be created or found inside it.
+        if cfg!(test) {
+            return DataDir::Portable(std::env::current_exe().unwrap().join("data"));
+        }
         let Some(data) = std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(|p| p.join("data")))
@@ -759,6 +764,15 @@ mod tests {
             assert!(AppConfig::is_supported_extension("nef"));
             assert!(AppConfig::is_supported_extension("dng"));
         }
+    }
+
+    #[tokio::test]
+    async fn tests_cannot_write_where_a_user_keeps_their_files() {
+        let path = AppConfig::path().unwrap();
+        AppConfig::default().save().await;
+        assert!(!path.exists());
+        assert!(std::fs::create_dir_all(path.parent().unwrap()).is_err());
+        assert!(crate::media::disk_thumbs::DiskThumbs::create(true).is_none());
     }
 
     /// Take a save ticket the way [`AppConfig::save`] does at fire time.
