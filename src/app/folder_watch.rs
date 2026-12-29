@@ -248,6 +248,21 @@ mod tests {
     }
 
     #[test]
+    fn only_reads_of_the_folder_leave_it_alone() {
+        use notify::event::{AccessKind, RemoveKind};
+        let cache = crate::nav::metadata::MetadataCache::default();
+        let dir = std::path::Path::new("folder");
+        for (kind, refreshes) in [
+            (EventKind::Access(AccessKind::Any), false),
+            (EventKind::Remove(RemoveKind::File), true),
+            (EventKind::Modify(ModifyKind::Any), true),
+        ] {
+            let event = Event::new(kind).add_path(dir.join("a.png"));
+            assert_eq!(invalidate_metadata(&cache, dir, Ok(event)), refreshes);
+        }
+    }
+
+    #[test]
     fn overflow_unknown_paths_and_errors_do_not_reuse_metadata() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("a.png");

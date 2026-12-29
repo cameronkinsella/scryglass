@@ -538,42 +538,43 @@ mod tests {
 
     #[tokio::test]
     async fn unchanged_folder_does_not_trigger_an_attachment_rescan() {
-        use iced::futures::StreamExt;
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.png"), []).unwrap();
-        // macOS can report a write from just before the watch began.
-        #[cfg(target_os = "macos")]
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, []).unwrap();
         let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
-        let _ = crate::nav::scan_directory(dir.path()).unwrap();
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(450), stream.next())
-                .await
-                .is_err()
-        );
+        catch_up(&mut stream, dir.path(), "before.png").await;
+        let files = crate::nav::scan_directory(dir.path()).unwrap();
+        assert!(files.contains(&path));
+        std::fs::read(&path).unwrap();
+        let named = catch_up(&mut stream, dir.path(), "after.png").await;
+        assert!(!named.contains(&path), "{named:?}");
     }
 
     #[tokio::test]
     async fn folder_watch_buffers_opening_changes_and_reports_external_changes() {
         let dir = tempfile::tempdir().unwrap();
         let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
-        std::fs::write(dir.path().join("during_open.png"), []).unwrap();
+        let during_open = dir.path().join("during_open.png");
+        std::fs::write(&during_open, []).unwrap();
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
-        for step in 0..3 {
-            if step == 1 {
-                std::fs::write(dir.path().join("added.png"), []).unwrap();
-            }
-            if step == 2 {
-                std::fs::remove_file(dir.path().join("added.png")).unwrap();
-            }
-            let event = next_rescan(&mut stream).await;
+        let is_rescan = |message: Message| {
             assert!(
-                matches!(event, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
+                matches!(message, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
             );
-        }
+        };
+        settled(&mut stream, &during_open).await;
+        is_rescan(next_rescan(&mut stream).await);
+
+        let added = dir.path().join("added.png");
+        std::fs::write(&added, []).unwrap();
+        settled(&mut stream, &added).await;
+        is_rescan(next_rescan(&mut stream).await);
+
+        std::fs::remove_file(&added).unwrap();
+        is_rescan(next_rescan(&mut stream).await);
     }
 
     #[tokio::test]
@@ -590,24 +591,33 @@ mod tests {
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
         for step in 0..4 {
-            match step {
-                0 => std::fs::write(&original, [0; 2]).unwrap(),
-                1 => std::fs::rename(&original, &renamed).unwrap(),
-                2 => std::fs::remove_file(&renamed).unwrap(),
-                _ => std::fs::write(&original, [0; 3]).unwrap(),
-            }
-            next_rescan(&mut stream).await;
-            let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
-            let values = watch.metadata.read(files, false);
-            if step == 2 {
-                assert!(values.is_empty());
-            } else {
-                assert_eq!(values.len(), 1);
-                assert_eq!(values[0].size, if step == 3 { 3 } else { 2 });
-                assert_eq!(
-                    values[0].path,
-                    if step == 1 { &renamed } else { &original }.clone()
-                );
+            let expected = match step {
+                0 => {
+                    std::fs::write(&original, [0; 2]).unwrap();
+                    vec![(original.clone(), 2)]
+                }
+                1 => {
+                    std::fs::rename(&original, &renamed).unwrap();
+                    vec![(renamed.clone(), 2)]
+                }
+                2 => {
+                    std::fs::remove_file(&renamed).unwrap();
+                    vec![]
+                }
+                _ => {
+                    std::fs::write(&original, [0; 3]).unwrap();
+                    vec![(original.clone(), 3)]
+                }
+            };
+            // A rescan for an earlier change can still arrive first.
+            loop {
+                next_rescan(&mut stream).await;
+                let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
+                let values = watch.metadata.read(files, false);
+                let found: Vec<_> = values.into_iter().map(|v| (v.path, v.size)).collect();
+                if found == expected {
+                    break;
+                }
             }
         }
     }
