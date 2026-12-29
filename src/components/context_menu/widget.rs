@@ -35,6 +35,7 @@ fn entries_width() -> f32 {
         fl!("context-copy-path"),
         fl!("context-copy-filename"),
         fl!("context-new-window"),
+        fl!("context-open-folder"),
         fl!("context-open-location"),
         fl!("context-properties"),
         fl!("context-rename"),
@@ -52,10 +53,11 @@ fn entries_width() -> f32 {
 /// The panel's size for the current item set. The height must match what
 /// renders so flip placement anchors the cursor to a corner without a gap, and
 /// it grows when the header or the editing actions (rename, delete) are shown.
-pub fn menu_size(can_modify: bool, has_header: bool) -> Size {
+pub fn menu_size(can_modify: bool, in_favorites: bool, has_header: bool) -> Size {
     // toggler + 4 copy + 3 opening rows and 2 separator rules. Editing adds a
-    // third rule plus the rename and delete rows.
-    let rows = if can_modify { 10.0 } else { 8.0 };
+    // third rule plus the rename and delete rows, browsing favorites a fourth
+    // opening row.
+    let rows = if can_modify { 10.0 } else { 8.0 } + if in_favorites { 1.0 } else { 0.0 };
     let rules = if can_modify { 3.0 } else { 2.0 };
     let header = if has_header {
         header::HEIGHT + RULE_HEIGHT
@@ -95,6 +97,7 @@ pub fn context_menu<'a>(
     pos: iced::Point,
     show_toolbar: bool,
     can_modify: bool,
+    in_favorites: bool,
     target: &Target,
     details: Option<Details>,
 ) -> Element<'a, Message> {
@@ -167,6 +170,15 @@ pub fn context_menu<'a>(
             fl!("context-new-window"),
             run(Action::OpenNewWindow),
         ),
+    ]);
+    if in_favorites {
+        entries = entries.push(item(
+            icons::images,
+            fl!("context-open-folder"),
+            run(Action::OpenFolder),
+        ));
+    }
+    entries = entries.extend([
         item(
             icons::folder,
             fl!("context-open-location"),
@@ -270,13 +282,23 @@ mod tests {
     #[test]
     fn menu_size_grows_with_editing_actions() {
         // The rename/delete rows make the editable menu taller.
-        assert!(menu_size(true, false).height > menu_size(false, false).height);
+        assert!(menu_size(true, false, false).height > menu_size(false, false, false).height);
     }
 
     fn menu(can_modify: bool, details: Option<Details>) -> iced_test::Simulator<'static, Message> {
+        menu_in(false, can_modify, details)
+    }
+
+    fn menu_in(
+        favorites: bool,
+        can_modify: bool,
+        details: Option<Details>,
+    ) -> iced_test::Simulator<'static, Message> {
         let target = Target::thumbnail(crate::media::pipeline::Source::Fs, "b.png".into());
         let pos = Point::new(0.0, 0.0);
-        iced_test::simulator(context_menu(pos, true, can_modify, &target, details))
+        iced_test::simulator(context_menu(
+            pos, true, can_modify, favorites, &target, details,
+        ))
     }
 
     #[test]
@@ -297,6 +319,12 @@ mod tests {
     }
 
     #[test]
+    fn offers_the_folder_only_in_favorites() {
+        assert!(menu_in(true, false, None).find("Open folder").is_ok());
+        assert!(menu_in(false, false, None).find("Open folder").is_err());
+    }
+
+    #[test]
     fn the_header_shows_only_when_given_details() {
         assert!(menu(true, Some(Details::default())).find("b.png").is_ok());
         assert!(menu(true, None).find("b.png").is_err());
@@ -304,14 +332,22 @@ mod tests {
 
     #[test]
     fn the_size_matches_what_is_drawn() {
-        for (can_modify, details) in [(true, Some(Details::default())), (false, None)] {
-            let size = menu_size(can_modify, details.is_some());
+        let header = Some(Details::default());
+        for (favorites, can_modify, details) in [
+            (false, true, header),
+            (false, false, None),
+            (true, false, None),
+        ] {
+            let size = menu_size(can_modify, favorites, details.is_some());
             let last = if can_modify {
                 "Delete"
             } else {
                 "Image properties"
             };
-            let bounds = menu(can_modify, details).find(last).unwrap().bounds();
+            let bounds = menu_in(favorites, can_modify, details)
+                .find(last)
+                .unwrap()
+                .bounds();
             let row_end = bounds.y + bounds.height + (ROW_HEIGHT - bounds.height) / 2.0;
             // The toolbar row is slightly shorter than the others.
             assert!(

@@ -49,6 +49,7 @@ context-copy-file = Copy file
 context-copy-path = Copy file path
 context-copy-filename = Copy filename
 context-new-window = Open in new window
+context-open-folder = Open folder
 context-open-location = Open image location
 context-properties = Image properties
 context-rename = Rename

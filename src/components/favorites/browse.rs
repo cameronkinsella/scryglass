@@ -41,7 +41,7 @@ pub struct Browsing {
 }
 
 /// Whether the window shows the list.
-fn is_open(win: &Window) -> bool {
+pub(crate) fn is_open(win: &Window) -> bool {
     win.viewer()
         .is_some_and(|viewer| viewer.favorites.is_some())
 }

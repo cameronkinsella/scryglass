@@ -41,6 +41,7 @@ context-copy-file = Datei kopieren
 context-copy-path = Dateipfad kopieren
 context-copy-filename = Dateinamen kopieren
 context-new-window = In neuem Fenster öffnen
+context-open-folder = Ordner öffnen
 context-open-location = Speicherort öffnen
 context-properties = Bildeigenschaften
 context-rename = Umbenennen

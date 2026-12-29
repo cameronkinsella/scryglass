@@ -41,6 +41,7 @@ context-copy-file = 파일 복사
 context-copy-path = 파일 경로 복사
 context-copy-filename = 파일 이름 복사
 context-new-window = 새 창에서 열기
+context-open-folder = 폴더 열기
 context-open-location = 이미지 위치 열기
 context-properties = 이미지 속성
 context-rename = 이름 바꾸기

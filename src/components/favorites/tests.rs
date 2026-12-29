@@ -939,6 +939,31 @@ fn menu_on_second(dir: &Path) -> (App, window::Id, [PathBuf; 2]) {
 }
 
 #[test]
+fn the_menu_and_enter_open_the_folder_of_its_file() {
+    for click in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, id, [_, b]) = menu_on_second(dir.path());
+        if click {
+            let mut ui = simulator(crate::app::view(&app, id));
+            ui.click("Open folder").unwrap();
+            let messages: Vec<_> = ui.into_messages().collect();
+            for envelope in messages {
+                let Envelope::Win(_, message) = envelope else {
+                    panic!("{envelope:?}");
+                };
+                send(&mut app, id, message);
+            }
+        } else {
+            send(&mut app, id, ModalMessage::Submit);
+        }
+        assert!(app.windows[&id].context_menu_pos.is_none());
+        assert!(viewer(&app, id).favorites.is_none());
+        assert_eq!(names(&app, id), ["b.png", "c.png"]);
+        assert_eq!(viewer(&app, id).nav.current(), b);
+    }
+}
+
+#[test]
 fn a_star_acts_on_the_file_of_an_open_menu_but_the_footer_on_the_image() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, id, [a, b]) = menu_on_second(dir.path());

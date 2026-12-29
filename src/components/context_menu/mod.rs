@@ -41,6 +41,8 @@ pub enum Action {
     CopyPath,
     CopyName,
     OpenNewWindow,
+    /// Leave the favorites for the folder of the file.
+    OpenFolder,
     OpenLocation,
     Properties,
 }
@@ -68,10 +70,18 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
     );
     let can_modify = !shared.config.standard.files.read_only && file.target.is_fs();
     let details = (file.target.origin == Origin::Thumbnail).then(|| known(win, shared, file));
-    let size = widget::menu_size(can_modify, details.is_some());
+    let in_favorites = crate::components::favorites::is_open(win);
+    let size = widget::menu_size(can_modify, in_favorites, details.is_some());
     let placed = widget::flip_menu_pos(adjusted_pos, size, bounds);
     let toolbar = shared.config.standard.chrome.toolbar;
-    widget::context_menu(placed, toolbar, can_modify, &file.target, details)
+    widget::context_menu(
+        placed,
+        toolbar,
+        can_modify,
+        in_favorites,
+        &file.target,
+        details,
+    )
 }
 
 /// The file's details, with the dimensions its thumbnail brings.
@@ -217,6 +227,9 @@ fn run(win: &mut Window, shared: &mut Shared, action: Action, target: Target) ->
         }
         Action::OpenNewWindow => {
             return Task::done(AppMessage::Open(OpenMessage::NewWindow(target)));
+        }
+        Action::OpenFolder => {
+            return crate::components::favorites::open_folder(win, shared, target);
         }
         Action::CopyFile => {
             let path = target.disk_path();

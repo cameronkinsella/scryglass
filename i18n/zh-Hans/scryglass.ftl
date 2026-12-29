@@ -41,6 +41,7 @@ context-copy-file = 复制文件
 context-copy-path = 复制文件路径
 context-copy-filename = 复制文件名
 context-new-window = 在新窗口中打开
+context-open-folder = 打开文件夹
 context-open-location = 打开图像所在位置
 context-properties = 图像属性
 context-rename = 重命名

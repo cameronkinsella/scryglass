@@ -41,6 +41,7 @@ context-copy-file = ファイルをコピー
 context-copy-path = ファイルのパスをコピー
 context-copy-filename = ファイル名をコピー
 context-new-window = 新しいウィンドウで開く
+context-open-folder = フォルダーを開く
 context-open-location = 画像の場所を開く
 context-properties = 画像のプロパティ
 context-rename = 名前の変更

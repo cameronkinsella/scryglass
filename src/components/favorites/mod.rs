@@ -20,7 +20,7 @@ use crate::i18n::fl;
 use list::{Files, full};
 
 pub use browse::Browsing;
-pub(crate) use browse::{files_to_sort, keep_image, open_folder};
+pub(crate) use browse::{files_to_sort, is_open, keep_image, open_folder};
 pub use list::Favorites;
 pub(crate) use view::footer_star;
 

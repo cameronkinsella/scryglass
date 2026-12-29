@@ -182,8 +182,8 @@ the OS reclaims idle memory on its own.
 ### Favorites (`[advanced.favorites]`)
 
 A list of images to come back to, from any folder. `S` or the star in the footer
-adds or removes the current image, and `Shift+S` browses the list. `Enter` leaves
-it for the folder of the image.
+adds or removes the current image, and `Shift+S` browses the list. `Enter`, or
+**Open folder** in the right-click menu, leaves it for the folder of the image.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

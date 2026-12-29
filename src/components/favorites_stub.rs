@@ -73,6 +73,10 @@ pub(crate) fn on_config_change(_: &mut App, _was_enabled: bool) -> Task<Envelope
     Task::none()
 }
 
+pub(crate) fn is_open(_: &Window) -> bool {
+    false
+}
+
 pub(crate) fn keep_image(_: &mut Window) {}
 
 pub(crate) fn open_folder(_: &mut Window, _: &mut Shared, _: Target) -> Task<AppMessage> {
