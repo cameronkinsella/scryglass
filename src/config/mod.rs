@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+mod byte_size;
 mod resource;
 mod startup;
 mod ui;

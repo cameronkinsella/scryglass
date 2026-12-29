@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::byte_size::ByteSize;
+
 /// What resolution a focused window's prefetch neighbors are uploaded at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -435,21 +437,6 @@ impl Default for RamBudget {
     }
 }
 
-/// Byte scales for parsing and display. Decimal units are powers of 1000,
-/// binary (`KiB` family) powers of 1024, per IEC 80000-13.
-/// https://en.wikipedia.org/wiki/ISO/IEC_80000#Information_science_and_technology
-const BYTE_UNITS: &[(&str, u64)] = &[
-    ("TiB", 1 << 40),
-    ("TB", 1_000_000_000_000),
-    ("GiB", 1 << 30),
-    ("GB", 1_000_000_000),
-    ("MiB", 1 << 20),
-    ("MB", 1_000_000),
-    ("KiB", 1 << 10),
-    ("KB", 1_000),
-    ("B", 1),
-];
-
 impl RamBudget {
     /// The budget in bytes for a machine with `total_ram` bytes. An unknown
     /// total (zero) turns a percentage into no limit rather than clamping
@@ -469,13 +456,7 @@ impl std::fmt::Display for RamBudget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RamBudget::Percent(p) => write!(f, "{p}%"),
-            RamBudget::Bytes(n) => {
-                let (suffix, scale) = BYTE_UNITS
-                    .iter()
-                    .find(|(_, scale)| n % scale == 0 && n / scale > 0)
-                    .unwrap_or(&("B", 1));
-                write!(f, "{}{suffix}", n / scale)
-            }
+            RamBudget::Bytes(n) => ByteSize(*n).fmt(f),
         }
     }
 }
@@ -495,24 +476,13 @@ impl std::str::FromStr for RamBudget {
             }
             return Ok(RamBudget::Percent(p));
         }
-        let unit_start = s
-            .find(|c: char| c.is_ascii_alphabetic())
-            .ok_or_else(|| format!("missing unit (B, KB, MB, GB, TB or %): {s:?}"))?;
-        let (number, unit) = s.split_at(unit_start);
-        let (_, scale) = BYTE_UNITS
-            .iter()
-            .find(|(suffix, _)| suffix.eq_ignore_ascii_case(unit))
-            .ok_or_else(|| format!("unknown unit {unit:?}"))?;
-        let value: f64 = number
-            .trim()
+        let ByteSize(bytes) = s
             .parse()
-            .map_err(|_| format!("invalid number: {s:?}"))?;
-        if value.is_nan() || value <= 0.0 {
+            .map_err(|err| format!("not a percentage or a size: {err}"))?;
+        if bytes == 0 {
             return Err(format!("size must be positive: {s:?}"));
         }
-        // At least one byte, since a saved "0B" would not parse again.
-        let bytes = (value * *scale as f64).round().max(1.0);
-        Ok(RamBudget::Bytes(bytes as u64))
+        Ok(RamBudget::Bytes(bytes))
     }
 }
 
