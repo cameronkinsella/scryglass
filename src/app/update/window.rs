@@ -290,13 +290,15 @@ pub(super) fn restored_pos_on_monitor(win: &Window) -> iced::Point {
     if win.minimized {
         return win.restored_pos;
     }
+    // Monitors are measured in physical pixels.
+    let scale = scale_factor_for(win.id);
     let (pos, size) = (win.restored_pos, win.restored_size);
     crate::platform::restored_pos_on_current_monitor(
-        physical_center(win, 1.0),
-        (pos.x, pos.y),
-        (size.width, size.height),
+        physical_center(win, scale),
+        (pos.x * scale, pos.y * scale),
+        (size.width * scale, size.height * scale),
     )
-    .map_or(pos, |(x, y)| iced::Point::new(x, y))
+    .map_or(pos, |(x, y)| iced::Point::new(x / scale, y / scale))
 }
 
 /// The free area of the monitor the window is on, where that can be queried.
