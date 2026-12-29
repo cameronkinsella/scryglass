@@ -12,7 +12,7 @@ use exif::{In, Tag};
 use image::ImageReader;
 use image::metadata::Orientation;
 
-use super::ThumbData;
+use super::{THUMB_DIM, ThumbData};
 
 /// How much of the file to read for thumbnail probing. EXIF lives at the
 /// start, and 256 KiB comfortably covers the APP1 segment and the SOF header.
@@ -53,6 +53,9 @@ pub fn thumb_from_prefix(prefix: &[u8]) -> Option<ThumbData> {
         .ok()?
         .decode()
         .ok()?;
+    if thumb.width().max(thumb.height()) > THUMB_DIM {
+        thumb = thumb.thumbnail(THUMB_DIM, THUMB_DIM);
+    }
     thumb.apply_orientation(orientation);
 
     // True image dimensions from the header, orientation applied to match
@@ -166,6 +169,14 @@ mod tests {
         let thumb = thumb_from_prefix(&file).expect("thumbnail should extract");
         assert_eq!((thumb.width, thumb.height), (8, 4));
         assert_eq!(thumb.original_size, (640, 320));
+    }
+
+    #[test]
+    fn a_large_embedded_preview_shrinks_to_thumbnail_size() {
+        let file = jpeg_with_thumbnail(4000, 3000, 1, &encode_jpeg(512, 384, 50));
+        let thumb = thumb_from_prefix(&file).expect("thumbnail should extract");
+        assert_eq!((thumb.width, thumb.height), (256, 192));
+        assert_eq!(thumb.original_size, (4000, 3000));
     }
 
     #[test]
