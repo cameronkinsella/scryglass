@@ -321,13 +321,12 @@ fn fan_step(
 }
 
 /// Frontier of one background thumbnail walk. Valid only for the focus it
-/// was computed for: any center, range, or center-file change resets it.
+/// was computed for: any center, range, or file list change resets it.
 struct ThumbScan {
     center: usize,
     range: std::ops::Range<usize>,
-    /// The file at `center` when the walk started, so a resort under an
-    /// unmoved cursor invalidates the frontier.
-    center_path: PathBuf,
+    /// The file list the walk started on.
+    revision: u64,
     /// Fan steps below this hold nothing pickable until the focus moves.
     next_d: usize,
     /// Bytes of the thumbnails cached below `next_d`.
@@ -505,12 +504,10 @@ impl Viewer {
         range: std::ops::Range<usize>,
         prepare: bool,
     ) -> Option<ThumbJob> {
-        let center_path = self.nav.files().get(center).cloned().unwrap_or_default();
+        let revision = self.nav.revision();
         let mut scan = match self.thumb_scan.take() {
             Some(scan)
-                if scan.center == center
-                    && scan.range == range
-                    && scan.center_path == center_path =>
+                if scan.center == center && scan.range == range && scan.revision == revision =>
             {
                 scan
             }
@@ -519,7 +516,7 @@ impl Viewer {
                 ThumbScan {
                     center,
                     range,
-                    center_path,
+                    revision,
                     next_d: 0,
                     kept_bytes: 0,
                     full: false,
@@ -889,6 +886,23 @@ mod tests {
         assert_eq!(
             next_load(&mut viewer, &mut thumbs, 0, 0..3),
             Some(PathBuf::from("x.png"))
+        );
+    }
+
+    #[test]
+    fn a_renamed_neighbor_gets_its_thumb_without_a_move() {
+        let mut viewer = test_viewer(&["a.png", "b.png", "c.png"], 0);
+        let mut thumbs = ImageCache::new(usize::MAX);
+        for name in ["a.png", "b.png", "c.png"] {
+            thumbs.insert(name.into(), test_thumb(), 1);
+        }
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 0, 0..3), None);
+        viewer
+            .nav
+            .replace_files(vec!["a.png".into(), "b2.png".into(), "c.png".into()]);
+        assert_eq!(
+            next_load(&mut viewer, &mut thumbs, 0, 0..3),
+            Some(PathBuf::from("b2.png"))
         );
     }
 
