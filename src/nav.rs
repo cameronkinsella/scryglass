@@ -272,11 +272,7 @@ fn directory_entries(dir: &Path) -> Result<impl Iterator<Item = PathBuf>, NavErr
     Ok(std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(AppConfig::is_supported_extension)
-        }))
+        .filter(|path| AppConfig::is_supported(path)))
 }
 
 #[cfg(test)]

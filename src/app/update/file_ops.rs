@@ -141,11 +141,7 @@ pub(crate) fn validate_rename(input: &str) -> Result<String, String> {
     if name.contains(['<', '>', ':', '"', '/', '\\', '|', '?', '*']) {
         return Err(fl!("error-name-invalid"));
     }
-    let supported = std::path::Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(crate::config::AppConfig::is_supported_extension);
-    if !supported {
+    if !crate::config::AppConfig::is_supported(std::path::Path::new(name)) {
         return Err(fl!("error-name-extension"));
     }
     Ok(name.to_string())

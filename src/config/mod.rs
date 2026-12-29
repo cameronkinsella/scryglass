@@ -327,6 +327,13 @@ impl AppConfig {
         SUPPORTED_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
     }
 
+    /// Whether `path` is named like a supported image.
+    pub fn is_supported(path: &Path) -> bool {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(Self::is_supported_extension)
+    }
+
     /// Returns the list of supported extensions (for file dialog filters).
     pub fn supported_extensions() -> &'static [&'static str] {
         &SUPPORTED_EXTENSIONS
