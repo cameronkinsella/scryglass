@@ -138,6 +138,37 @@ fn prepare_thumb(pipeline: &Pipeline, viewer: &mut Viewer, path: PathBuf) -> Tas
     })
 }
 
+/// Protect the prefetch window and the visible strip from eviction, so the
+/// background walk never drops thumbs still on screen. Call it whenever they
+/// change. The pins are one set, so other windows re-thumbnail on demand.
+pub(crate) fn pin_thumbs(
+    thumbs: &mut ImageCache<Thumb>,
+    viewer: &Viewer,
+    depth: usize,
+    viewport_w: f32,
+    filmstrip_shown: bool,
+) {
+    // Pin by the shared key, not the per-window path.
+    let mut pinned: std::collections::HashSet<PathBuf> = viewer
+        .pinned_paths(depth)
+        .iter()
+        .map(|p| thumb_key(&viewer.source, p))
+        .collect();
+    if filmstrip_shown {
+        let visible = crate::components::filmstrip::visible_range(
+            viewer.filmstrip_scroll_x,
+            viewport_w,
+            viewer.nav.len(),
+        );
+        pinned.extend(
+            viewer.nav.files()[visible]
+                .iter()
+                .map(|p| thumb_key(&viewer.source, p)),
+        );
+    }
+    thumbs.set_pinned(pinned);
+}
+
 /// Start (or continue) background thumbnailing: up to `chains` jobs from the
 /// current [`thumb_focus`].
 pub(crate) fn fire_thumbnailer(
@@ -412,5 +443,77 @@ mod tests {
             picked.push(path);
         }
         assert_eq!(picked.len(), ROOM);
+    }
+
+    /// Files no thumbnail is cached for among the ones on screen.
+    fn blank_on_screen(app: &TestApp) -> Vec<usize> {
+        let viewer = app.viewer().unwrap();
+        let visible = crate::components::filmstrip::visible_range(
+            viewer.filmstrip_scroll_x,
+            app.window.strip_width(),
+            viewer.nav.len(),
+        );
+        let cached = cached(app);
+        visible.filter(|i| !cached.contains(i)).collect()
+    }
+
+    #[test]
+    fn opening_a_folder_after_browsing_another_fills_the_strip() {
+        let mut app = walking_app(200, 100);
+        go_to(&mut app, 101);
+        finish_walk(&mut app, false);
+
+        let files: Vec<PathBuf> = names(200)
+            .iter()
+            .map(|n| PathBuf::from("other").join(n))
+            .collect();
+        let nav = crate::nav::Nav::new(files.clone(), &files[100]).unwrap();
+        let _ = crate::app::update::open_viewer(
+            &mut app.window,
+            &mut app.shared,
+            nav,
+            Source::Fs,
+            false,
+            None,
+            None,
+        );
+        finish_walk(&mut app, false);
+        assert_eq!(blank_on_screen(&app), [0; 0]);
+    }
+
+    /// Another order for [`walking_app`]'s files: scattered neighbors, with the
+    /// current file moved by one place.
+    fn scattered() -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = (0..200)
+            .map(|i| i * 71 % 200)
+            .filter(|i| *i != 101)
+            .map(|i| PathBuf::from(format!("{i:04}.png")))
+            .collect();
+        files.insert(102, "0101.png".into());
+        files
+    }
+
+    #[test]
+    fn a_new_order_fills_the_strip_around_the_same_image() {
+        let mut app = walking_app(200, 100);
+        go_to(&mut app, 101);
+        finish_walk(&mut app, false);
+        let message = MediaMessage::Resorted(scattered());
+        let _ = crate::app::update::media::update(&mut app.window, &mut app.shared, message);
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 102);
+        finish_walk(&mut app, false);
+        assert_eq!(blank_on_screen(&app), [0; 0]);
+    }
+
+    #[test]
+    fn a_rescan_fills_the_strip_around_the_same_image() {
+        let mut app = walking_app(200, 100);
+        go_to(&mut app, 101);
+        finish_walk(&mut app, false);
+        let message = crate::app::OpenMessage::DirectoryRescanned("".into(), Some(scattered()));
+        let _ = crate::app::update::open::update(&mut app.window, &mut app.shared, message);
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 102);
+        finish_walk(&mut app, false);
+        assert_eq!(blank_on_screen(&app), [0; 0]);
     }
 }

@@ -10,14 +10,14 @@ use crate::app::{MediaMessage, Message, OpenMessage, Shared, Window};
 use crate::config::{AppConfig, ZoomMode};
 use crate::i18n::fl;
 use crate::media::archive::{self, ArchiveIndex};
-use crate::media::pipeline::{Source, ThumbUrgency, thumb_key};
+use crate::media::pipeline::{Source, ThumbUrgency};
 use crate::media::store::{ImageKey, Tier};
 use crate::nav::{self, Nav};
 
 use super::NavTarget;
 use super::media_tasks::{
-    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, probe_size, show_loaded,
-    show_placeholder_or_clear, try_start_shared_anim,
+    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, pin_thumbs, probe_size,
+    show_loaded, show_placeholder_or_clear, try_start_shared_anim,
 };
 use super::video_flow::start_video;
 
@@ -347,6 +347,7 @@ pub(crate) fn open_viewer(
         ));
     }
 
+    pin_thumbs(&mut shared.thumbs, &viewer, depth, window_w, show_filmstrip);
     tasks.extend(fire_thumbnailer(
         &pipeline,
         &mut shared.thumbs,
@@ -875,27 +876,7 @@ pub(crate) fn complete_navigation(
         }
     }
 
-    // The shared thumbnail cache enforces its byte budget on insert, sparing
-    // pins. Re-pin this window's prefetch window plus the visible strip, so
-    // the background walk never evicts thumbs still on screen (other windows
-    // re-thumbnail on demand). Pin by the shared key, not the per-window path.
-    let mut pinned_thumbs: std::collections::HashSet<PathBuf> = pinned
-        .iter()
-        .map(|p| thumb_key(&viewer.source, p))
-        .collect();
-    if show_filmstrip {
-        let visible = crate::components::filmstrip::visible_range(
-            viewer.filmstrip_scroll_x,
-            window_w,
-            viewer.nav.len(),
-        );
-        pinned_thumbs.extend(
-            viewer.nav.files()[visible]
-                .iter()
-                .map(|p| thumb_key(&viewer.source, p)),
-        );
-    }
-    shared.thumbs.set_pinned(pinned_thumbs);
+    pin_thumbs(&mut shared.thumbs, viewer, depth, window_w, show_filmstrip);
 
     // Re-aim the cursor fan. Thumbnail before prefetch: the thumbnailer skips
     // files already being full-loaded, so prefetch-first leaves no blur.
