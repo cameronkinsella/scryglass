@@ -37,8 +37,8 @@ use crate::app::state::Session;
 use crate::app::target::Target;
 use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{
-    allow_file_op, change_file, complete_navigation, fire_delete, purge_disk_thumb, push_toast,
-    refresh_thumbs, rename_file, validate_rename,
+    allow_file_op, change_file, complete_navigation, fire_delete, fire_load, purge_disk_thumb,
+    push_toast, refresh_thumbs, rename_file, validate_rename,
 };
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
@@ -231,6 +231,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     let key = thumb_key(&Source::Fs, &new);
                     shared.thumbs.insert(key, thumb, cost);
                 }
+                let (window, viewport) = (win.id, win.viewport_size);
+                let mut tasks = vec![purge];
                 if let Some(viewer) = win.viewer_mut() {
                     viewer.nav.rename(&old, new.clone());
                     // Carry the store lease to the new path so the on-screen image
@@ -241,7 +243,18 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     if let Some(mut lease) = viewer.cache.remove(&old) {
                         let new_key = ImageKey::new(&Source::Fs, &new);
                         shared.store.rename(&mut lease, new_key, new.clone());
+                        let want = lease.want();
                         viewer.cache.insert(new.clone(), lease);
+                        // Starts over a load the rename interrupted.
+                        tasks.push(fire_load(
+                            window,
+                            &mut shared.store,
+                            &shared.pipeline,
+                            viewer,
+                            new.clone(),
+                            want,
+                            viewport,
+                        ));
                     }
                     viewer.anim_player.remove(&old);
                     viewer.failed_loads.remove(&old);
@@ -270,20 +283,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                         {
                             resume_video_at(win, resume, new);
                         }
-                        purge
                     }
                     // The rename crossed the image/video line, so reload the
                     // file to show or hide the player and its controls, if it
                     // is the one being viewed.
-                    RenameRefresh::Reload => match win.viewer().map(|v| &v.nav) {
-                        Some(nav) if nav.current() == new => {
+                    RenameRefresh::Reload => {
+                        if let Some(nav) = win.viewer().map(|v| &v.nav)
+                            && nav.current() == new
+                        {
                             let cursor = nav.cursor();
-                            Task::batch([purge, complete_navigation(win, shared, cursor, true)])
+                            tasks.push(complete_navigation(win, shared, cursor, true));
                         }
-                        _ => purge,
-                    },
-                    RenameRefresh::Keep => purge,
+                    }
+                    RenameRefresh::Keep => {}
                 }
+                Task::batch(tasks)
             }
         },
 
@@ -402,11 +416,13 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::app::MediaMessage;
     #[cfg(all(windows, feature = "video"))]
     use crate::app::test_support::ThumbnailRead;
     use crate::app::test_support::{
         TestApp, archive_source, empty_app, finish, open_menu_on, viewing_app, write_png,
     };
+    use crate::media::store::Tier;
 
     fn target(path: &str) -> Target {
         Target::thumbnail(Source::Fs, path.into())
@@ -747,6 +763,25 @@ mod tests {
         let viewer = app.viewer().unwrap();
         assert_eq!(viewer.nav.files()[1], Path::new("b.mp4"));
         assert_eq!(viewer.rotation, 1);
+    }
+
+    #[tokio::test]
+    async fn a_neighbor_renamed_while_loading_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("b.png");
+        let new = write_png(&dir, "c.png", 6, 4);
+        let mut app = viewing_app(&["a.png", old.to_str().unwrap()], 0);
+        let key = ImageKey::new(&Source::Fs, &old);
+        let store = &mut app.shared.store;
+        let (lease, _) = store.request(key, old.clone(), Source::Fs, Tier::View);
+        app.viewer_mut().unwrap().cache.insert(old.clone(), lease);
+
+        let done = Message::RenameFinished(old, new.clone(), Ok(()), None);
+        let task = update(&mut app.window, &mut app.shared, done);
+        let loaded = finish(task).await.into_iter().any(|message| {
+            matches!(message, AppMessage::Media(MediaMessage::Decoded { path, .. }) if path == new)
+        });
+        assert!(loaded);
     }
 
     #[tokio::test]
