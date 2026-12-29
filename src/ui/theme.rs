@@ -175,6 +175,14 @@ pub fn accent_text(theme: &Theme) -> text::Style {
     }
 }
 
+/// The gold of a favorite's star.
+#[cfg(feature = "favorites")]
+pub fn star(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.palette().warning),
+    }
+}
+
 /// Green text for a positive status (e.g. "up to date").
 #[cfg(feature = "update-check")]
 pub fn success_text(theme: &Theme) -> text::Style {

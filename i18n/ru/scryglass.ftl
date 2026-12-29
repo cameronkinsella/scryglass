@@ -122,6 +122,7 @@ help-open-new-window = Открыть в новом окне
 help-rotate = Повернуть изображение на экране
 help-delete = Переместить в Корзину
 help-rename = Переименовать
+help-favorite = Добавить в избранное / убрать
 help-context-menu = Контекстное меню
 help-new-window = Открыть миниатюру в новом окне
 help-help = Эта справка
@@ -158,6 +159,9 @@ exif-focal-length = Фокусное расстояние
 exif-taken = Дата съёмки
 exif-location = Место съёмки
 
+favorite-add = Добавить в избранное (S)
+favorite-remove = Убрать из избранного (S)
+
 ## Notifications
 
 copied-image = Изображение скопировано
@@ -170,6 +174,9 @@ thumb-store-cleared = Сохранённые миниатюры удалены
 associations-added = Готово. Чтобы использовать scryglass по умолчанию, выберите его в разделе Параметры Windows > Приложения по умолчанию.
 associations-removed = scryglass больше не отображается в меню «Открыть с помощью».
 archive-read-only = Файлы внутри архивов нельзя изменять
+favorite-archive = Изображения из архивов нельзя добавить в избранное
+favorite-added = Добавлено в избранное
+favorite-removed = Убрано из избранного
 read-only-on = Включён режим только для чтения
 too-large-to-rotate = Это изображение слишком велико для поворота.
 animation-too-large = Анимация слишком велика для показа ({ $width }x{ $height })
@@ -188,6 +195,8 @@ failed-open = Не удалось открыть: { $reason }
 failed-open-archive = Не удалось открыть архив: { $reason }
 failed-play = Не удалось воспроизвести видео: { $reason }
 failed-update = Не удалось обновить: { $reason }
+favorites-unreadable = Не удалось прочитать избранное: { $reason }
+favorites-unsaved = Не удалось сохранить избранное: { $reason }
 
 error-no-pixels = нет данных пикселей
 error-pixel-size = данные пикселей не соответствуют размеру

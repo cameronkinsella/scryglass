@@ -45,6 +45,7 @@ pub fn boot(
 
     let pipeline = Pipeline::new(disk_thumbs);
     update::adopt_runtime_config(&pipeline, &config);
+    let favorites = crate::components::favorites::Favorites::new(&config);
 
     let thumbs = ImageCache::new(config.advanced.resource.thumbnail_budget());
     let mut shared = Shared {
@@ -53,6 +54,7 @@ pub fn boot(
         store: crate::media::store::Store::default(),
         anim_store: crate::media::store::Store::default(),
         thumbs,
+        favorites,
         disk_cache_size: None,
         associations_registered: crate::platform::file_associations_registered(),
         #[cfg(feature = "update-check")]

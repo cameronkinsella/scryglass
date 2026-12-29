@@ -139,6 +139,7 @@ help-open-new-window = Open in new window
 help-rotate = Rotate view
 help-delete = Move to Recycle Bin
 help-rename = Rename
+help-favorite = Add to or remove from favorites
 help-context-menu = Context menu
 help-new-window = Open thumbnail in a new window
 help-help = This help
@@ -177,6 +178,9 @@ exif-focal-length = Focal length
 exif-taken = Taken
 exif-location = Location
 
+favorite-add = Add to favorites (S)
+favorite-remove = Remove from favorites (S)
+
 ## Notifications
 
 copied-image = Image copied
@@ -189,6 +193,9 @@ thumb-store-cleared = Thumbnail store cleared
 associations-added = Done. To make scryglass the default, pick it under Windows Settings > Default apps.
 associations-removed = scryglass no longer appears in the "Open with" menu.
 archive-read-only = Archive entries can't be modified
+favorite-archive = Images in archives can't be added to favorites
+favorite-added = Added to favorites
+favorite-removed = Removed from favorites
 read-only-on = Read-only mode is on
 too-large-to-rotate = This image is too large to rotate.
 animation-too-large = Animation is too large to display ({ $width }x{ $height })
@@ -209,6 +216,8 @@ failed-open = Couldn't open: { $reason }
 failed-open-archive = Couldn't open archive: { $reason }
 failed-play = Couldn't play video: { $reason }
 failed-update = Couldn't update: { $reason }
+favorites-unreadable = Couldn't read favorites: { $reason }
+favorites-unsaved = Couldn't save favorites: { $reason }
 
 error-no-pixels = no pixel data available
 error-pixel-size = pixel data does not match its size

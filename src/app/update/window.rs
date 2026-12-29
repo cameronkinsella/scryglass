@@ -279,8 +279,11 @@ pub(crate) fn persist_geometry_and_close(
     shared.config.managed.window.y = Some(restored_pos.y);
     shared.config.managed.window.maximized = win.maximized;
     shared.config.managed.window.fullscreen = win.fullscreen;
-    let config = shared.config.clone();
-    Task::future(config.save()).then(move |_| iced::window::close(id))
+    let config = shared.config.clone().save();
+    // Closing the last window ends the process, so a change to the favorites
+    // must be on disk by then.
+    let favorites = shared.favorites.save();
+    Task::future(async { (config.await, favorites.await) }).then(move |_| iced::window::close(id))
 }
 
 /// Where the window goes when restored, on the monitor it is on now. A

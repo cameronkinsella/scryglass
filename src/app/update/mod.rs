@@ -62,15 +62,19 @@ pub(crate) enum NavTarget {
 /// window-lifecycle event, then let the store reconcile any image whose demand a
 /// dropped lease lowered (navigation, decay, window close).
 pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
+    let change = crate::components::favorites::change_in(&envelope);
     let task = route(app, envelope);
     let store = pump_store(app);
+    let favorites = change.map_or_else(Task::none, |(id, change)| {
+        crate::components::favorites::share(app, id, change)
+    });
     // A focus/minimize change may have moved the whole app into (or out of) the
     // background, so re-evaluate the working-set trim.
     #[cfg(target_os = "windows")]
     let trim = working_set::reconcile(app);
     #[cfg(not(target_os = "windows"))]
     let trim = Task::none();
-    Task::batch([task, store, trim])
+    Task::batch([task, store, favorites, trim])
 }
 
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
@@ -230,6 +234,7 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
     let sort_changed = sorting_changed(&sort_before, &config.standard.display);
     let strip_shown =
         !app.shared.config.standard.chrome.filmstrip && config.standard.chrome.filmstrip;
+    let had_favorites = crate::components::favorites::is_enabled(&app.shared);
     adopt_runtime_config(&app.shared.pipeline, &config);
     app.shared.config = config;
     let mut tasks = Vec::new();
@@ -252,6 +257,10 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
     if thumbnail_budget != app.shared.thumbs.budget() {
         tasks.extend(set_thumbnail_budget(app, thumbnail_budget));
     }
+    tasks.push(crate::components::favorites::on_config_change(
+        app,
+        had_favorites,
+    ));
     Task::batch(tasks)
 }
 
@@ -527,6 +536,12 @@ fn open_from_system(app: &mut App, paths: Vec<PathBuf>) -> Task<Envelope> {
 /// Handle a message for one window: auto-dismiss transient UI, then dispatch
 /// to the component that owns it.
 fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
+    // Before the menus, so a shortcut that is turned off doesn't close one.
+    if matches!(message, Message::Favorites(_)) && !crate::components::favorites::is_enabled(shared)
+    {
+        return Task::none();
+    }
+
     // Auto-dismiss any open dropdown when the user interacts outside the menu,
     // but never on a background event like the minimize poll.
     if win.open_menu.is_some() && !is_menu_message(&message) && !is_background_message(&message) {
@@ -576,6 +591,7 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         Message::Toolbar(message) => crate::components::toolbar::update(win, shared, message),
         Message::NavSlider(message) => crate::components::nav_slider::update(win, shared, message),
         Message::Filmstrip(message) => crate::components::filmstrip::update(win, shared, message),
+        Message::Favorites(message) => crate::components::favorites::update(win, shared, message),
         Message::Modal(message) => crate::components::modal::update(win, shared, message),
         Message::Settings(message) => crate::components::settings::update(win, shared, message),
         Message::ContextMenu(message) => {

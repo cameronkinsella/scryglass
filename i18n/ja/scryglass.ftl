@@ -122,6 +122,7 @@ help-open-new-window = 新しいウィンドウで開く
 help-rotate = 表示を回転
 help-delete = ごみ箱に移動
 help-rename = 名前の変更
+help-favorite = お気に入りに追加 / 削除
 help-context-menu = 右クリックメニュー
 help-new-window = サムネイルを新しいウィンドウで開く
 help-help = このヘルプ
@@ -158,6 +159,9 @@ exif-focal-length = 焦点距離
 exif-taken = 撮影日時
 exif-location = 撮影場所
 
+favorite-add = お気に入りに追加 (S)
+favorite-remove = お気に入りから削除 (S)
+
 ## Notifications
 
 copied-image = 画像をコピーしました
@@ -170,6 +174,9 @@ thumb-store-cleared = 保存されたサムネイルを消去しました
 associations-added = 完了しました。scryglass を既定のアプリにするには、Windows の設定 > 既定のアプリで選択してください。
 associations-removed = scryglass は「プログラムから開く」メニューに表示されなくなりました。
 archive-read-only = アーカイブ内のファイルは変更できません
+favorite-archive = アーカイブ内の画像はお気に入りに追加できません
+favorite-added = お気に入りに追加しました
+favorite-removed = お気に入りから削除しました
 read-only-on = 読み取り専用モードが有効です
 too-large-to-rotate = この画像は大きすぎるため回転できません。
 animation-too-large = アニメーションが大きすぎるため表示できません（{ $width }x{ $height }）
@@ -188,6 +195,8 @@ failed-open = 開けませんでした: { $reason }
 failed-open-archive = アーカイブを開けませんでした: { $reason }
 failed-play = 動画を再生できませんでした: { $reason }
 failed-update = 更新できませんでした: { $reason }
+favorites-unreadable = お気に入りを読み込めませんでした: { $reason }
+favorites-unsaved = お気に入りを保存できませんでした: { $reason }
 
 error-no-pixels = ピクセルデータがありません
 error-pixel-size = ピクセルデータがサイズと一致しません

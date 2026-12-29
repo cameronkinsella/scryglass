@@ -132,6 +132,8 @@ pub struct Shared {
     /// shared across all windows and keyed by [`crate::media::pipeline::thumb_key`]
     /// so each image is thumbnailed once and every window reads the same copy.
     pub(crate) thumbs: crate::media::cache::ImageCache<crate::app::state::Thumb>,
+    /// The favorites list.
+    pub(crate) favorites: crate::components::favorites::Favorites,
     /// Probed size of the disk thumbnail store (settings display).
     pub(crate) disk_cache_size: Option<u64>,
     /// Whether the app is in the OS Open with menu (settings display,

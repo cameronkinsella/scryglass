@@ -58,9 +58,9 @@ fn window_view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> 
     Stack::with_children(vec![base, help(win, shared), settings::view(win, shared)]).into()
 }
 
-fn help<'a>(win: &'a Window, _shared: &'a Shared) -> Element<'a, Message> {
+fn help<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
     if win.help_open {
-        crate::components::help::view()
+        crate::components::help::view(crate::components::favorites::is_enabled(shared))
     } else {
         empty()
     }

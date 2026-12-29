@@ -12,11 +12,13 @@ use std::sync::LazyLock;
 use serde::{Deserialize, Serialize};
 
 mod byte_size;
+mod favorites;
 mod resource;
 pub(crate) mod save;
 mod startup;
 mod ui;
 
+pub use favorites::FavoritesConfig;
 #[cfg(target_os = "windows")]
 pub use resource::WorkingSetTrim;
 pub use resource::{
@@ -76,6 +78,8 @@ pub struct AdvancedConfig {
     pub scaling: ScalingConfig,
     /// Memory/VRAM resource model (see `docs/advanced-settings.md`).
     pub resource: ResourceConfig,
+    /// The favorites list.
+    pub favorites: FavoritesConfig,
     /// Settings applied once at launch. Changing them needs a full restart.
     pub startup: StartupConfig,
 }
@@ -512,6 +516,7 @@ mod tests {
                     downscale_kernel: DownscaleKernel::Lanczos3,
                     video_high_quality_scaling: false,
                 },
+                favorites: FavoritesConfig { enabled: true },
                 resource: ResourceConfig {
                     prefetch_vram: PrefetchVram::FullRes,
                     prefetch_scaler: PrefetchScaler::Cpu,

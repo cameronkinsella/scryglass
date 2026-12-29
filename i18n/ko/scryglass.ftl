@@ -122,6 +122,7 @@ help-open-new-window = 새 창에서 열기
 help-rotate = 보기 회전
 help-delete = 휴지통으로 이동
 help-rename = 이름 바꾸기
+help-favorite = 즐겨찾기에 추가 / 제거
 help-context-menu = 상황에 맞는 메뉴
 help-new-window = 축소판을 새 창에서 열기
 help-help = 이 도움말
@@ -158,6 +159,9 @@ exif-focal-length = 초점 거리
 exif-taken = 찍은 날짜
 exif-location = 찍은 장소
 
+favorite-add = 즐겨찾기에 추가(S)
+favorite-remove = 즐겨찾기에서 제거(S)
+
 ## Notifications
 
 copied-image = 이미지를 복사했습니다
@@ -170,6 +174,9 @@ thumb-store-cleared = 저장된 축소판을 지웠습니다
 associations-added = 완료했습니다. scryglass를 기본 앱으로 지정하려면 Windows 설정 > 기본 앱에서 선택하세요.
 associations-removed = scryglass가 더 이상 연결 프로그램 메뉴에 나타나지 않습니다.
 archive-read-only = 압축 파일 안의 항목은 수정할 수 없습니다
+favorite-archive = 압축 파일 안의 이미지는 즐겨찾기에 추가할 수 없습니다
+favorite-added = 즐겨찾기에 추가했습니다
+favorite-removed = 즐겨찾기에서 제거했습니다
 read-only-on = 읽기 전용 모드가 켜져 있습니다
 too-large-to-rotate = 이미지가 너무 커서 회전할 수 없습니다.
 animation-too-large = 애니메이션이 너무 커서 표시할 수 없습니다({ $width }x{ $height })
@@ -188,6 +195,8 @@ failed-open = 열 수 없습니다: { $reason }
 failed-open-archive = 압축 파일을 열 수 없습니다: { $reason }
 failed-play = 비디오를 재생할 수 없습니다: { $reason }
 failed-update = 업데이트할 수 없습니다: { $reason }
+favorites-unreadable = 즐겨찾기를 읽을 수 없습니다: { $reason }
+favorites-unsaved = 즐겨찾기를 저장할 수 없습니다: { $reason }
 
 error-no-pixels = 사용할 수 있는 픽셀 데이터가 없습니다
 error-pixel-size = 픽셀 데이터가 크기와 일치하지 않습니다

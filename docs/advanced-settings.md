@@ -179,6 +179,19 @@ the OS reclaims idle memory on its own.
 | `trim_when` | `"never"` \| `"all-unfocused"` \| `"all-minimized"` | `"never"` | The background condition that arms the trim. `all-unfocused` fires whenever scryglass is not the foreground app (any window still visible). `all-minimized` fires only once every window is minimized (fully hidden), hiding the re-fault behind the restore you are already waiting on. |
 | `trim_after` | duration | `"10s"` | How long the condition must hold, uninterrupted, before the trim fires. A refocus or restore within this grace period cancels it. |
 
+### Favorites (`[advanced.favorites]`)
+
+A list of images to come back to, from any folder. `S` or the star in the footer
+adds or removes the current image.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `false` | Offer favorites. When off, `S` and the star are gone and they use no resources. The saved list is kept, but doesn't follow renamed or deleted files. |
+
+The list is saved as `favorites.toml` beside `config.toml`. It is read when
+scryglass starts, so close scryglass before editing it by hand. Images inside
+archives can't be added.
+
 ### Startup (`[advanced.startup]`)
 
 Unlike everything above, these are read once when scryglass starts and are fixed

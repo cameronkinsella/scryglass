@@ -3,7 +3,8 @@ use iced::Task;
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
-    context_menu, filmstrip, modal, nav_slider, settings, toasts, toolbar, video_controls, viewer,
+    context_menu, favorites, filmstrip, modal, nav_slider, settings, toasts, toolbar,
+    video_controls, viewer,
 };
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,7 @@ pub enum Message {
     Toolbar(toolbar::Message),
     NavSlider(nav_slider::Message),
     Filmstrip(filmstrip::Message),
+    Favorites(favorites::Message),
     Modal(modal::Message),
     Settings(settings::Message),
     ContextMenu(context_menu::Message),
@@ -88,6 +90,7 @@ impl_message_from! {
     toolbar => Toolbar,
     nav_slider => NavSlider,
     filmstrip => Filmstrip,
+    favorites => Favorites,
     modal => Modal,
     settings => Settings,
     context_menu => ContextMenu,
@@ -100,6 +103,9 @@ impl_message_from! {
 /// the viewer, video, and toolbar hotkey actions (but not the passive video
 /// tick, nor the input's own RenameInput/Submit, which must still flow).
 pub fn is_modal_blocked(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg {
+        return !message.is_passive();
+    }
     matches!(
         msg,
         Message::Viewer(
@@ -141,6 +147,9 @@ pub fn is_background_message(msg: &Message) -> bool {
 /// [`is_menu_message`] and [`is_context_menu_message`], which add only the
 /// arms where the two menus genuinely differ.
 fn is_passive_message(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg {
+        return message.is_passive();
+    }
     matches!(
         msg,
         Message::Open(
@@ -210,6 +219,11 @@ pub fn is_menu_message(msg: &Message) -> bool {
 }
 
 pub fn is_context_menu_message(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg
+        && message.uses_menu_file()
+    {
+        return true;
+    }
     is_passive_message(msg)
         || matches!(
             msg,

@@ -38,6 +38,7 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
             "t" | "T" if !ctrl => Some(Message::Toolbar(ToolbarMessage::ToggleToolbar)),
             "r" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(1))),
             "R" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(3))),
+            "s" | "S" => crate::components::favorites::shortcut(modifiers),
             "?" => Some(Message::Viewer(ViewerMessage::ToggleHelp)),
             "+" | "=" => Some(Message::Viewer(ViewerMessage::ZoomStep(1))),
             "-" => Some(Message::Viewer(ViewerMessage::ZoomStep(-1))),
@@ -90,6 +91,20 @@ mod tests {
             map_press(&ch("f"), Modifiers::default()),
             Some(Message::Viewer(ViewerMessage::ToggleFullscreen))
         ));
+    }
+
+    #[cfg(feature = "favorites")]
+    #[test]
+    fn s_goes_by_the_shift_key_since_caps_lock_changes_the_letter() {
+        use crate::components::favorites;
+        for key in ["s", "S"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::Favorites(favorites::Message::Toggle))
+            ));
+            assert!(map_press(&ch(key), Modifiers::SHIFT).is_none());
+            assert!(map_press(&ch(key), cmd()).is_none());
+        }
     }
 
     #[test]

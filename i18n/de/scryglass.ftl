@@ -122,6 +122,7 @@ help-open-new-window = In neuem Fenster öffnen
 help-rotate = Ansicht drehen
 help-delete = In den Papierkorb verschieben
 help-rename = Umbenennen
+help-favorite = Zu Favoriten hinzufügen / entfernen
 help-context-menu = Kontextmenü
 help-new-window = Miniaturansicht in neuem Fenster öffnen
 help-help = Diese Hilfe
@@ -158,6 +159,9 @@ exif-focal-length = Brennweite
 exif-taken = Aufgenommen
 exif-location = Aufnahmeort
 
+favorite-add = Zu Favoriten hinzufügen (S)
+favorite-remove = Aus Favoriten entfernen (S)
+
 ## Notifications
 
 copied-image = Bild kopiert
@@ -170,6 +174,9 @@ thumb-store-cleared = Gespeicherte Miniaturansichten gelöscht
 associations-added = Fertig. Um scryglass als Standard festzulegen, wähle es unter Windows-Einstellungen > Standard-Apps aus.
 associations-removed = scryglass wird nicht mehr im Menü „Öffnen mit“ angezeigt.
 archive-read-only = Dateien in Archiven können nicht geändert werden
+favorite-archive = Bilder in Archiven können nicht zu den Favoriten hinzugefügt werden
+favorite-added = Zu Favoriten hinzugefügt
+favorite-removed = Aus Favoriten entfernt
 read-only-on = Der Schreibschutz ist aktiviert
 too-large-to-rotate = Dieses Bild ist zu groß zum Drehen.
 animation-too-large = Die Animation ist zu groß für die Anzeige ({ $width }x{ $height })
@@ -188,6 +195,8 @@ failed-open = Öffnen fehlgeschlagen: { $reason }
 failed-open-archive = Archiv konnte nicht geöffnet werden: { $reason }
 failed-play = Video konnte nicht abgespielt werden: { $reason }
 failed-update = Aktualisierung fehlgeschlagen: { $reason }
+favorites-unreadable = Favoriten konnten nicht gelesen werden: { $reason }
+favorites-unsaved = Favoriten konnten nicht gespeichert werden: { $reason }
 
 error-no-pixels = keine Pixeldaten verfügbar
 error-pixel-size = die Pixeldaten passen nicht zur Bildgröße

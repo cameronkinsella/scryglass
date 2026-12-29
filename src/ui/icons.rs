@@ -44,6 +44,8 @@ icons!(
     x_lg,
     zoom_in,
 );
+#[cfg(feature = "favorites")]
+icons!(star, star_fill);
 
 #[cfg(test)]
 mod tests {

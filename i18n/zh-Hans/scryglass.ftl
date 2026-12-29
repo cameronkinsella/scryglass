@@ -122,6 +122,7 @@ help-open-new-window = 在新窗口中打开
 help-rotate = 旋转视图
 help-delete = 移到回收站
 help-rename = 重命名
+help-favorite = 添加到收藏 / 取消收藏
 help-context-menu = 右键菜单
 help-new-window = 在新窗口中打开缩略图
 help-help = 显示此帮助
@@ -158,6 +159,9 @@ exif-focal-length = 焦距
 exif-taken = 拍摄时间
 exif-location = 拍摄地点
 
+favorite-add = 添加到收藏 (S)
+favorite-remove = 取消收藏 (S)
+
 ## Notifications
 
 copied-image = 已复制图像
@@ -170,6 +174,9 @@ thumb-store-cleared = 已清除缩略图缓存
 associations-added = 完成。要将 scryglass 设为默认应用，请在 Windows 设置 > 默认应用中选择它。
 associations-removed = scryglass 不再出现在“打开方式”菜单中。
 archive-read-only = 无法修改压缩文件中的内容
+favorite-archive = 无法收藏压缩文件中的图像
+favorite-added = 已添加到收藏
+favorite-removed = 已取消收藏
 read-only-on = 只读模式已开启
 too-large-to-rotate = 此图像太大，无法旋转。
 animation-too-large = 动画太大，无法显示（{ $width }x{ $height }）
@@ -188,6 +195,8 @@ failed-open = 无法打开：{ $reason }
 failed-open-archive = 无法打开压缩文件：{ $reason }
 failed-play = 无法播放视频：{ $reason }
 failed-update = 无法更新：{ $reason }
+favorites-unreadable = 无法读取收藏：{ $reason }
+favorites-unsaved = 无法保存收藏：{ $reason }
 
 error-no-pixels = 没有可用的像素数据
 error-pixel-size = 像素数据与其尺寸不符

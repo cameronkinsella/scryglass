@@ -1,4 +1,9 @@
 pub mod context_menu;
+#[cfg(feature = "favorites")]
+pub mod favorites;
+#[cfg(not(feature = "favorites"))]
+#[path = "favorites_stub.rs"]
+pub mod favorites;
 pub mod filmstrip;
 pub mod footer;
 pub mod help;

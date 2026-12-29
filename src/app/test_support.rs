@@ -47,6 +47,7 @@ pub(crate) fn empty_app() -> TestApp {
             thumbs: crate::media::cache::ImageCache::new(
                 AppConfig::default().advanced.resource.thumbnail_budget(),
             ),
+            favorites: Default::default(),
             disk_cache_size: None,
             associations_registered: false,
             #[cfg(feature = "update-check")]

@@ -12,6 +12,8 @@ mod i18n;
 mod ipc;
 mod media;
 mod nav;
+#[cfg(feature = "favorites")]
+mod paths;
 mod platform;
 mod ui;
 #[cfg(feature = "update-check")]

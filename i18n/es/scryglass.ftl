@@ -122,6 +122,7 @@ help-open-new-window = Abrir en una ventana nueva
 help-rotate = Girar la vista
 help-delete = Mover a la Papelera de reciclaje
 help-rename = Cambiar nombre
+help-favorite = Añadir a favoritos / quitar
 help-context-menu = Menú contextual
 help-new-window = Abrir la miniatura en una ventana nueva
 help-help = Esta ayuda
@@ -158,6 +159,9 @@ exif-focal-length = Distancia focal
 exif-taken = Fecha de captura
 exif-location = Ubicación
 
+favorite-add = Añadir a favoritos (S)
+favorite-remove = Quitar de favoritos (S)
+
 ## Notifications
 
 copied-image = Imagen copiada
@@ -170,6 +174,9 @@ thumb-store-cleared = Miniaturas guardadas borradas
 associations-added = Listo. Para usar scryglass como predeterminado, elígelo en Configuración de Windows > Aplicaciones predeterminadas.
 associations-removed = scryglass ya no aparece en el menú «Abrir con».
 archive-read-only = No se puede modificar el contenido de los archivos comprimidos
+favorite-archive = No se pueden añadir a favoritos las imágenes de archivos comprimidos
+favorite-added = Añadido a favoritos
+favorite-removed = Quitado de favoritos
 read-only-on = El modo de solo lectura está activado
 too-large-to-rotate = Esta imagen es demasiado grande para girarla.
 animation-too-large = La animación es demasiado grande para mostrarla ({ $width }x{ $height })
@@ -188,6 +195,8 @@ failed-open = No se pudo abrir: { $reason }
 failed-open-archive = No se pudo abrir el archivo comprimido: { $reason }
 failed-play = No se pudo reproducir el vídeo: { $reason }
 failed-update = No se pudo actualizar: { $reason }
+favorites-unreadable = No se pudieron leer los favoritos: { $reason }
+favorites-unsaved = No se pudieron guardar los favoritos: { $reason }
 
 error-no-pixels = no hay datos de píxeles disponibles
 error-pixel-size = los datos de píxeles no coinciden con el tamaño
