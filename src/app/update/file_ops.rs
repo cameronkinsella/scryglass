@@ -114,19 +114,23 @@ pub(crate) fn copy_rgba_bitmap(
         .map_err(|e| e.to_string())
 }
 
-/// Drop a deleted/renamed file's entry from the persistent thumbnail
-/// store so the thumbnail can't outlive the file.
-pub(crate) fn purge_disk_thumb(pipeline: &Pipeline, path: &std::path::Path) -> Task<Message> {
+/// Drop the entries of deleted, renamed or changed files from the persistent
+/// thumbnail store so no thumbnail can outlive its file.
+pub(crate) fn purge_disk_thumbs(pipeline: &Pipeline, paths: Vec<PathBuf>) -> Task<Message> {
     let Some(disk) = pipeline.disk() else {
         return Task::none();
     };
-    let container = path
-        .parent()
-        .unwrap_or(std::path::Path::new(""))
-        .to_path_buf();
-    let name = path.file_name().unwrap_or_default().to_owned();
+    if paths.is_empty() {
+        return Task::none();
+    }
+    let purge = move || {
+        for path in paths {
+            let container = path.parent().unwrap_or(std::path::Path::new(""));
+            disk.remove(container, path.file_name().unwrap_or_default());
+        }
+    };
     Task::future(async move {
-        let _ = tokio::task::spawn_blocking(move || disk.remove(&container, &name)).await;
+        let _ = tokio::task::spawn_blocking(purge).await;
     })
     .discard()
 }

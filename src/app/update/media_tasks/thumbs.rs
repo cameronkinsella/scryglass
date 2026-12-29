@@ -38,22 +38,22 @@ pub(crate) fn thumb_focus(
     }
 }
 
-/// Fire a thumbnail job for `path` unless one is cached, in flight, or
-/// known to fail.
+/// Fire a thumbnail job for `path` unless a current one is cached, one is in
+/// flight, or it is known to fail.
 pub(crate) fn fire_thumb(
     pipeline: &Pipeline,
-    thumbs: &ImageCache<Thumb>,
+    thumbs: &mut ImageCache<Thumb>,
     viewer: &mut Viewer,
     path: PathBuf,
     urgency: ThumbUrgency,
 ) -> Task<Message> {
-    if thumbs.contains(&thumb_key(&viewer.source, &path))
+    let key = thumb_key(&viewer.source, &path);
+    if (thumbs.contains(&key) && !thumbs.is_outdated(&key))
         || viewer.in_flight_thumbs.contains(&path)
         || viewer.failed_thumbs.contains(&path)
     {
         return Task::none();
     }
-
     let is_video = crate::video::is_video(&path);
     // A video thumbnail is an FFmpeg first-frame grab, which needs a real file
     // on disk, so videos inside archives get none.
@@ -65,9 +65,11 @@ pub(crate) fn fire_thumb(
     // thumbnail. Only the cheap disk and prefix lookups are worth running.
     let cheap_only = viewer.in_flight.contains(&path);
     viewer.in_flight_thumbs.insert(path.clone());
+    // Taking the mark keeps other windows from renewing it too.
+    let renews = thumbs.take_outdated(&key);
     let generation = pipeline.thumb_generation();
     let load: Pin<Box<dyn Future<Output = Result<ThumbData, MediaError>> + Send>> = if is_video {
-        Box::pin(pipeline.load_video_thumb(path.clone(), urgency, generation))
+        Box::pin(pipeline.load_video_thumb(path.clone(), urgency, generation, renews))
     } else {
         Box::pin(pipeline.load_thumb(
             viewer.source.clone(),
@@ -75,6 +77,7 @@ pub(crate) fn fire_thumb(
             urgency,
             generation,
             cheap_only,
+            renews,
         ))
     };
     let source = viewer.source.clone();
@@ -83,6 +86,7 @@ pub(crate) fn fire_thumb(
             source: source.clone(),
             path: path.clone(),
             urgency,
+            renews,
             result: result.map(Thumb::from),
         })
     })
@@ -123,6 +127,7 @@ pub(crate) fn fire_archive_video_thumb(
                 source: source.clone(),
                 path: entry.clone(),
                 urgency: ThumbUrgency::Background,
+                renews: false,
                 result: result.map(Thumb::from),
             })
         },

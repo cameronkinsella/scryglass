@@ -24,6 +24,9 @@ pub struct ImageCache<T> {
     order: BTreeMap<u64, PathBuf>,
     /// Paths that never evict, replaced wholesale via [`Self::set_pinned`].
     pinned: HashSet<PathBuf>,
+    /// Paths whose file changed after their value was made. The value stays
+    /// until a new one replaces it.
+    outdated: HashSet<PathBuf>,
     clock: u64,
     used_bytes: usize,
     budget: usize,
@@ -35,6 +38,7 @@ impl<T> ImageCache<T> {
             entries: HashMap::new(),
             order: BTreeMap::new(),
             pinned: HashSet::new(),
+            outdated: HashSet::new(),
             clock: 0,
             used_bytes: 0,
             budget: budget_bytes,
@@ -64,6 +68,20 @@ impl<T> ImageCache<T> {
         self.entries.get(path).map(|e| e.bytes)
     }
 
+    pub fn mark_outdated(&mut self, path: PathBuf) {
+        self.outdated.insert(path);
+    }
+
+    pub fn is_outdated(&self, path: &Path) -> bool {
+        self.outdated.contains(path)
+    }
+
+    /// Remove the mark, returning whether there was one. Whoever takes it makes
+    /// the new value, and puts it back if that fails.
+    pub fn take_outdated(&mut self, path: &Path) -> bool {
+        self.outdated.remove(path)
+    }
+
     /// Make an entry the last in line for eviction.
     pub fn touch(&mut self, path: &Path) {
         let Some(entry) = self.entries.get_mut(path) else {
@@ -84,6 +102,7 @@ impl<T> ImageCache<T> {
 
     /// Remove an entry (file deleted or renamed), returning its value.
     pub fn remove(&mut self, path: &Path) -> Option<T> {
+        self.outdated.remove(path);
         let entry = self.entries.remove(path)?;
         self.order.remove(&entry.last_used);
         self.used_bytes = self.used_bytes.saturating_sub(entry.bytes);

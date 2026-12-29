@@ -376,6 +376,7 @@ impl Pipeline {
         urgency: ThumbUrgency,
         generation: u64,
         cheap_only: bool,
+        renews: bool,
     ) -> impl Future<Output = Result<ThumbData, MediaError>> + Send + 'static {
         let semaphore = match urgency {
             ThumbUrgency::Urgent => self.urgent_thumb_lane.clone(),
@@ -397,7 +398,7 @@ impl Pipeline {
             let (container, name) = cache_key(&source, &path);
 
             // Fastest path: a thumbnail persisted by an earlier session.
-            if let Some(thumb) = disk_hit(&disk, &container, &name).await {
+            if !renews && let Some(thumb) = disk_hit(&disk, &container, &name).await {
                 return Ok(thumb);
             }
 
@@ -483,6 +484,7 @@ impl Pipeline {
         path: PathBuf,
         urgency: ThumbUrgency,
         generation: u64,
+        renews: bool,
     ) -> impl Future<Output = Result<ThumbData, MediaError>> + Send + 'static {
         let semaphore = match urgency {
             ThumbUrgency::Urgent => self.urgent_thumb_lane.clone(),
@@ -503,7 +505,7 @@ impl Pipeline {
             let (container, name) = cache_key(&Source::Fs, &path);
 
             // Fastest path: a thumbnail persisted by an earlier session.
-            if let Some(thumb) = disk_hit(&disk, &container, &name).await {
+            if !renews && let Some(thumb) = disk_hit(&disk, &container, &name).await {
                 return Ok(thumb);
             }
 
@@ -545,10 +547,12 @@ impl Pipeline {
             drop(permit);
             let urgency = ThumbUrgency::Background;
             if crate::video::is_video(&path) {
-                pipeline.load_video_thumb(path, urgency, generation).await?;
+                pipeline
+                    .load_video_thumb(path, urgency, generation, false)
+                    .await?;
             } else {
                 pipeline
-                    .load_thumb(source, path, urgency, generation, false)
+                    .load_thumb(source, path, urgency, generation, false, false)
                     .await?;
             }
             Ok(())
@@ -946,7 +950,7 @@ mod tests {
         let path = write_png(&dir, "a.png", 4, 2);
         let pipeline = Pipeline::new(None);
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false, false)
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
     }
@@ -959,7 +963,14 @@ mod tests {
         let stale = pipeline.thumb_generation();
         pipeline.bump_thumb_generation();
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, stale, false)
+            .load_thumb(
+                Source::Fs,
+                path,
+                ThumbUrgency::Background,
+                stale,
+                false,
+                false,
+            )
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -972,7 +983,7 @@ mod tests {
         // Bails on the generation before reaching FFmpeg, so the path need
         // not exist.
         let result = pipeline
-            .load_video_thumb("nope.mp4".into(), ThumbUrgency::Background, stale)
+            .load_video_thumb("nope.mp4".into(), ThumbUrgency::Background, stale, false)
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -986,7 +997,7 @@ mod tests {
         let pipeline = Pipeline::new(None);
         pipeline.bump_thumb_generation();
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false, false)
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
     }
@@ -997,7 +1008,7 @@ mod tests {
         let path = write_png(&dir, "a.png", 600, 300);
         let pipeline = Pipeline::new(None);
         let thumb = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false, false)
             .await
             .expect("fallback should produce a thumbnail");
         assert_eq!(thumb.original_size, (600, 300));
@@ -1053,7 +1064,7 @@ mod tests {
         let path = write_png(&dir, "a.png", 600, 300);
         let pipeline = Pipeline::new(None);
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, true)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, true, false)
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -1079,7 +1090,7 @@ mod tests {
 
         let pipeline = Pipeline::new(None);
         let thumb = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false, false)
             .await
             .expect("animated fallback should produce a thumbnail");
         assert_eq!(thumb.original_size, (4, 4));
@@ -1123,5 +1134,38 @@ mod tests {
             )
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn a_renewed_thumb_ignores_a_saved_one_that_looks_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        // Both versions have the same length and date.
+        let date = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        let save = |width, height| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            let mut bytes = bytes.into_inner();
+            bytes.resize(4096, 0);
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(date).unwrap();
+        };
+        let pipeline = Pipeline::new(Some(DiskThumbs::at(saved.path().to_path_buf())));
+        let size = async |renews| {
+            let (path, urgency) = (path.clone(), ThumbUrgency::Background);
+            let load = pipeline.load_thumb(Source::Fs, path, urgency, 0, false, renews);
+            load.await.unwrap().original_size
+        };
+        save(8, 8);
+        assert_eq!(size(false).await, (8, 8));
+        save(6, 4);
+        assert_eq!(size(false).await, (8, 8));
+        assert_eq!(size(true).await, (6, 4));
+        assert_eq!(size(false).await, (6, 4));
     }
 }

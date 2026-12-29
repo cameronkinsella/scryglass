@@ -37,7 +37,7 @@ use crate::app::state::Session;
 use crate::app::target::Target;
 use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{
-    allow_file_op, change_file, complete_navigation, fire_delete, fire_load, purge_disk_thumb,
+    allow_file_op, change_file, complete_navigation, fire_delete, fire_load, purge_disk_thumbs,
     push_toast, refresh_thumbs, rename_file, validate_rename,
 };
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
@@ -113,7 +113,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumb(&shared.pipeline, &path);
+                let purge = purge_disk_thumbs(&shared.pipeline, vec![path.clone()]);
                 shared.thumbs.remove(&thumb_key(&Source::Fs, &path));
                 let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
                 let done = Task::batch([purge, toast]);
@@ -225,7 +225,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumb(&shared.pipeline, &old);
+                let purge = purge_disk_thumbs(&shared.pipeline, vec![old.clone()]);
                 if let Some(thumb) = shared.thumbs.remove(&thumb_key(&Source::Fs, &old)) {
                     let cost = thumb.byte_cost();
                     let key = thumb_key(&Source::Fs, &new);

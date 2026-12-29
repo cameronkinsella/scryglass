@@ -301,7 +301,7 @@ pub(crate) fn open_viewer(
     } else {
         tasks.push(fire_thumb(
             &pipeline,
-            &shared.thumbs,
+            &mut shared.thumbs,
             &mut viewer,
             current.clone(),
             ThumbUrgency::Urgent,
@@ -633,7 +633,7 @@ pub(crate) fn navigate(win: &mut Window, shared: &mut Shared, target: NavTarget)
     let tasks = vec![
         fire_thumb(
             &pipeline,
-            &shared.thumbs,
+            &mut shared.thumbs,
             viewer,
             target_path.clone(),
             ThumbUrgency::Urgent,

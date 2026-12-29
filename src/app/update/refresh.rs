@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use iced::Task;
 
 use super::media_tasks::{load_exif, probe_size};
-use super::{complete_navigation, run_jobs};
+use super::{complete_navigation, purge_disk_thumbs, refresh_thumbs, run_jobs};
 use crate::app::folder_watch::Changes;
 use crate::app::state::DisplayedImage;
 use crate::app::{Message, Shared, Window};
-use crate::media::pipeline::Lane;
+use crate::media::pipeline::{Lane, thumb_key};
 use crate::media::store::{ImageKey, Job, Tier};
 
 /// The files `changes` names, and all this window has loaded if some of the
@@ -41,6 +41,9 @@ pub(super) fn files_changed(
     let mut tasks = Vec::new();
     for path in paths {
         let key = ImageKey::new(&viewer.source, &path);
+        shared
+            .thumbs
+            .mark_outdated(thumb_key(&viewer.source, &path));
         let is_current = viewer.nav.current() == path;
         let leased = viewer
             .cache
@@ -86,8 +89,8 @@ pub(super) fn files_changed(
     Task::batch(tasks)
 }
 
-/// Catch up on what can wait until the writer is done: the file size and info on
-/// screen, and files that would not open before.
+/// Catch up on what can wait until the writer is done: thumbnails, the file
+/// size and info on screen, and files that would not open before.
 pub(super) fn files_settled(
     win: &mut Window,
     shared: &mut Shared,
@@ -110,6 +113,15 @@ pub(super) fn files_settled(
         return Task::none();
     };
     viewer.failed_loads.retain(|path, _| !paths.contains(path));
+    viewer.forget_thumbs(paths);
+    // What is still outdated has no new thumbnail yet, so the saved one is old.
+    let outdated = |path: &&PathBuf| shared.thumbs.is_outdated(&thumb_key(&viewer.source, path));
+    let outdated = paths.iter().filter(outdated).cloned().collect();
+    let purge = purge_disk_thumbs(&shared.pipeline, outdated);
+    tasks.push(purge.chain(refresh_thumbs(win, shared)));
+    let Some(viewer) = win.viewer_mut() else {
+        return Task::none();
+    };
     let current = viewer.nav.current().to_path_buf();
     if !paths.contains(&current) {
         return Task::batch(tasks);
@@ -136,13 +148,15 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::app::state::{LoadFailure, Session, Viewer};
-    use crate::app::test_support::{TestApp, cache_image, empty_app, into_app, thumb, viewing_app};
+    use crate::app::state::{LoadFailure, Session, Thumb, Viewer};
+    use crate::app::test_support::{
+        TestApp, cache_image, cache_thumb, empty_app, into_app, thumb, viewing_app,
+    };
     use crate::app::update::media::{Message as MediaMessage, register_animation};
     use crate::app::{App, Envelope};
     use crate::media::MediaError;
     use crate::media::animation::{AnimatedImage, RawFrame};
-    use crate::media::pipeline::Source;
+    use crate::media::pipeline::{Source, ThumbUrgency};
     use crate::media::store::{AnimRam, RamImage};
     use crate::nav::Nav;
     use crate::ui::image_surface::{Keepalive, test_keepalive};
@@ -241,6 +255,21 @@ mod tests {
             files: files.into_iter().collect(),
             lost: false,
         }
+    }
+
+    fn thumb_loaded(path: &Path, result: Result<Thumb, MediaError>) -> MediaMessage {
+        MediaMessage::ThumbLoaded {
+            source: Source::Fs,
+            path: path.into(),
+            urgency: ThumbUrgency::Background,
+            renews: true,
+            result,
+        }
+    }
+
+    fn loads_thumb(app: &App, id: iced::window::Id) -> bool {
+        let loading = &viewer(app, id).in_flight_thumbs;
+        loading.contains(Path::new(PATH))
     }
 
     fn decoded(app: &mut App, id: iced::window::Id, width: u32, height: u32) {
@@ -677,6 +706,24 @@ mod tests {
     }
 
     #[test]
+    fn a_thumbnail_stays_until_its_renewal_lands() {
+        let mut app = viewing_app(&["folder/other.png", PATH], 0);
+        cache_thumb(&mut app, PATH, 2, 2);
+        let (mut app, id) = into_app(app);
+        let landed = |result| thumb_loaded(Path::new(PATH), result);
+        change(&mut app, id);
+        settle(&mut app, id);
+        // A jump to another part of the folder cancels what is queued.
+        send(&mut app, id, landed(Err(MediaError::Cancelled)));
+        assert!(loads_thumb(&app, id));
+        assert!(app.shared.thumbs.contains(Path::new(PATH)));
+        send(&mut app, id, landed(Ok(thumb(3, 3))));
+        assert!(!loads_thumb(&app, id));
+        let shown = app.shared.thumbs.peek(Path::new(PATH)).unwrap();
+        assert_eq!(shown.original_size, (3, 3));
+    }
+
+    #[test]
     fn a_changed_file_nothing_was_loaded_from_starts_no_decode() {
         for cursor in [0, 1] {
             let (mut app, id) = into_app(viewing_app(&["folder/other.png", PATH], cursor));
@@ -685,6 +732,165 @@ mod tests {
             assert!(viewer(&app, id).cache.is_empty());
             assert!(viewer(&app, id).in_flight.is_empty());
         }
+    }
+
+    #[test]
+    fn a_save_costs_one_decode_and_no_thumbnail_job() {
+        let (mut app, ids) = two_windows();
+        change(&mut app, ids[0]);
+        decoded(&mut app, ids[0], 2, 2);
+        uploaded(&mut app, ids[0]);
+        settle(&mut app, ids[0]);
+        assert!(!app.shared.thumbs.is_outdated(Path::new(PATH)));
+        assert!(!loads_thumb(&app, ids[0]));
+        assert!(viewer(&app, ids[0]).in_flight.is_empty());
+    }
+
+    /// Two windows on a folder whose files all have a 2x2 thumbnail.
+    fn windows_with_thumbs(names: &[&str]) -> (App, [iced::window::Id; 2]) {
+        let mut first = viewing_app(names, 0);
+        for name in names {
+            cache_thumb(&mut first, name, 2, 2);
+        }
+        let second = viewing_app(names, 0).window;
+        let (mut app, id) = into_app(first);
+        let other = second.id;
+        app.windows.insert(other, second);
+        (app, [id, other])
+    }
+
+    #[test]
+    fn a_batch_of_changed_thumbnails_goes_through_the_queue_once() {
+        let names: Vec<String> = (0..12).map(|i| format!("folder/{i:02}.png")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let (mut app, ids) = windows_with_thumbs(&names);
+        let all = || changes(names.iter().map(PathBuf::from));
+        for id in ids {
+            send(&mut app, id, MediaMessage::FilesChanged(all()));
+        }
+        for id in ids {
+            send(&mut app, id, MediaMessage::FilesSettled(all()));
+        }
+        for id in ids {
+            assert_eq!(viewer(&app, id).in_flight_thumbs.len(), 3);
+        }
+        let mut renewed = Vec::new();
+        let mut running = Vec::new();
+        let mut moves = [6, 11].into_iter();
+        loop {
+            for id in ids {
+                for path in &viewer(&app, id).in_flight_thumbs {
+                    if !running.contains(&(id, path.clone())) {
+                        assert!(running.iter().all(|(_, other)| other != path));
+                        running.push((id, path.clone()));
+                    }
+                }
+            }
+            // A jump to another part of the folder cancels every running job.
+            if let Some(index) = moves.next() {
+                let before = app.shared.pipeline.thumb_generation();
+                let win = app.windows.get_mut(&ids[0]).unwrap();
+                let _ = complete_navigation(win, &mut app.shared, index, true);
+                assert_ne!(app.shared.pipeline.thumb_generation(), before);
+                for (id, path) in std::mem::take(&mut running) {
+                    let cancelled = thumb_loaded(&path, Err(MediaError::Cancelled));
+                    send(&mut app, id, cancelled);
+                }
+                continue;
+            }
+            let Some((id, path)) = running.pop() else {
+                break;
+            };
+            send(&mut app, id, thumb_loaded(&path, Ok(thumb(3, 3))));
+            renewed.push(path);
+        }
+        renewed.sort();
+        assert_eq!(renewed, names.iter().map(PathBuf::from).collect::<Vec<_>>());
+        for name in names {
+            let shown = app.shared.thumbs.peek(Path::new(name)).unwrap();
+            assert_eq!(shown.original_size, (3, 3));
+        }
+    }
+
+    #[test]
+    fn a_renewal_its_window_lost_is_left_to_the_others() {
+        let (mut app, ids) = windows_with_thumbs(&["folder/other.png", PATH]);
+        change(&mut app, ids[0]);
+        settle(&mut app, ids[0]);
+        assert!(loads_thumb(&app, ids[0]));
+        settle(&mut app, ids[1]);
+        assert!(!loads_thumb(&app, ids[1]));
+        app.windows.remove(&ids[0]);
+        let landed = thumb_loaded(Path::new(PATH), Ok(thumb(3, 3)));
+        send(&mut app, ids[0], landed);
+        settle(&mut app, ids[1]);
+        assert!(loads_thumb(&app, ids[1]));
+    }
+
+    #[test]
+    fn a_thumbnail_of_a_locked_file_is_renewed_when_its_folder_opens_again() {
+        let (mut app, ids) = windows_with_thumbs(&["folder/other.png", PATH]);
+        change(&mut app, ids[0]);
+        settle(&mut app, ids[0]);
+        let locked = MediaError::Read("in use".into());
+        send(&mut app, ids[0], thumb_loaded(Path::new(PATH), Err(locked)));
+        // Not over and over.
+        assert!(!loads_thumb(&app, ids[0]));
+        let reopened = app.windows.get_mut(&ids[1]).unwrap();
+        let _ = refresh_thumbs(reopened, &mut app.shared);
+        assert!(loads_thumb(&app, ids[1]));
+    }
+
+    #[test]
+    fn a_cancelled_decode_leaves_the_thumbnail_to_the_queue() {
+        let mut app = viewing_app(&["folder/other.png", PATH], 0);
+        cache_thumb(&mut app, "folder/other.png", 2, 2);
+        cache_thumb(&mut app, PATH, 2, 2);
+        cache_image(&mut app, PATH);
+        let (mut app, id) = into_app(app);
+        change(&mut app, id);
+        settle(&mut app, id);
+        // The decode brings it along.
+        assert!(!loads_thumb(&app, id));
+        let viewer = app.windows.get_mut(&id).unwrap().viewer_mut().unwrap();
+        viewer.cache.clear();
+        failed(&mut app, id, MediaError::Cancelled);
+        assert!(loads_thumb(&app, id));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn a_cancelled_thumbnail_of_an_unchanged_file_keeps_its_saved_copy() {
+        use crate::media::disk_thumbs::DiskThumbs;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.jpg");
+        let (mut app, whole) = jpeg_to_save(&path);
+        std::fs::write(&path, &whole).unwrap();
+        cache_thumb(&mut app, path.to_str().unwrap(), 2, 2);
+        cache_thumb(
+            &mut app,
+            dir.path().join("next.jpg").to_str().unwrap(),
+            2,
+            2,
+        );
+        let disk = DiskThumbs::at(dir.path().join("saved"));
+        app.shared.pipeline = crate::media::pipeline::Pipeline::new(Some(disk.clone()));
+        let urgency = ThumbUrgency::Background;
+        let pipeline = &app.shared.pipeline;
+        let load = pipeline.load_thumb(Source::Fs, path.clone(), urgency, 0, false, false);
+        load.await.unwrap();
+        let saved = || disk.load(dir.path(), path.file_name().unwrap()).is_some();
+        assert!(saved());
+        let message = MediaMessage::ThumbLoaded {
+            source: Source::Fs,
+            path: path.clone(),
+            urgency,
+            renews: false,
+            result: Err(MediaError::Cancelled),
+        };
+        let task = crate::app::update::media::update(&mut app.window, &mut app.shared, message);
+        run(&mut app, task).await;
+        assert!(saved());
     }
 
     #[test]

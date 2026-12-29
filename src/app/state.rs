@@ -589,6 +589,20 @@ impl Viewer {
         self.thumb_scan = None;
     }
 
+    /// These files changed, so nothing known about their thumbnails holds.
+    pub fn forget_thumbs(&mut self, paths: &HashSet<PathBuf>) {
+        self.failed_thumbs.retain(|path| !paths.contains(path));
+        self.prepared_thumbs.retain(|path| !paths.contains(path));
+        self.prepared_revision = None;
+        self.thumb_scan = None;
+    }
+
+    /// Look for missing thumbnails from the center again, as one behind the
+    /// walk's frontier needs loading.
+    pub fn restart_thumb_scan(&mut self) {
+        self.thumb_scan = None;
+    }
+
     /// Whether the background thumbnailer can't make one for `path`: it
     /// failed before, or it's a video in an archive, which has no real file
     /// for FFmpeg's first-frame grab.
@@ -597,8 +611,8 @@ impl Viewer {
             || (crate::video::is_video(path) && !matches!(self.source, Source::Fs))
     }
 
-    /// The nearest file without a thumbnail in memory, or `None` once the
-    /// range is done or the budget is full.
+    /// The nearest file without a current thumbnail in memory, or `None` once
+    /// the range is done or the budget is full.
     fn next_to_load(
         &self,
         thumbs: &mut ImageCache<Thumb>,
@@ -622,7 +636,17 @@ impl Viewer {
                     bytes += MAX_THUMB_BYTES;
                     continue;
                 }
-                if let Some(cost) = thumbs.cost(&thumb_key(&self.source, path)) {
+                let key = thumb_key(&self.source, path);
+                if let Some(cost) = thumbs.cost(&key) {
+                    if !thumbs.is_outdated(&key) {
+                        bytes += cost;
+                        continue;
+                    }
+                    if !self.in_flight.contains(path) {
+                        return Some(path.clone());
+                    }
+                    // The decode running for it brings the new one.
+                    step_settled = false;
                     bytes += cost;
                     continue;
                 }

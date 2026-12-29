@@ -165,7 +165,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let thumb = match win.viewer_mut() {
                 Some(viewer) => fire_thumb(
                     &shared.pipeline,
-                    &shared.thumbs,
+                    &mut shared.thumbs,
                     viewer,
                     target.path.clone(),
                     ThumbUrgency::Urgent,

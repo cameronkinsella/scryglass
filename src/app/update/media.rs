@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::i18n::fl;
 use crate::media::MediaError;
 use crate::media::animation::AnimatedImage;
+use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Source, ThumbUrgency, thumb_key};
 use crate::media::store::{AnimRam, ImageKey, RamImage, Tier};
 use crate::ui::image_surface::Keepalive;
@@ -89,6 +90,8 @@ pub enum Message {
         source: Source,
         path: PathBuf,
         urgency: ThumbUrgency,
+        /// It replaces one whose file changed.
+        renews: bool,
         result: Result<Thumb, MediaError>,
     },
     /// A thumbnail too far away to keep in memory is on disk, or failed.
@@ -148,18 +151,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let mut zoom = None;
             // Install the RAM source. The store answers with the upload job that
             // mints the texture at the tier this image is wanted.
-            let outcome = shared.store.on_decoded(key, *ram);
+            let outcome = shared.store.on_decoded(key.clone(), *ram);
+            let stale = shared.store.is_stale(&key);
             if let Some(viewer) = win.viewer_mut() {
                 viewer.in_flight.remove(&path);
-                // Release the thumb slot too: a cheap-only probe parked it for
-                // this decode to fill (fire_thumb), and nothing else clears it.
-                viewer.in_flight_thumbs.remove(&path);
-                if let Some(thumb) = thumb {
-                    let cost = thumb.byte_cost();
-                    shared
-                        .thumbs
-                        .insert(thumb_key(&viewer.source, &path), thumb, cost);
-                }
+                store_decoded_thumb(viewer, &mut shared.thumbs, &path, thumb, stale);
                 // Put it on screen now. The texture lands shortly via
                 // TextureReady, and the blur stands in until it does.
                 if viewer.has_resident_texture(&path) || viewer.anim_player.has_cached(&path) {
@@ -298,14 +294,8 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 return Task::none();
             };
             viewer.in_flight.remove(&path);
-            viewer.in_flight_thumbs.remove(&path);
+            store_decoded_thumb(viewer, &mut shared.thumbs, &path, thumb, stale);
             viewer.cache.remove(&path);
-            if let Some(thumb) = thumb {
-                let cost = thumb.byte_cost();
-                shared
-                    .thumbs
-                    .insert(thumb_key(&viewer.source, &path), thumb, cost);
-            }
             let dims = (anim.width, anim.height);
             let play = register_animation(
                 viewer,
@@ -351,6 +341,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             // it. A real failure or an animation: forget it.
             let cancelled = matches!(err, MediaError::Cancelled);
             let outcome = shared.store.on_decode_failed(&key, cancelled);
+            let gave_up = cancelled && outcome.jobs.is_empty();
             let retry_jobs = run_jobs(win.id, outcome.jobs, &pipeline, Lane::Current, viewport);
 
             let Some(viewer) = win.viewer_mut() else {
@@ -358,6 +349,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             };
             viewer.in_flight.remove(&path);
             viewer.in_flight_thumbs.remove(&path);
+            if gave_up && shared.thumbs.is_outdated(&thumb_key(&viewer.source, &path)) {
+                // The queue left the thumbnail to this decode.
+                return refresh_thumbs(win, shared);
+            }
             // A changed file that cannot be read yet is no error either: it is
             // tried again later, and any old version stays until then.
             let kept = viewer
@@ -428,6 +423,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             source,
             path,
             urgency,
+            renews,
             result,
         } => {
             let zoom_mode = shared.config.standard.display.zoom_mode;
@@ -435,13 +431,14 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let window_w = win.strip_width();
             let show_filmstrip = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
-            let Some(viewer) = win.viewer_mut() else {
+            // Another archive can hold the same entry names.
+            let viewer = win.viewer_mut().filter(|v| v.source.is_same(&source));
+            if renews && (viewer.is_none() || result.is_err()) {
+                shared.thumbs.mark_outdated(thumb_key(&source, &path));
+            }
+            let Some(viewer) = viewer else {
                 return Task::none();
             };
-            // Another archive can hold the same entry names.
-            if !viewer.source.is_same(&source) {
-                return Task::none();
-            }
 
             match result {
                 Ok(thumb) => {
@@ -468,6 +465,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 Err(MediaError::Cancelled) => {
                     if !viewer.in_flight.contains(&path) {
                         viewer.in_flight_thumbs.remove(&path);
+                    }
+                    if renews {
+                        // The walk took it for done while it was being renewed.
+                        viewer.restart_thumb_scan();
                     }
                 }
                 Err(_) => {
@@ -520,7 +521,13 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             if target == Some(&path) {
                 // The jump found this file's slot taken and still needs a blur.
                 let urgency = ThumbUrgency::Urgent;
-                tasks.push(fire_thumb(&pipeline, &shared.thumbs, viewer, path, urgency));
+                tasks.push(fire_thumb(
+                    &pipeline,
+                    &mut shared.thumbs,
+                    viewer,
+                    path,
+                    urgency,
+                ));
             }
             tasks.extend(fire_thumbnailer(
                 &pipeline,
@@ -687,6 +694,30 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::none()
         }
     }
+}
+
+/// Keep the thumbnail a decode of `path` brought along. It counts as outdated
+/// still if the file changed again meanwhile (`stale`), or if a thumbnail job
+/// that may have read an older version is yet to land.
+fn store_decoded_thumb(
+    viewer: &mut Viewer,
+    thumbs: &mut ImageCache<Thumb>,
+    path: &std::path::Path,
+    thumb: Option<Thumb>,
+    stale: bool,
+) {
+    // Release the thumb slot too: a cheap-only probe parked it for this decode
+    // to fill (fire_thumb), and nothing else clears it.
+    let loading = viewer.in_flight_thumbs.remove(path);
+    let Some(thumb) = thumb else {
+        return;
+    };
+    let key = thumb_key(&viewer.source, path);
+    if !stale && !loading {
+        thumbs.take_outdated(&key);
+    }
+    let cost = thumb.byte_cost();
+    thumbs.insert(key, thumb, cost);
 }
 
 /// Whether a finished exact production should schedule the paced retry: it
@@ -924,6 +955,7 @@ mod tests {
                 source: Source::Fs,
                 path: "a.png".into(),
                 urgency: ThumbUrgency::Urgent,
+                renews: false,
                 result: Ok(thumb(4, 4)),
             },
         );
@@ -1026,6 +1058,7 @@ mod tests {
                 source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
+                renews: false,
                 result: Err(crate::media::MediaError::Unsupported),
             },
         );
@@ -1104,6 +1137,7 @@ mod tests {
                 source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
+                renews: false,
                 result: Ok(crate::app::test_support::thumb(2, 2)),
             },
         );
@@ -1127,6 +1161,7 @@ mod tests {
                 source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
+                renews: false,
                 result: Err(crate::media::MediaError::Cancelled),
             },
         );
@@ -1152,6 +1187,7 @@ mod tests {
                 source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
+                renews: false,
                 result: Err(crate::media::MediaError::Cancelled),
             },
         );
@@ -1671,6 +1707,7 @@ mod tests {
             source: closed.clone(),
             path: path.clone(),
             urgency: ThumbUrgency::Background,
+            renews: false,
             result,
         };
         let prepared = |result| Message::ThumbPrepared {

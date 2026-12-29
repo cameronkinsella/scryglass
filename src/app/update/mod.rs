@@ -32,7 +32,7 @@ use crate::media::store::Tier;
 
 pub(crate) use copy_image::{CopyOrder, copy_image, write, write_text};
 pub(crate) use file_ops::{
-    allow_file_op, change_file, copy_bitmap, copy_rgba_bitmap, fire_delete, purge_disk_thumb,
+    allow_file_op, change_file, copy_bitmap, copy_rgba_bitmap, fire_delete, purge_disk_thumbs,
     rename_file, validate_rename,
 };
 pub(crate) use media_tasks::view_target;
@@ -375,6 +375,17 @@ fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
     let Message::Media(message) = message else {
         return Task::none();
     };
+    if let media::Message::ThumbLoaded {
+        source,
+        path,
+        renews: true,
+        ..
+    } = &message
+    {
+        let key = crate::media::pipeline::thumb_key(source, path);
+        app.shared.thumbs.mark_outdated(key);
+        return Task::none();
+    }
     // An animation the closed window decoded can have other windows waiting
     // on it (their still leases went inert when the store forgot the key), or
     // playing an older version. Register the frames through one of them instead
