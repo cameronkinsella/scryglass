@@ -77,8 +77,10 @@ pub(crate) fn fire_thumb(
             cheap_only,
         ))
     };
+    let source = viewer.source.clone();
     Task::perform(load, move |result| {
         Message::Media(MediaMessage::ThumbLoaded {
+            source: source.clone(),
             path: path.clone(),
             urgency,
             result: result.map(Thumb::from),
@@ -107,7 +109,8 @@ pub(crate) fn fire_archive_video_thumb(
     }
 
     viewer.in_flight_thumbs.insert(entry.clone());
-    let load = pipeline.load_video_thumb_from_file(file, viewer.source.clone(), entry.clone());
+    let source = viewer.source.clone();
+    let load = pipeline.load_video_thumb_from_file(file, source.clone(), entry.clone());
     Task::perform(
         async move {
             // Hold the temp file open until the first-frame decode finishes,
@@ -117,6 +120,7 @@ pub(crate) fn fire_archive_video_thumb(
         },
         move |result| {
             Message::Media(MediaMessage::ThumbLoaded {
+                source: source.clone(),
                 path: entry.clone(),
                 urgency: ThumbUrgency::Background,
                 result: result.map(Thumb::from),
@@ -129,9 +133,11 @@ pub(crate) fn fire_archive_video_thumb(
 fn prepare_thumb(pipeline: &Pipeline, viewer: &mut Viewer, path: PathBuf) -> Task<Message> {
     viewer.in_flight_thumbs.insert(path.clone());
     let generation = pipeline.thumb_generation();
-    let prepare = pipeline.prepare_thumb(viewer.source.clone(), path.clone(), generation);
+    let source = viewer.source.clone();
+    let prepare = pipeline.prepare_thumb(source.clone(), path.clone(), generation);
     Task::perform(prepare, move |result| {
         Message::Media(MediaMessage::ThumbPrepared {
+            source: source.clone(),
             path: path.clone(),
             result,
         })

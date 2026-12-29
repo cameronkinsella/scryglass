@@ -45,6 +45,15 @@ pub enum Source {
 }
 
 impl Source {
+    /// Whether `other` is the same opened archive, or both are plain files.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Source::Fs, Source::Fs) => true,
+            (Source::Archive(a), Source::Archive(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
     /// Read a whole file/entry.
     async fn read_all(&self, path: &PathBuf) -> Result<Vec<u8>, MediaError> {
         match self {

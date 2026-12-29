@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::i18n::fl;
 use crate::media::MediaError;
 use crate::media::animation::AnimatedImage;
-use crate::media::pipeline::{ThumbUrgency, thumb_key};
+use crate::media::pipeline::{Source, ThumbUrgency, thumb_key};
 use crate::media::store::{AnimRam, ImageKey, RamImage, Tier};
 use crate::ui::image_surface::Keepalive;
 
@@ -86,12 +86,14 @@ pub enum Message {
         thumb: Option<Thumb>,
     },
     ThumbLoaded {
+        source: Source,
         path: PathBuf,
         urgency: ThumbUrgency,
         result: Result<Thumb, MediaError>,
     },
     /// A thumbnail too far away to keep in memory is on disk, or failed.
     ThumbPrepared {
+        source: Source,
         path: PathBuf,
         result: Result<(), MediaError>,
     },
@@ -388,6 +390,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::ThumbLoaded {
+            source,
             path,
             urgency,
             result,
@@ -400,6 +403,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
+            // Another archive can hold the same entry names.
+            if !viewer.source.is_same(&source) {
+                return Task::none();
+            }
 
             match result {
                 Ok(thumb) => {
@@ -448,13 +455,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::batch(tasks)
         }
 
-        Message::ThumbPrepared { path, result } => {
+        Message::ThumbPrepared {
+            source,
+            path,
+            result,
+        } => {
             let window_w = win.strip_width();
             let show_filmstrip = shared.config.standard.chrome.filmstrip;
             let pipeline = shared.pipeline.clone();
             let Some(viewer) = win.viewer_mut() else {
                 return Task::none();
             };
+            // Another archive can hold the same entry names.
+            if !viewer.source.is_same(&source) {
+                return Task::none();
+            }
             viewer.in_flight_thumbs.remove(&path);
             match result {
                 Ok(()) => {
@@ -846,6 +861,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbLoaded {
+                source: Source::Fs,
                 path: "a.png".into(),
                 urgency: ThumbUrgency::Urgent,
                 result: Ok(thumb(4, 4)),
@@ -947,6 +963,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbLoaded {
+                source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
                 result: Err(crate::media::MediaError::Unsupported),
@@ -980,6 +997,7 @@ mod tests {
                 &mut app.window,
                 &mut app.shared,
                 Message::ThumbPrepared {
+                    source: Source::Fs,
                     path: path.clone(),
                     result,
                 },
@@ -1004,6 +1022,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbPrepared {
+                source: Source::Fs,
                 path: path.clone(),
                 result: Ok(()),
             },
@@ -1022,6 +1041,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbLoaded {
+                source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
                 result: Ok(crate::app::test_support::thumb(2, 2)),
@@ -1044,6 +1064,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbLoaded {
+                source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
                 result: Err(crate::media::MediaError::Cancelled),
@@ -1068,6 +1089,7 @@ mod tests {
             &mut app.window,
             &mut app.shared,
             Message::ThumbLoaded {
+                source: Source::Fs,
                 path: "b.png".into(),
                 urgency: ThumbUrgency::Background,
                 result: Err(crate::media::MediaError::Cancelled),
@@ -1569,6 +1591,58 @@ mod tests {
         let v = app.viewer().unwrap();
         assert!(!v.in_flight.contains(Path::new("b.png")));
         assert!(!v.in_flight_thumbs.contains(Path::new("b.png")));
+    }
+
+    #[test]
+    fn a_thumb_from_a_closed_archive_is_dropped() {
+        // Two archives with the same entry names. Nothing here decodes them.
+        let dir = tempfile::TempDir::new().unwrap();
+        let open = |name: &str| {
+            let path = dir.path().join(name);
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            for entry in ["a.png", "b.png"] {
+                writer
+                    .start_file(entry, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+            }
+            writer.finish().unwrap();
+            Source::Archive(
+                crate::media::archive::ArchiveIndex::open(&path)
+                    .unwrap()
+                    .into(),
+            )
+        };
+        let (closed, current) = (open("one.zip"), open("two.zip"));
+        let path = PathBuf::from("b.png");
+        let loaded = |result| Message::ThumbLoaded {
+            source: closed.clone(),
+            path: path.clone(),
+            urgency: ThumbUrgency::Background,
+            result,
+        };
+        let prepared = |result| Message::ThumbPrepared {
+            source: closed.clone(),
+            path: path.clone(),
+            result,
+        };
+        let failure = || crate::media::MediaError::Unsupported;
+        for message in [
+            loaded(Ok(crate::app::test_support::thumb(2, 2))),
+            loaded(Err(failure())),
+            prepared(Ok(())),
+            prepared(Err(failure())),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            let v = app.viewer_mut().unwrap();
+            v.source = current.clone();
+            v.in_flight_thumbs.insert(path.clone());
+            let _ = update(&mut app.window, &mut app.shared, message);
+            let v = app.viewer().unwrap();
+            assert!(v.in_flight_thumbs.contains(&path), "its own job still runs");
+            assert!(!app.shared.thumbs.contains(&thumb_key(&current, &path)));
+            assert!(v.prepared_thumbs.is_empty());
+            assert!(v.failed_thumbs.is_empty());
+        }
     }
 
     #[test]
