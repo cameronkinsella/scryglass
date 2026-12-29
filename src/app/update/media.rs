@@ -730,7 +730,10 @@ pub(crate) fn replace_files_keeping_pending(viewer: &mut Viewer, files: Vec<Path
         .pending_nav
         .and_then(|i| viewer.nav.files().get(i).cloned());
     viewer.nav.replace_files(files);
-    viewer.pending_nav = pending.and_then(|p| viewer.nav.files().iter().position(|f| *f == p));
+    match pending.and_then(|p| viewer.nav.files().iter().position(|f| *f == p)) {
+        Some(index) => viewer.pending_nav = Some(index),
+        None => viewer.abandon_pending_nav(),
+    }
 }
 
 /// Whether `ram` draws as a single texture. A larger still is tiled, and tiles

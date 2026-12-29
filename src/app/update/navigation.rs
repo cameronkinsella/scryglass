@@ -583,7 +583,7 @@ pub(crate) fn navigate(win: &mut Window, shared: &mut Shared, target: NavTarget)
         NavTarget::Index(index) => {
             let index = index % len;
             if index == cursor {
-                viewer.pending_nav = None;
+                viewer.abandon_pending_nav();
                 return Task::none();
             }
             index
@@ -713,7 +713,7 @@ pub(crate) fn resolve_pending_nav(win: &mut Window, shared: &mut Shared) -> Task
     else {
         // The folder shrank while the move was pending (a file deleted outside
         // the app). The target is gone, so the move is abandoned.
-        viewer.pending_nav = None;
+        viewer.abandon_pending_nav();
         return Task::none();
     };
     if viewer.displayable(&shared.thumbs, &target_path) {

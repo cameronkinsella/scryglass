@@ -390,6 +390,18 @@ impl Viewer {
         }
     }
 
+    /// Give up the pending move. The spinner stays only if the image being
+    /// viewed is loading too.
+    pub fn abandon_pending_nav(&mut self) {
+        let loading = matches!(
+            self.displayed,
+            DisplayedImage::None | DisplayedImage::Placeholder(_)
+        );
+        if self.pending_nav.take().is_some() && !loading {
+            self.pending_since = None;
+        }
+    }
+
     /// `thumb` turned the way the view is, for the blur behind content with no
     /// texture.
     pub fn blur_thumb(&self, thumb: &Thumb) -> Thumb {

@@ -417,11 +417,13 @@ mod tests {
 
     use super::*;
     use crate::app::MediaMessage;
+    use crate::app::state::DisplayedImage;
     #[cfg(all(windows, feature = "video"))]
     use crate::app::test_support::ThumbnailRead;
     use crate::app::test_support::{
         TestApp, archive_source, empty_app, finish, open_menu_on, viewing_app, write_png,
     };
+    use crate::app::update::{NavTarget, navigate};
     use crate::media::store::Tier;
 
     fn target(path: &str) -> Target {
@@ -791,6 +793,43 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, done);
         let loading = &app.viewer().unwrap().in_flight_thumbs;
         assert!(loading.contains(Path::new("c.png")));
+    }
+
+    #[tokio::test]
+    async fn deleting_the_image_being_opened_stops_the_spinner() {
+        for (displayed, still_loading) in [
+            (
+                DisplayedImage::Full {
+                    original_size: (2, 2),
+                },
+                false,
+            ),
+            (DisplayedImage::None, true),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            app.viewer_mut().unwrap().displayed = displayed;
+            let _ = navigate(&mut app.window, &mut app.shared, NavTarget::Index(1));
+            assert_eq!(app.viewer().unwrap().pending_nav, Some(1));
+
+            let done = Message::DeleteFinished("b.png".into(), Ok(()), None);
+            let _ = update(&mut app.window, &mut app.shared, done);
+            let viewer = app.viewer().unwrap();
+            assert_eq!(viewer.pending_nav, None);
+            assert_eq!(viewer.pending_since.is_some(), still_loading);
+        }
+    }
+
+    #[test]
+    fn returning_to_the_current_image_stops_the_spinner() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.viewer_mut().unwrap().displayed = DisplayedImage::Full {
+            original_size: (2, 2),
+        };
+        for index in [1, 0] {
+            let _ = navigate(&mut app.window, &mut app.shared, NavTarget::Index(index));
+        }
+        let viewer = app.viewer().unwrap();
+        assert!(viewer.pending_nav.is_none() && viewer.pending_since.is_none());
     }
 
     #[test]
