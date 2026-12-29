@@ -367,8 +367,7 @@ pub(crate) fn open_viewer(
     // Prefetch after thumbnailing (see complete_navigation).
     tasks.extend(fire_prefetch(
         window_id,
-        &mut shared.store,
-        &pipeline,
+        shared,
         &mut viewer,
         depth,
         view,
@@ -918,8 +917,7 @@ pub(crate) fn complete_navigation(
     ));
     tasks.extend(fire_prefetch(
         window_id,
-        &mut shared.store,
-        &pipeline,
+        shared,
         viewer,
         depth,
         viewport,

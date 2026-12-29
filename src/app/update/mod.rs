@@ -791,6 +791,22 @@ mod tests {
     }
 
     #[test]
+    fn an_animation_another_window_plays_is_prefetched_without_a_decode() {
+        let gif = std::path::Path::new("b.gif");
+        let (mut app, playing) = into_app(viewing_app(&["b.gif"], 0));
+        lease_pending(&mut app, playing, "b.gif");
+        let _ = route(&mut app, Envelope::Win(playing, anim_decoded("b.gif")));
+
+        let mut other = viewing_app(&["a.png", "b.gif"], 0).window;
+        let (id, view) = (other.id, other.viewport_size);
+        let viewer = other.viewer_mut().unwrap();
+        let vram = Default::default();
+        let _ = fire_prefetch(id, &mut app.shared, viewer, 1, view, vram);
+        assert!(viewer.anim_player.has_cached(gif));
+        assert!(!viewer.in_flight.contains(gif));
+    }
+
+    #[test]
     fn a_shared_upload_promotes_every_waiting_window() {
         use crate::media::pipeline::Source;
         use crate::media::store::{ImageKey, RamImage, Tier};

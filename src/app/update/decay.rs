@@ -402,8 +402,7 @@ fn restore_display(
     if focused {
         tasks.extend(fire_prefetch(
             window,
-            &mut shared.store,
-            &pipeline,
+            shared,
             viewer,
             depth,
             view,
