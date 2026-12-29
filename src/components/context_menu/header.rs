@@ -4,11 +4,13 @@
 use std::io::Read;
 use std::path::PathBuf;
 
+use iced::widget::text::Wrapping;
 use iced::widget::{column, container};
-use iced::{Element, Length};
+use iced::{Element, Length, Theme};
 
 use crate::app::target::Target;
 use crate::media::thumbs::{PREFIX_LEN, dimensions_from_prefix};
+use crate::ui::cut_name::CutName;
 use crate::ui::{self, text, theme};
 
 pub const HEIGHT: f32 = 44.0;
@@ -54,13 +56,18 @@ pub async fn read(path: PathBuf) -> Details {
 }
 
 /// The header for `file` in a menu `width` wide.
-pub fn header<'a, M: 'a>(file: &Target, details: &Details, width: f32) -> Element<'a, M> {
-    let name = ui::shorten_middle(&file.name(), NAME_SIZE, width - 2.0 * PADDING);
-    let line = |content: String| text(content).wrapping(iced::widget::text::Wrapping::None);
+pub fn header<'a, M: 'a>(
+    file: &Target,
+    details: &Details,
+    width: f32,
+    theme: &Theme,
+) -> Element<'a, M> {
+    let name = CutName::new(file.name(), NAME_SIZE, width - 2.0 * PADDING);
     container(
         column![
-            line(name).size(NAME_SIZE),
-            line(details.label())
+            name.view(theme, Length::Shrink),
+            text(details.label())
+                .wrapping(Wrapping::None)
                 .size(DETAILS_SIZE)
                 .style(theme::secondary_text),
         ]
@@ -76,14 +83,16 @@ pub fn header<'a, M: 'a>(file: &Target, details: &Details, width: f32) -> Elemen
 
 #[cfg(test)]
 mod tests {
+    use iced::time::Instant;
     use iced_test::simulator;
 
     use super::*;
+    use crate::app::test_support::draw_at;
     use crate::media::pipeline::Source;
 
     fn show(name: &str, details: Details) -> iced_test::Simulator<'static, ()> {
         let file = Target::thumbnail(Source::Fs, name.into());
-        simulator(header(&file, &details, 220.0))
+        simulator(header(&file, &details, 220.0, &theme::dark()))
     }
 
     #[test]
@@ -137,14 +146,15 @@ mod tests {
 
     #[test]
     fn a_long_name_keeps_its_ends() {
-        let name = format!("IMG_{}_0042.jpeg", "holiday".repeat(12));
-        let mut ui = show(&name, Details::default());
-        assert!(ui.find(name.as_str()).is_err());
-        let short = ui::shorten_middle(&name, NAME_SIZE, 220.0 - 2.0 * PADDING);
-        assert!(
-            short.starts_with("IMG_") && short.ends_with("42.jpeg"),
-            "{short}"
-        );
-        assert!(ui.find(short.as_str()).is_ok());
+        let drawn = |start: &str, middle: &str, end: &str| {
+            let name = format!("{start}{}{middle}{}{end}", "x".repeat(80), "x".repeat(80));
+            let file = Target::thumbnail(Source::Fs, name.into());
+            let header = header::<()>(&file, &Details::default(), 220.0, &theme::dark());
+            draw_at(header, Instant::now()).1
+        };
+        let name = drawn("a", "b", "c.png");
+        assert!(name == drawn("a", "-", "c.png"));
+        assert!(name != drawn("-", "b", "c.png"));
+        assert!(name != drawn("a", "b", "-.png"));
     }
 }

@@ -1,14 +1,11 @@
-use std::time::Duration;
-
-use iced::widget::{button, center, stack, tooltip};
+use iced::widget::tooltip::Position;
+use iced::widget::{button, center, stack};
 use iced::{Element, Length, padding};
 
 use super::{Message, is_enabled, is_open};
 use crate::app::{Message as AppMessage, Shared, Window};
 use crate::i18n::fl;
-use crate::ui::{icons, text, theme};
-
-const TIP_DELAY: Duration = Duration::from_millis(500);
+use crate::ui::{icons, theme, with_tip};
 
 /// The footer's star, filled for a favorite. `None` when favorites are off.
 pub(crate) fn footer_star<'a>(win: &Window, shared: &Shared) -> Option<Element<'a, AppMessage>> {
@@ -31,7 +28,7 @@ pub(crate) fn footer_star<'a>(win: &Window, shared: &Shared) -> Option<Element<'
         .on_press_maybe(is_fs.then_some(AppMessage::Favorites(Message::ToggleFile(target))))
         .padding([2, 6])
         .style(theme::menu_item);
-    Some(with_tip(star, hint, tooltip::Position::Top))
+    Some(with_tip(star, hint, Position::Top))
 }
 
 /// The toolbar button that opens the list. `None` when it is turned off.
@@ -58,22 +55,5 @@ pub(crate) fn toolbar_button<'a>(win: &Window, shared: &Shared) -> Option<Elemen
         } else {
             theme::menu_tab
         });
-    Some(with_tip(
-        button,
-        fl!("favorites-tip"),
-        tooltip::Position::Bottom,
-    ))
-}
-
-fn with_tip<'a>(
-    content: impl Into<Element<'a, AppMessage>>,
-    hint: String,
-    position: tooltip::Position,
-) -> Element<'a, AppMessage> {
-    tooltip(content, text(hint).size(13), position)
-        .delay(TIP_DELAY)
-        .gap(4)
-        .padding(6)
-        .style(theme::panel)
-        .into()
+    Some(with_tip(button, fl!("favorites-tip"), Position::Bottom))
 }

@@ -1,7 +1,6 @@
 //! Shared visual primitives and formatting helpers.
 
 pub mod checkerboard;
-#[cfg(feature = "folder-panel")]
 pub mod cut_name;
 pub mod geometry;
 pub mod icons;
@@ -104,7 +103,7 @@ pub fn text_button<'a, M: 'a>(
 }
 
 /// `content` with a tooltip that shows once the pointer rests on it.
-#[cfg(feature = "folder-panel")]
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
 pub fn with_tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     tip: String,
@@ -144,23 +143,6 @@ pub fn text_width(content: &str, size: f32) -> f32 {
     });
     // Rounded up, or a label laid out at exactly this width can still wrap.
     paragraph.min_width().ceil() + 1.0
-}
-
-/// `content` with its middle cut to "…" where it is wider than `width`. A file
-/// name keeps its extension that way.
-pub fn shorten_middle(content: &str, size: f32, width: f32) -> String {
-    if text_width(content, size) <= width {
-        return content.to_string();
-    }
-    let chars: Vec<char> = content.chars().collect();
-    let shortened = |kept: usize| -> String {
-        let (start, end) = (kept.div_ceil(2), chars.len() - kept / 2);
-        let start = chars[..start].iter();
-        start.chain(&['…']).chain(&chars[end..]).collect()
-    };
-    let lengths: Vec<usize> = (1..chars.len()).collect();
-    let fitting = lengths.partition_point(|&kept| text_width(&shortened(kept), size) <= width);
-    shortened(fitting)
 }
 
 /// The width that shows every label on one line, and never less than `min`.
@@ -246,7 +228,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "folder-panel")]
+    #[cfg(any(feature = "favorites", feature = "folder-panel"))]
     #[test]
     fn a_long_tooltip_wraps_and_stays_in_the_window() {
         use crate::app::test_support::tip_at;
@@ -266,18 +248,6 @@ mod tests {
                 assert!(tip.x + tip.width <= width - 6.0, "{width}: {tip:?}");
             }
         }
-    }
-
-    #[test]
-    fn a_long_text_loses_its_middle() {
-        assert_eq!(shorten_middle("a.png", 13.0, 200.0), "a.png");
-        let long = format!("start{}end.png", "x".repeat(200));
-        let short = shorten_middle(&long, 13.0, 200.0);
-        assert!(text_width(&short, 13.0) <= 200.0);
-        assert!(short.starts_with("start") && short.ends_with("end.png"));
-        // As much as fits is kept.
-        assert!(text_width(&short, 13.0) > 180.0);
-        assert_eq!(shorten_middle(&long, 13.0, 0.0), "…");
     }
 
     #[test]

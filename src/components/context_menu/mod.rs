@@ -81,6 +81,7 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
         in_favorites,
         &file.target,
         details,
+        &shared.theme(),
     )
 }
 

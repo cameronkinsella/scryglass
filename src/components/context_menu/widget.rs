@@ -6,7 +6,7 @@
 //! On a thumbnail it starts with a header naming the file.
 
 use iced::widget::{button, column, container, opaque, row, rule, toggler};
-use iced::{Element, Length, Padding, Point, Size};
+use iced::{Element, Length, Padding, Point, Size, Theme};
 
 use super::Action;
 use super::header::{self, Details};
@@ -100,6 +100,7 @@ pub fn context_menu<'a>(
     in_favorites: bool,
     target: &Target,
     details: Option<Details>,
+    theme: &Theme,
 ) -> Element<'a, Message> {
     use crate::ui::icons;
 
@@ -138,7 +139,7 @@ pub fn context_menu<'a>(
     let mut entries = column![].width(width);
     if let Some(details) = details {
         entries = entries
-            .push(header::header(target, &details, width))
+            .push(header::header(target, &details, width, theme))
             .push(rule::horizontal(1));
     }
     entries = entries.extend([
@@ -297,7 +298,13 @@ mod tests {
         let target = Target::thumbnail(crate::media::pipeline::Source::Fs, "b.png".into());
         let pos = Point::new(0.0, 0.0);
         iced_test::simulator(context_menu(
-            pos, true, can_modify, favorites, &target, details,
+            pos,
+            true,
+            can_modify,
+            favorites,
+            &target,
+            details,
+            &theme::dark(),
         ))
     }
 

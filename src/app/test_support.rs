@@ -439,7 +439,7 @@ pub fn draw_at<Message>(
 
 /// Where the text of a tooltip is with the pointer at this point of a window of
 /// this `size`, or `None` if nothing there has a tooltip.
-#[cfg(feature = "folder-panel")]
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
 pub fn tip_at<Message>(
     mut element: iced::Element<'_, Message>,
     size: Size,

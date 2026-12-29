@@ -65,23 +65,6 @@ impl CutName {
         }
     }
 
-    /// The whole name.
-    pub fn full(&self) -> &str {
-        &self.name
-    }
-
-    pub fn is_cut(&self) -> bool {
-        self.cut.is_some()
-    }
-
-    /// How wide it is drawn.
-    pub fn width(&self) -> f32 {
-        match &self.cut {
-            Some(cut) => cut_width(&self.name, cut, self.size),
-            None => text_width(&self.name, self.size),
-        }
-    }
-
     pub fn view<'a, M: 'a>(&self, theme: &Theme, width: impl Into<Length>) -> Element<'a, M> {
         match &self.cut {
             Some(cut) => Rich::<(), M>::with_spans(self.spans(cut, theme))
@@ -121,6 +104,27 @@ impl CutName {
             .chain(fading_in)
             .chain([plain(&end[after[after.len() - 1]..])])
             .collect()
+    }
+}
+
+/// For what goes by whether or how much a name was cut.
+#[cfg(any(test, feature = "folder-panel"))]
+impl CutName {
+    /// The whole name.
+    pub fn full(&self) -> &str {
+        &self.name
+    }
+
+    pub fn is_cut(&self) -> bool {
+        self.cut.is_some()
+    }
+
+    /// How wide it is drawn.
+    pub fn width(&self) -> f32 {
+        match &self.cut {
+            Some(cut) => cut_width(&self.name, cut, self.size),
+            None => text_width(&self.name, self.size),
+        }
     }
 }
 
