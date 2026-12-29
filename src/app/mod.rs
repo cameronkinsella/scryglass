@@ -213,6 +213,9 @@ pub struct Window {
     /// Whether an open video should resume when the window un-minimizes, set
     /// when it was playing at minimize time. A manual pause is not resumed.
     pub(crate) video_resumes_on_restore: bool,
+    /// Whether the window opened behind another, so a video it opens with waits
+    /// for the user to play it.
+    pub(crate) video_waits: bool,
     /// Whether the shortcut help overlay is open.
     pub(crate) help_open: bool,
     /// A blocking dialog over the viewer, if one is open. Keyboard-driven

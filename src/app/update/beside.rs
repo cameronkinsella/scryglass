@@ -37,6 +37,7 @@ pub(super) fn open(app: &mut App, from: window::Id, target: Target) -> Task<Enve
             win.explorer_source = explorer_source;
         }
         win.opening_since = Some(opening_since);
+        win.video_waits = true;
     });
     let opened = opened.map(move |id| Envelope::OpenedBeside { id, from });
     match target.source {
@@ -186,6 +187,36 @@ mod tests {
         let win = &app.windows[&id];
         assert_eq!(win.window_size, SIZE);
         assert!(area.is_none_or(|area| area.contains(win.restored_pos)));
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn a_video_waits_only_in_a_window_opened_behind() {
+        use crate::app::update::{complete_navigation, open_viewer};
+        use crate::nav::Nav;
+
+        let show = |app: &mut App, id| {
+            let files = vec!["a.mp4".into(), "b.mp4".into()];
+            let nav = Nav::new(files, std::path::Path::new("a.mp4")).unwrap();
+            let (win, shared) = (app.windows.get_mut(&id).unwrap(), &mut app.shared);
+            let _ = open_viewer(win, shared, nav, Source::Fs, false, None, None);
+        };
+        let plays = |app: &App, id| {
+            let viewer = app.windows[&id].viewer().unwrap();
+            viewer.video.session.as_ref().unwrap().playing
+        };
+        let (mut app, from) = into_app(viewing_app(&["a.mp4", "b.mp4"], 0));
+        show(&mut app, from);
+        assert!(plays(&app, from));
+
+        let target = Target::thumbnail(Source::Fs, "a.mp4".into());
+        let id = open_beside(&mut app, from, target);
+        show(&mut app, id);
+        assert!(!plays(&app, id));
+        // Only the video it was opened for waits.
+        let win = app.windows.get_mut(&id).unwrap();
+        let _ = complete_navigation(win, &mut app.shared, 1, true);
+        assert!(plays(&app, id));
     }
 
     #[test]

@@ -153,6 +153,8 @@ pub struct VideoState {
     pub seek_drag: Option<f64>,
     /// Archive video entry currently extracting to a temp file.
     pub extracting: Option<PathBuf>,
+    /// The next session opens paused.
+    pub starts_paused: bool,
     /// Controls stay visible until this deadline, refreshed by mouse movement.
     pub controls_until: Option<Instant>,
     /// Control-bar fade level, eased toward 0 or 1 each tick.
@@ -171,6 +173,7 @@ impl VideoState {
         self.frame = None;
         self.seek_drag = None;
         self.extracting = None;
+        self.starts_paused = false;
     }
 }
 

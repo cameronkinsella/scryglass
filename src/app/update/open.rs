@@ -73,6 +73,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             {
                 win.explorer_source = crate::platform::explorer_sort::foreground_window();
             }
+            win.video_waits = false;
             let opening_since = Instant::now();
             win.opening_since = Some(opening_since);
             open_path(
@@ -507,6 +508,15 @@ mod tests {
             Some(std::path::Path::new("b.png"))
         );
         assert!(!matches!(v.displayed, DisplayedImage::Full { .. }));
+    }
+
+    #[test]
+    fn a_video_the_user_opens_does_not_wait() {
+        let mut app = empty_app();
+        app.window.video_waits = true;
+        let dropped = Message::FileDropped("a.mp4".into());
+        let _ = update(&mut app.window, &mut app.shared, dropped);
+        assert!(!app.window.video_waits);
     }
 
     #[test]

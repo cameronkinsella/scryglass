@@ -35,14 +35,18 @@ pub(crate) fn start_video(
     viewer.video.controls_until = Some(Instant::now() + VIDEO_CONTROLS_TIMEOUT);
     match &viewer.source {
         Source::Fs => {
-            viewer.video.session = Some(crate::video::VideoSession::open(
+            let mut session = crate::video::VideoSession::open(
                 current,
                 std::time::Duration::ZERO,
                 volume,
                 muted,
                 loop_video,
                 hardware,
-            ));
+            );
+            if std::mem::take(&mut viewer.video.starts_paused) {
+                session.pause();
+            }
+            viewer.video.session = Some(session);
             Task::none()
         }
         Source::Archive(index) => {
@@ -246,8 +250,9 @@ pub(crate) fn extracted(
             // Extraction can outlast a minimize. The minimize pause ran while
             // no session existed, so apply it to the fresh session here, the
             // way the `Minimized` handler would have.
-            let pause_now = minimized && pause_minimized;
-            if pause_now {
+            let starts_paused = std::mem::take(&mut viewer.video.starts_paused);
+            let pause_now = minimized && pause_minimized && !starts_paused;
+            if pause_now || starts_paused {
                 session.pause();
             }
             viewer.video.session = Some(session);
@@ -599,6 +604,23 @@ mod tests {
         assert!(v.pending_since.is_none());
         assert!(matches!(v.displayed, DisplayedImage::Error(_)));
         assert!(v.failed_loads.contains_key(missing.as_path()));
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn an_extracted_video_that_starts_paused_stays_paused_after_a_minimize() {
+        for (starts_paused, minimized) in [(true, false), (true, true), (false, false)] {
+            let mut app = viewing_app(&["clip.mp4"], 0);
+            app.window.minimized = minimized;
+            app.shared.config.advanced.resource.minimized.video.pause = true;
+            app.viewer_mut().unwrap().video.starts_paused = starts_paused;
+            let missing = tempfile::tempdir().unwrap().path().join("clip.mp4");
+            let (win, shared) = (&mut app.window, &mut app.shared);
+            let _ = extracted(win, shared, "clip.mp4".into(), Ok(missing));
+            let session = app.viewer().unwrap().video.session.as_ref().unwrap();
+            assert_eq!(session.playing, !starts_paused);
+            assert!(!app.window.video_resumes_on_restore);
+        }
     }
 
     #[test]

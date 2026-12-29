@@ -278,6 +278,7 @@ pub(crate) fn open_viewer(
     let mut viewer = Viewer::new(nav, source, AnimPlayer::new());
     viewer.explorer_sort_active = initial_sort.unwrap_or(false);
     viewer.folder_watch = watch;
+    viewer.video.starts_paused = std::mem::take(&mut win.video_waits);
     let current = viewer.nav.current().to_path_buf();
     let mut tasks = vec![probe_size(&mut viewer, current.clone())];
 

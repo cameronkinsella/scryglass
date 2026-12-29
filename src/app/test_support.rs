@@ -79,6 +79,7 @@ pub(crate) fn empty_app() -> TestApp {
             decay_generation: 0,
             minimized: false,
             video_resumes_on_restore: false,
+            video_waits: false,
             help_open: false,
             modal: None,
             opening_since: None,
