@@ -1,9 +1,9 @@
 use std::time::Duration;
 
-use iced::Element;
-use iced::widget::{button, tooltip};
+use iced::widget::{button, center, stack, tooltip};
+use iced::{Element, Length, padding};
 
-use super::{Message, is_enabled};
+use super::{Message, is_enabled, is_open};
 use crate::app::{Message as AppMessage, Shared, Window};
 use crate::i18n::fl;
 use crate::ui::{icons, text, theme};
@@ -32,6 +32,37 @@ pub(crate) fn footer_star<'a>(win: &Window, shared: &Shared) -> Option<Element<'
         .padding([2, 6])
         .style(theme::menu_item);
     Some(with_tip(star, hint, tooltip::Position::Top))
+}
+
+/// The toolbar button that opens the list. `None` when it is turned off.
+pub(crate) fn toolbar_button<'a>(win: &Window, shared: &Shared) -> Option<Element<'a, AppMessage>> {
+    if !is_enabled(shared) || !shared.config.standard.chrome.favorites_button {
+        return None;
+    }
+    // The star in the font's own bookmark is too small to recognize. This one is
+    // in the toolbar's color, so it looks cut out.
+    let star = icons::star_fill()
+        .size(8)
+        .color(theme::tokens(&shared.theme()).bg_surface);
+    let icon = stack![
+        center(icons::bookmark_fill().size(16)),
+        center(star).padding(padding::bottom(3)),
+    ];
+    let button = button(icon)
+        .on_press(AppMessage::Favorites(Message::ToggleList))
+        .padding(0)
+        .width(30)
+        .height(Length::Fill)
+        .style(if is_open(win) {
+            theme::menu_tab_active
+        } else {
+            theme::menu_tab
+        });
+    Some(with_tip(
+        button,
+        fl!("favorites-tip"),
+        tooltip::Position::Bottom,
+    ))
 }
 
 fn with_tip<'a>(

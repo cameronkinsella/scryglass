@@ -93,6 +93,7 @@ unrelated automatic refreshes. Manually changing the sort rereads all metadata.
 | `slider` | bool | `true` | Position slider. |
 | `footer` | bool | `true` | Footer status bar. |
 | `info` | bool | `false` | EXIF info panel. |
+| `favorites_button` | bool | `false` | Toolbar button that opens the favorites, while they are on. `Shift+S` works either way. |
 
 ## Advanced settings (`[advanced]`)
 

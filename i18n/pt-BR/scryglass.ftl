@@ -29,9 +29,12 @@ sort-explorer = Ordem do Explorador de Arquivos
 layout-filmstrip = Tira de miniaturas
 layout-slider = Controle deslizante
 layout-footer = Barra de status
+layout-favorites-button = Botão de favoritos
 layout-info-panel = Painel de informações
 layout-checkerboard = Fundo quadriculado
 layout-light-theme = Tema claro
+
+favorites-tip = Favoritos (Shift+S)
 
 ## Right-click menu
 

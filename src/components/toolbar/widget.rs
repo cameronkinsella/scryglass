@@ -1,7 +1,7 @@
 //! Toolbar: "File", "Zoom", and "Layout" dropdown menus, styled to look
 //! like a native menu bar.
 
-use iced::widget::{button, column, container, mouse_area, row, rule, toggler};
+use iced::widget::{button, column, container, mouse_area, row, rule, space, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
 use crate::app::{
@@ -19,6 +19,8 @@ pub struct LayoutVisibility {
     pub show_footer: bool,
     pub show_info: bool,
     pub show_checkerboard: bool,
+    /// `None` leaves its toggle out.
+    pub show_favorites_button: Option<bool>,
 }
 
 /// Shared sort preferences and this folder's detected Explorer state.
@@ -91,7 +93,10 @@ impl OpenMenu {
 }
 
 /// Render just the menu bar row (always visible at the top).
-pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
+pub fn menu_bar<'a>(
+    open_menu: Option<OpenMenu>,
+    favorites_button: Option<Element<'a, Message>>,
+) -> Element<'a, Message> {
     let tab = |menu: OpenMenu| {
         let label = text(menu.label()).size(LABEL_SIZE);
         button(container(label).center_y(Length::Fill))
@@ -109,6 +114,8 @@ pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
     };
 
     let bar = row(OpenMenu::ALL.into_iter().map(tab))
+        .push(space::horizontal())
+        .push(favorites_button)
         .padding([2.0, BAR_PADDING])
         // What is placed below the toolbar counts on this height.
         .height(TOOLBAR_HEIGHT);
@@ -117,6 +124,51 @@ pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
         .width(Length::Fill)
         .style(theme::surface)
         .into()
+}
+
+/// The entries of the Layout menu: label, whether it is on, and what pressing it
+/// sends.
+fn layout_toggles(
+    layout_vis: &LayoutVisibility,
+    light_theme: bool,
+) -> Vec<(String, bool, Message)> {
+    let mut toggles = vec![
+        (
+            fl!("layout-filmstrip"),
+            layout_vis.show_filmstrip,
+            Message::Toolbar(ToolbarMessage::ToggleFilmstrip),
+        ),
+        (
+            fl!("layout-slider"),
+            layout_vis.show_slider,
+            Message::Toolbar(ToolbarMessage::ToggleSlider),
+        ),
+        (
+            fl!("layout-footer"),
+            layout_vis.show_footer,
+            Message::Toolbar(ToolbarMessage::ToggleFooter),
+        ),
+        (
+            fl!("layout-info-panel"),
+            layout_vis.show_info,
+            Message::Viewer(ViewerMessage::ToggleInfo),
+        ),
+        (
+            fl!("layout-checkerboard"),
+            layout_vis.show_checkerboard,
+            Message::Viewer(ViewerMessage::ToggleCheckerboard),
+        ),
+        (
+            fl!("layout-light-theme"),
+            light_theme,
+            Message::Toolbar(ToolbarMessage::ToggleTheme),
+        ),
+    ];
+    if let Some(shown) = layout_vis.show_favorites_button {
+        let message = Message::Toolbar(ToolbarMessage::ToggleFavoritesButton);
+        toggles.insert(3, (fl!("layout-favorites-button"), shown, message));
+    }
+    toggles
 }
 
 /// Render the dropdown panel if a menu is open.
@@ -281,55 +333,19 @@ pub fn dropdown<'a>(
                 .style(theme::panel)
         }
         OpenMenu::Layout => {
-            let toggle = |label: String, active: bool, msg: fn(bool) -> Message| {
+            let toggles = layout_toggles(&layout_vis, light_theme);
+            let labels = toggles.iter().map(|(label, ..)| label.clone());
+            let width = fit_labels(180.0, TOGGLE_EXTRA, LABEL_SIZE, labels);
+            let toggles = toggles.into_iter().map(|(label, active, message)| {
                 toggler(active)
                     .label(label)
-                    .on_toggle(msg)
+                    .on_toggle(move |_| message.clone())
                     .size(16)
                     .text_size(13)
                     .font(font())
-            };
-
-            container(
-                column![
-                    toggle(fl!("layout-filmstrip"), layout_vis.show_filmstrip, |_| {
-                        Message::Toolbar(ToolbarMessage::ToggleFilmstrip)
-                    }),
-                    toggle(fl!("layout-slider"), layout_vis.show_slider, |_| {
-                        Message::Toolbar(ToolbarMessage::ToggleSlider)
-                    }),
-                    toggle(fl!("layout-footer"), layout_vis.show_footer, |_| {
-                        Message::Toolbar(ToolbarMessage::ToggleFooter)
-                    }),
-                    toggle(fl!("layout-info-panel"), layout_vis.show_info, |_| {
-                        Message::Viewer(ViewerMessage::ToggleInfo)
-                    }),
-                    toggle(
-                        fl!("layout-checkerboard"),
-                        layout_vis.show_checkerboard,
-                        |_| { Message::Viewer(ViewerMessage::ToggleCheckerboard) }
-                    ),
-                    toggle(fl!("layout-light-theme"), light_theme, |_| {
-                        Message::Toolbar(ToolbarMessage::ToggleTheme)
-                    }),
-                ]
-                .spacing(6)
-                .padding([6, 12])
-                .width(fit_labels(
-                    180.0,
-                    TOGGLE_EXTRA,
-                    LABEL_SIZE,
-                    [
-                        fl!("layout-filmstrip"),
-                        fl!("layout-slider"),
-                        fl!("layout-footer"),
-                        fl!("layout-info-panel"),
-                        fl!("layout-checkerboard"),
-                        fl!("layout-light-theme"),
-                    ],
-                )),
-            )
-            .style(theme::panel)
+                    .into()
+            });
+            container(column(toggles).spacing(6).padding([6, 12]).width(width)).style(theme::panel)
         }
     };
 
@@ -359,6 +375,7 @@ mod tests {
             show_footer: true,
             show_info: false,
             show_checkerboard: false,
+            show_favorites_button: Some(true),
         }
     }
 
@@ -379,7 +396,7 @@ mod tests {
 
     #[test]
     fn menu_bar_shows_every_tab() {
-        let mut ui = simulator(menu_bar(None));
+        let mut ui = simulator(menu_bar(None, None));
         for tab in ["File", "Zoom", "Sort", "Layout"] {
             assert!(ui.find(tab).is_ok(), "missing tab: {tab}");
         }
@@ -387,7 +404,7 @@ mod tests {
 
     #[test]
     fn each_dropdown_starts_at_its_tab() {
-        let mut ui = simulator(menu_bar(None));
+        let mut ui = simulator(menu_bar(None, None));
         for menu in OpenMenu::ALL {
             let label = ui.find(menu.label().as_str()).unwrap();
             assert_eq!(label.bounds().x, menu.tab_x() + TAB_PADDING);
@@ -399,7 +416,7 @@ mod tests {
         for language in crate::i18n::LANGUAGES {
             crate::i18n::set(crate::config::LanguageChoice::Fixed(language));
             let one_line = 1.5 * LABEL_SIZE;
-            let mut bar = simulator(menu_bar(None));
+            let mut bar = simulator(menu_bar(None, None));
             for menu in OpenMenu::ALL {
                 let tab = bar.find(menu.label().as_str()).unwrap();
                 assert!(tab.bounds().height < one_line, "{}", menu.label());
@@ -420,6 +437,19 @@ mod tests {
         crate::i18n::set(crate::config::LanguageChoice::Fixed(
             &crate::i18n::LANGUAGES[0],
         ));
+    }
+
+    #[test]
+    fn the_favorites_button_has_a_toggle_only_while_favorites_are_on() {
+        for shown in [None, Some(false), Some(true)] {
+            let vis = LayoutVisibility {
+                show_favorites_button: shown,
+                ..vis()
+            };
+            let toggles = layout_toggles(&vis, false).into_iter();
+            let mut found = toggles.filter(|(label, ..)| label == "Favorites button");
+            assert_eq!(found.next().map(|(_, active, _)| active), shown);
+        }
     }
 
     #[test]

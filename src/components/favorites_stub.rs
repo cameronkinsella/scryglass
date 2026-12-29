@@ -86,3 +86,7 @@ pub(crate) fn open_folder(_: &mut Window, _: &mut Shared, _: Target) -> Task<App
 pub(crate) fn footer_star<'a>(_: &Window, _: &Shared) -> Option<Element<'a, AppMessage>> {
     None
 }
+
+pub(crate) fn toolbar_button<'a>(_: &Window, _: &Shared) -> Option<Element<'a, AppMessage>> {
+    None
+}

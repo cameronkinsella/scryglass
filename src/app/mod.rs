@@ -150,6 +150,16 @@ pub struct Shared {
     pub(crate) working_set: WorkingSet,
 }
 
+impl Shared {
+    /// The active theme, from config.
+    pub(crate) fn theme(&self) -> iced::Theme {
+        match self.config.standard.display.theme {
+            crate::config::ThemeChoice::Dark => ui::theme::dark(),
+            crate::config::ThemeChoice::Light => ui::theme::light(),
+        }
+    }
+}
+
 /// Everything tied to one viewer window.
 pub struct Window {
     /// This window's own id, so window ops and per-window widget ids can use
@@ -290,12 +300,9 @@ pub enum Modal {
     Settings,
 }
 
-/// The active theme, from config. Shared across all windows.
+/// The active theme, shared across all windows.
 pub fn theme(app: &App, _id: window::Id) -> iced::Theme {
-    match app.shared.config.standard.display.theme {
-        crate::config::ThemeChoice::Dark => ui::theme::dark(),
-        crate::config::ThemeChoice::Light => ui::theme::light(),
-    }
+    app.shared.theme()
 }
 
 /// The window title. With the footer hidden, it also carries the

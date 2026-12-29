@@ -29,9 +29,12 @@ sort-explorer = 파일 탐색기 정렬 순서 사용
 layout-filmstrip = 축소판 목록
 layout-slider = 슬라이더
 layout-footer = 상태 표시줄
+layout-favorites-button = 즐겨찾기 단추
 layout-info-panel = 정보 패널
 layout-checkerboard = 바둑판 무늬 배경
 layout-light-theme = 밝은 테마
+
+favorites-tip = 즐겨찾기(Shift+S)
 
 ## Right-click menu
 

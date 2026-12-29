@@ -29,9 +29,12 @@ sort-explorer = エクスプローラーの並べ替え順
 layout-filmstrip = フィルムストリップ
 layout-slider = スライダー
 layout-footer = フッター
+layout-favorites-button = お気に入りボタン
 layout-info-panel = 情報パネル
 layout-checkerboard = 市松模様の背景
 layout-light-theme = ライトテーマ
+
+favorites-tip = お気に入り (Shift+S)
 
 ## Right-click menu
 

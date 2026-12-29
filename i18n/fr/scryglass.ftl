@@ -29,9 +29,12 @@ sort-explorer = Ordre de l’Explorateur de fichiers
 layout-filmstrip = Bande de miniatures
 layout-slider = Curseur
 layout-footer = Barre d’état
+layout-favorites-button = Bouton des favoris
 layout-info-panel = Panneau d’informations
 layout-checkerboard = Damier
 layout-light-theme = Thème clair
+
+favorites-tip = Favoris (Maj+S)
 
 ## Right-click menu
 

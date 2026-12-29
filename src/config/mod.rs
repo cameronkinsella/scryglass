@@ -200,6 +200,8 @@ pub struct ChromeConfig {
     pub footer: bool,
     /// Show the info panel (file details + EXIF).
     pub info: bool,
+    /// Show the toolbar button that opens the favorites.
+    pub favorites_button: bool,
 }
 
 impl Default for ChromeConfig {
@@ -210,6 +212,7 @@ impl Default for ChromeConfig {
             slider: true,
             footer: true,
             info: false,
+            favorites_button: false,
         }
     }
 }
@@ -509,6 +512,7 @@ mod tests {
                     slider: false,
                     footer: true,
                     info: true,
+                    favorites_button: true,
                 },
             },
             advanced: AdvancedConfig {

@@ -36,10 +36,13 @@ sort-explorer = File Explorer sort order
 layout-filmstrip = Filmstrip
 layout-slider = Slider
 layout-footer = Footer
+layout-favorites-button = Favorites button
 layout-info-panel = Info panel
 # The pattern shown behind transparent images.
 layout-checkerboard = Checkerboard
 layout-light-theme = Light theme
+
+favorites-tip = Favorites (Shift+S)
 
 ## Right-click menu
 

@@ -29,9 +29,12 @@ sort-explorer = 使用文件资源管理器的排序
 layout-filmstrip = 缩略图栏
 layout-slider = 滑块
 layout-footer = 状态栏
+layout-favorites-button = 收藏按钮
 layout-info-panel = 信息面板
 layout-checkerboard = 棋盘格背景
 layout-light-theme = 浅色主题
+
+favorites-tip = 收藏 (Shift+S)
 
 ## Right-click menu
 

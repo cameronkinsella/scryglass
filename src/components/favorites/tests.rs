@@ -226,6 +226,9 @@ fn archive_app(dir: &Path) -> TestApp {
     app
 }
 
+/// The icon font's character for the toolbar button.
+const BOOKMARK_GLYPH: &str = "\u{F199}";
+
 /// The icon font's character for the star.
 fn star_glyph(filled: bool) -> &'static str {
     if filled { "\u{F586}" } else { "\u{F588}" }
@@ -247,6 +250,35 @@ fn the_footer_star_shows_and_toggles_the_current_image() {
         };
         press(&mut app, message.clone());
     }
+}
+
+#[test]
+fn the_toolbar_button_opens_the_list_and_keeps_the_toolbar_as_high() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = viewing_app(&["a.png"], 0);
+    enable(&mut app, dir.path(), &[]);
+    let content_top = |app: &TestApp| {
+        let page = iced::widget::column![
+            crate::components::toolbar::view(&app.window, &app.shared),
+            iced::widget::text("below"),
+        ];
+        let mut ui = simulator(page);
+        let has_button = ui.find(BOOKMARK_GLYPH).is_ok();
+        (has_button, ui.find("below").unwrap().bounds().y)
+    };
+    let (without, top) = content_top(&app);
+    app.shared.config.standard.chrome.favorites_button = true;
+    let (with, top_with) = content_top(&app);
+    assert!(!without && with);
+    assert_eq!(top, top_with);
+
+    let mut ui = simulator(crate::components::toolbar::view(&app.window, &app.shared));
+    let _ = ui.click(BOOKMARK_GLYPH);
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert!(matches!(
+        messages[..],
+        [AppMessage::Favorites(Message::ToggleList)]
+    ));
 }
 
 #[test]
@@ -464,12 +496,15 @@ fn a_delete_that_outlives_its_window_still_updates_the_list() {
 #[test]
 fn nothing_shows_and_no_key_works_while_favorites_are_off() {
     let mut app = viewing_app(&["a.png"], 0);
+    app.shared.config.standard.chrome.favorites_button = true;
     app.window.open_menu = Some(OpenMenu::File);
     let (mut app, id) = into_app(app);
     for shown in [true, false] {
         app.shared.config.advanced.favorites.enabled = shown;
         let mut ui = simulator(crate::app::view(&app, id));
-        assert_eq!(ui.find(star_glyph(false)).is_ok(), shown);
+        for glyph in [star_glyph(false), BOOKMARK_GLYPH] {
+            assert_eq!(ui.find(glyph).is_ok(), shown);
+        }
     }
     send(&mut app, id, Message::Toggle);
     send(&mut app, id, Message::ToggleList);

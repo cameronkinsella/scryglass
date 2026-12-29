@@ -29,9 +29,12 @@ sort-explorer = Порядок сортировки из Проводника
 layout-filmstrip = Лента миниатюр
 layout-slider = Ползунок
 layout-footer = Строка состояния
+layout-favorites-button = Кнопка избранного
 layout-info-panel = Панель сведений
 layout-checkerboard = Шахматный фон
 layout-light-theme = Светлая тема
+
+favorites-tip = Избранное (Shift+S)
 
 ## Right-click menu
 

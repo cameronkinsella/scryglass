@@ -29,9 +29,12 @@ sort-explorer = Sortierung aus dem Datei-Explorer
 layout-filmstrip = Filmstreifen
 layout-slider = Schieberegler
 layout-footer = Statusleiste
+layout-favorites-button = Favoriten-Schaltfläche
 layout-info-panel = Infobereich
 layout-checkerboard = Schachbrettmuster
 layout-light-theme = Helles Design
+
+favorites-tip = Favoriten (Umschalt+S)
 
 ## Right-click menu
 
