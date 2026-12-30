@@ -25,6 +25,8 @@ mod hw;
 mod open_files;
 mod rotation;
 mod session;
+#[cfg(feature = "gallery")]
+mod silent;
 pub use frame::{VideoFrame, YuvFormat, YuvMatrix, YuvRange};
 #[cfg(all(test, windows))]
 pub use open_files::OpenFile;
@@ -32,6 +34,8 @@ pub use open_files::close;
 pub use session::{
     SuspendedVideo, TempFileGuard, VideoSession, clean_extraction_dir, extraction_dir,
 };
+#[cfg(feature = "gallery")]
+pub use silent::play_silently;
 
 /// Video container extensions offered in the file list.
 pub const EXTENSIONS: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "m4v"];

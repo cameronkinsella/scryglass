@@ -42,12 +42,19 @@ pub(crate) fn spawn_decode_thread(
     frame_us: Arc<AtomicU64>,
     video_done: Arc<AtomicBool>,
     error: Arc<OnceLock<String>>,
-    pcm_tx: mpsc::SyncSender<f32>,
+    pcm_tx: Option<mpsc::SyncSender<f32>>,
     hardware: bool,
     looping: Arc<AtomicBool>,
 ) -> mpsc::Receiver<VideoFrame> {
     let (tx, rx) = mpsc::sync_channel::<VideoFrame>(4);
 
+    #[cfg(feature = "gallery")]
+    let open = if pcm_tx.is_none() {
+        OpenFile::preview(&path, stop.clone())
+    } else {
+        OpenFile::playback(&path, stop.clone())
+    };
+    #[cfg(not(feature = "gallery"))]
     let open = OpenFile::playback(&path, stop.clone());
     std::thread::spawn(move || {
         // Dropped last, once `run_pipeline` has closed the file.
@@ -90,7 +97,7 @@ fn run_pipeline(
     frame_us: &AtomicU64,
     video_done: &Arc<AtomicBool>,
     tx: mpsc::SyncSender<VideoFrame>,
-    pcm_tx: mpsc::SyncSender<f32>,
+    pcm_tx: Option<mpsc::SyncSender<f32>>,
     hardware: bool,
     looping: &Arc<AtomicBool>,
 ) -> Result<(), ffmpeg::Error> {
@@ -225,11 +232,14 @@ fn run_pipeline(
     });
 
     // --- Audio decode thread (optional) ---
-    let audio_stream = input.streams().best(ffmpeg::media::Type::Audio);
-    let audio_index = audio_stream.as_ref().map(|s| s.index());
+    let audio_stream = pcm_tx.and_then(|pcm_tx| {
+        let stream = input.streams().best(ffmpeg::media::Type::Audio)?;
+        Some((stream, pcm_tx))
+    });
+    let audio_index = audio_stream.as_ref().map(|(stream, _)| stream.index());
     let mut audio_period_secs = 0.0;
-    let audio_pkt_tx = match &audio_stream {
-        Some(stream) => {
+    let audio_pkt_tx = match audio_stream {
+        Some((stream, pcm_tx)) => {
             let mut audio_decoder =
                 ffmpeg::codec::context::Context::from_parameters(stream.parameters())?
                     .decoder()
@@ -621,7 +631,7 @@ mod tests {
             Arc::default(),
             Arc::default(),
             Arc::default(),
-            pcm_tx,
+            Some(pcm_tx),
             false,
             Arc::default(),
         );
@@ -656,12 +666,36 @@ mod tests {
             &AtomicU64::default(),
             &Arc::default(),
             tx,
-            pcm_tx,
+            Some(pcm_tx),
             false,
             &Arc::default(),
         );
         // Reading the file would give `InvalidData`.
         assert_eq!(result, Err(ffmpeg::Error::Exit));
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn only_silent_playback_gives_way_to_a_change() {
+        let path = Path::new("changing.mp4");
+        let _closed = crate::video::open_files::close(path);
+        for silent in [true, false] {
+            let stop = Arc::new(AtomicBool::new(false));
+            let (pcm_tx, _pcm) = mpsc::sync_channel(1);
+            let _frames = spawn_decode_thread(
+                path.into(),
+                Duration::ZERO,
+                stop.clone(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+                Arc::default(),
+                (!silent).then_some(pcm_tx),
+                false,
+                Arc::default(),
+            );
+            assert_eq!(stop.load(Ordering::Relaxed), silent);
+        }
     }
 
     #[test]
