@@ -143,7 +143,7 @@ zune-core = "0.5.1"
 zune-jpegxl = "0.5.2"
 
 [features]
-default = ["rar", "disk-thumbs", "favorites", "folder-panel", "jxl", "svg", "raw", "update-check"]
+default = ["rar", "disk-thumbs", "gallery", "favorites", "folder-panel", "jxl", "svg", "raw", "update-check"]
 rar = ["dep:unrar"]
 # Manual "check for updates" button in settings
 # (queries the GitHub releases API).
@@ -152,6 +152,9 @@ update-check = ["dep:ureq", "dep:serde_json", "dep:semver"]
 # Persistent thumbnail cache on disk.
 # Also gated at runtime by the `disk_thumbs` config setting.
 disk-thumbs = []
+# Browse the folder as rows of images.
+# Also gated at runtime by `enabled` in `[advanced.gallery]`.
+gallery = []
 # A list of favorite images.
 # Also gated at runtime by `enabled` in `[advanced.favorites]`.
 favorites = []

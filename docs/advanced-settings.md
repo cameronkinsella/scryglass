@@ -89,6 +89,7 @@ unrelated automatic refreshes. Manually changing the sort rereads all metadata.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `toolbar` | bool | `true` | Top toolbar. |
+| `gallery_button` | bool | `true` | Toolbar button that opens the gallery. `G` works either way. |
 | `filmstrip` | bool | `true` | Thumbnail filmstrip. |
 | `slider` | bool | `true` | Position slider. |
 | `footer` | bool | `true` | Footer status bar. |
@@ -180,6 +181,26 @@ the OS reclaims idle memory on its own.
 |---|---|---|---|
 | `trim_when` | `"never"` \| `"all-unfocused"` \| `"all-minimized"` | `"never"` | The background condition that arms the trim. `all-unfocused` fires whenever scryglass is not the foreground app (any window still visible). `all-minimized` fires only once every window is minimized (fully hidden), hiding the re-fault behind the restore you are already waiting on. |
 | `trim_after` | duration | `"10s"` | How long the condition must hold, uninterrupted, before the trim fires. A refocus or restore within this grace period cancels it. |
+
+### Gallery (`[advanced.gallery]`)
+
+`G` shows the folder as rows of images. Images come from three places, quickest
+first: copies in memory, smaller copies saved on disk, and the files themselves.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `true` | Offer the gallery. When off, `G` and its button do nothing and it uses no resources. |
+| `row_height` | `100` to `400` | `200` | Height rows aim for, in logical pixels. |
+| `portrait_growth` | `0` to `2` | `1` | How much taller rows of portraits get. `0` keeps every row the same height. |
+| `memory_limit` | size | `"512MB"` | What all open galleries together may keep, in RAM and VRAM. The least recently seen images go first. Images on screen always stay, even past the limit, so `"0MB"` keeps only those. |
+| `disk_limit` | size | `"512MB"` | What the saved copies may take on disk. The least recently seen go first. `"0MB"` saves nothing. Turning off `disk_thumbs` does the same. |
+| `evict_after_close` | duration \| `"never"` | `"2m"` | Free a closed gallery's images after this long. Opening it again within that time is instant. Its VRAM is freed right away. |
+| `evict_unfocused` | duration \| `"never"` | `"never"` | Free an unfocused gallery's images after this long, except the ones on screen. |
+| `evict_minimized` | duration \| `"never"` | `"1m"` | Free a minimized gallery's images after this long. Its VRAM is freed right away. |
+
+Sizes use the same units as `large_image_ram_budget`. A saved copy is large enough
+for a row of portraits at your display's scaling, so larger values for `row_height`
+and `portrait_growth` make each copy take more memory and disk space.
 
 ### Favorites (`[advanced.favorites]`)
 

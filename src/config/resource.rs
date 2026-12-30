@@ -156,7 +156,7 @@ mod duration_text {
 }
 
 /// Serde for an `Option<Duration>` where `None` is the string `"never"`.
-mod optional_duration_text {
+pub(super) mod optional_duration_text {
     use std::time::Duration;
 
     use serde::{Deserialize, Deserializer, Serializer};

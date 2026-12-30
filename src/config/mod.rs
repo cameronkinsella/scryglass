@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 mod byte_size;
 mod favorites;
 mod folder_panel;
+mod gallery;
 mod resource;
 pub(crate) mod save;
 mod startup;
@@ -21,6 +22,7 @@ mod ui;
 
 pub use favorites::FavoritesConfig;
 pub use folder_panel::FolderPanelConfig;
+pub use gallery::GalleryConfig;
 #[cfg(target_os = "windows")]
 pub use resource::WorkingSetTrim;
 pub use resource::{
@@ -80,6 +82,8 @@ pub struct AdvancedConfig {
     pub scaling: ScalingConfig,
     /// Memory/VRAM resource model (see `docs/advanced-settings.md`).
     pub resource: ResourceConfig,
+    /// The gallery.
+    pub gallery: GalleryConfig,
     /// The favorites list.
     pub favorites: FavoritesConfig,
     /// The panel for switching to another folder or archive.
@@ -196,6 +200,8 @@ impl Default for VideoConfig {
 pub struct ChromeConfig {
     /// Show the top toolbar.
     pub toolbar: bool,
+    /// Show the toolbar button that opens the gallery.
+    pub gallery_button: bool,
     /// Show the thumbnail filmstrip.
     pub filmstrip: bool,
     /// Show the navigation slider.
@@ -214,6 +220,7 @@ impl Default for ChromeConfig {
     fn default() -> Self {
         Self {
             toolbar: true,
+            gallery_button: true,
             filmstrip: true,
             slider: true,
             footer: true,
@@ -515,6 +522,7 @@ mod tests {
                 },
                 chrome: ChromeConfig {
                     toolbar: false,
+                    gallery_button: false,
                     filmstrip: true,
                     slider: false,
                     footer: true,
@@ -529,6 +537,16 @@ mod tests {
                     video_high_quality_scaling: false,
                 },
                 favorites: FavoritesConfig { enabled: true },
+                gallery: GalleryConfig {
+                    enabled: false,
+                    row_height: 300.0,
+                    portrait_growth: 0.5,
+                    memory_limit: byte_size::ByteSize(0),
+                    disk_limit: byte_size::ByteSize(1_000),
+                    evict_after_close: Some(Duration::from_secs(5)),
+                    evict_unfocused: Some(Duration::from_secs(6)),
+                    evict_minimized: Some(Duration::from_secs(7)),
+                },
                 resource: ResourceConfig {
                     prefetch_vram: PrefetchVram::FullRes,
                     prefetch_scaler: PrefetchScaler::Cpu,
