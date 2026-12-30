@@ -908,6 +908,48 @@ fn the_footer_only_counts() {
 }
 
 #[test]
+fn the_title_is_the_folder_while_it_is_open() {
+    let title = |app: &mut TestApp| {
+        let whole = lift(app);
+        let title = crate::app::title(&whole, *whole.windows.keys().next().unwrap());
+        lower(app, whole);
+        title
+    };
+    let mut app = viewing_app(&["trips/Vacation/a.png", "trips/Vacation/b.png"], 0);
+    send(&mut app, Message::Toggle);
+    assert_eq!(title(&mut app), "Vacation");
+    app.shared.config.standard.chrome.footer = false;
+    assert_eq!(title(&mut app), "Vacation  |  2 items");
+    send(&mut app, Message::Toggle);
+    assert!(title(&mut app).starts_with("a.png  |  1/2  |"));
+    app.shared.config.standard.chrome.footer = true;
+    assert_eq!(title(&mut app), "a.png");
+
+    // A drive has no folder name.
+    let mut app = viewing_app(&["/a.png"], 0);
+    send(&mut app, Message::Toggle);
+    assert_eq!(title(&mut app), "/");
+}
+
+#[test]
+fn the_title_is_the_archive_inside_one() {
+    use std::io::Write;
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = dir.path().join("Scans.zip");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    zip.start_file("chapter 1/a.png", options).unwrap();
+    zip.write_all(b"not looked at").unwrap();
+    zip.finish().unwrap();
+    let archive = crate::media::archive::ArchiveIndex::open(&path).unwrap();
+    let mut app = viewing_app(&["chapter 1/a.png"], 0);
+    app.viewer_mut().unwrap().source = Source::Archive(Arc::new(archive));
+    send(&mut app, Message::Toggle);
+    let (app, id) = into_app(app);
+    assert_eq!(crate::app::title(&app, id), "Scans.zip");
+}
+
+#[test]
 fn the_toolbar_is_as_tall_with_the_button_as_without() {
     let height = |app: &TestApp| {
         let toolbar = crate::components::toolbar::view(&app.window, &app.shared);

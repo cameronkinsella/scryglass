@@ -1050,6 +1050,7 @@ fn the_gallery_keeps_to_the_list() {
     let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
     send(&mut app, id, Message::ToggleList);
     send(&mut app, id, GalleryMessage::Toggle);
+    assert_eq!(crate::app::title(&app, id), "Favorites");
 
     send(&mut app, id, Message::Toggle);
     send(&mut app, id, Message::ToggleList);

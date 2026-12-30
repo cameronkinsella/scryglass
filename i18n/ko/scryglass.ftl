@@ -182,6 +182,12 @@ size-mb = { $size } MB
 size-kb = { $size } KB
 size-bytes = { $size } B
 
+group-separator = ,
+items =
+    { $count ->
+       *[other] 항목 { $number }개
+    }
+
 info-dimensions = 이미지 크기
 info-file-size = 파일 크기
 info-position = 위치

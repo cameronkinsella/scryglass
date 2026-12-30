@@ -209,6 +209,15 @@ size-mb = { $size } MB
 size-kb = { $size } KB
 size-bytes = { $size } B
 
+# The character between groups of three digits in the number below.
+group-separator = ,
+# How many images a folder or archive has. $number is $count with its digits grouped.
+items =
+    { $count ->
+        [one] { $number } item
+       *[other] { $number } items
+    }
+
 info-dimensions = Dimensions
 info-file-size = File size
 # Which file this is in the folder, such as "3/10".

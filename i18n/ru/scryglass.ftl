@@ -182,6 +182,14 @@ size-mb = { $size } МБ
 size-kb = { $size } КБ
 size-bytes = { $size } Б
 
+group-separator = { "\u00A0" }
+items =
+    { $count ->
+        [one] { $number } элемент
+        [few] { $number } элемента
+       *[many] { $number } элементов
+    }
+
 info-dimensions = Размеры
 info-file-size = Размер файла
 info-position = Номер в папке

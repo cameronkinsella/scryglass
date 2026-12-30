@@ -59,6 +59,7 @@ use crate::components::info_panel;
 use crate::components::toasts::Toast;
 use crate::components::toolbar::OpenMenu;
 use crate::config::AppConfig;
+use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 use crate::media::store::{Anim, Store};
 use crate::ui;
@@ -315,12 +316,23 @@ pub fn theme(app: &App, _id: window::Id) -> iced::Theme {
     app.shared.theme()
 }
 
-/// The window title. With the footer hidden, it also carries the
-/// footer's info: file index, zoom, dimensions, and size.
+/// The window title: the file's name, or its folder's while the gallery is open.
+/// With the footer hidden, it also carries what the footer shows.
 pub fn title(app: &App, id: window::Id) -> String {
     let Some(viewer) = app.windows.get(&id).and_then(Window::viewer) else {
         return String::new();
     };
+
+    if viewer.gallery_open() {
+        let folder = match &viewer.favorites {
+            Some(_) => fl!("folder-panel-favorites"),
+            None => viewer.folder_name(),
+        };
+        if app.shared.config.standard.chrome.footer {
+            return folder;
+        }
+        return format!("{folder}  |  {}", ui::format_items(viewer.nav.len()));
+    }
 
     let filename = viewer
         .nav

@@ -333,6 +333,17 @@ impl Viewer {
         self.gallery.as_ref().is_some_and(|gallery| gallery.open)
     }
 
+    /// The name of the folder or archive being viewed. A drive has none, so it
+    /// gives its path.
+    pub fn folder_name(&self) -> String {
+        let folder = match &self.source {
+            Source::Fs => self.nav.current().parent().unwrap_or(Path::new("")),
+            Source::Archive(index) => &index.archive_path,
+        };
+        let name = folder.file_name().unwrap_or(folder.as_os_str());
+        name.to_string_lossy().into_owned()
+    }
+
     /// Fresh viewer for a newly scanned directory or archive, with the
     /// first load and metadata probe pending.
     pub fn new(nav: Nav, source: Source, anim_player: AnimPlayer) -> Self {

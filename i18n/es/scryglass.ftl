@@ -182,6 +182,13 @@ size-mb = { $size } MB
 size-kb = { $size } KB
 size-bytes = { $size } B
 
+group-separator = .
+items =
+    { $count ->
+        [one] { $number } elemento
+       *[other] { $number } elementos
+    }
+
 info-dimensions = Dimensiones
 info-file-size = Tamaño del archivo
 info-position = Posición

@@ -169,6 +169,19 @@ pub fn format_dimensions(width: u32, height: u32) -> String {
     )
 }
 
+/// Format a count of files, such as "1,234 items".
+pub fn format_items(count: usize) -> String {
+    let digits = count.to_string();
+    let mut number = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            number += &fl!("group-separator");
+        }
+        number.push(digit);
+    }
+    fl!("items", count = count, number = number)
+}
+
 /// Format a byte count into a human-readable size string.
 pub fn format_file_size(bytes: u64) -> String {
     const KB: u64 = 1024;
@@ -259,6 +272,15 @@ mod tests {
         let width = fit_labels(200.0, 24.0, 13.0, ["Auto", long]);
         assert_eq!(width, text_width(long, 13.0) + 24.0);
         assert!(width > 200.0);
+    }
+
+    #[test]
+    fn format_items_groups_digits() {
+        assert_eq!(format_items(0), "0 items");
+        assert_eq!(format_items(1), "1 item");
+        assert_eq!(format_items(999), "999 items");
+        assert_eq!(format_items(1234), "1,234 items");
+        assert_eq!(format_items(1_234_567), "1,234,567 items");
     }
 
     #[test]
