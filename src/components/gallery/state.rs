@@ -54,6 +54,12 @@ impl Store {
         self.disk.as_ref()
     }
 
+    /// Save copies under `root` from now on.
+    #[cfg(all(test, feature = "disk-thumbs"))]
+    pub fn save_at(&mut self, root: PathBuf) {
+        self.disk = Some(DiskCopies::at(root, u64::MAX));
+    }
+
     fn is_making(&self, key: &Path) -> bool {
         self.making
             .get(key)
@@ -68,7 +74,8 @@ impl Store {
         token
     }
 
-    /// The image is loaded. `false` if it was taken over since.
+    /// The image is loaded. `false` if it was taken over since, which makes the
+    /// result one of an older version.
     pub fn end_making(&mut self, key: &Path, token: &Arc<()>) -> bool {
         let is_ours = |held: &Weak<()>| std::ptr::eq(held.as_ptr(), Arc::as_ptr(token));
         let ours = self.making.get(key).is_some_and(is_ours);
@@ -76,6 +83,17 @@ impl Store {
             self.making.remove(key);
         }
         ours
+    }
+
+    /// Changed files need new copies, and what is being made of them is too old.
+    /// Nothing is made of them until the returned token is dropped.
+    pub fn hold_back(&mut self, keys: impl Iterator<Item = PathBuf>) -> Arc<()> {
+        let token = Arc::new(());
+        for key in keys {
+            self.copies.mark_outdated(&key);
+            self.making.insert(key, Arc::downgrade(&token));
+        }
+        token
     }
 }
 
@@ -153,6 +171,9 @@ pub struct Gallery {
     /// How tall a sharp copy was asked for.
     pub sharpened: HashMap<PathBuf, u32>,
     pub failed: HashSet<PathBuf>,
+    /// Changed files that may still be written to. Their pictures stay as they are
+    /// until the folder goes quiet.
+    pub writing: HashSet<PathBuf>,
     /// Files whose texture is being made.
     pub fitting: HashSet<PathBuf>,
     /// The photo the pointer rests on.
@@ -193,6 +214,7 @@ impl Gallery {
             previewed: HashSet::new(),
             sharpened: HashMap::new(),
             failed: HashSet::new(),
+            writing: HashSet::new(),
             fitting: HashSet::new(),
             hovered: None,
             hover: 0,
@@ -214,6 +236,33 @@ impl Gallery {
     pub fn stop_reading(&mut self) {
         self.reading = None;
         self.readings += 1;
+    }
+
+    /// Forget what was read of files that changed, and of every file if `all` may
+    /// have. Their old size holds their place until the new one is read.
+    pub fn forget(&mut self, paths: &HashSet<PathBuf>, all: bool) {
+        self.stop_reading();
+        // One of them may get into the list only now.
+        self.writing.retain(|path| !all && !paths.contains(path));
+        for (index, path) in self.files.iter().enumerate() {
+            let changed = paths.contains(path);
+            if !changed && !all {
+                continue;
+            }
+            self.known[index].read = false;
+            if !changed {
+                continue;
+            }
+            self.badges.remove(&index);
+            self.previewed.remove(path);
+            self.sharpened.remove(path);
+            self.failed.remove(path);
+            if self.playing.as_ref().is_some_and(|p| p.index == index) {
+                // The pointer still rests there, so the new version plays next.
+                self.hover += 1;
+                self.playing = None;
+            }
+        }
     }
 
     /// Take on a changed file list, keeping what is known of files still in it.
@@ -272,7 +321,7 @@ impl Gallery {
                 self.learn(vec![(index, Facts { size, duration })]);
             }
             Kind::Video { .. } => {}
-            // The file may not give a size.
+            // The file may not give a size, or have changed since it did.
             _ if known.facts.size != size
                 && (known.facts.size.is_none() || picture.quality == Quality::Sharp) =>
             {
@@ -281,9 +330,21 @@ impl Gallery {
             }
             _ => {}
         }
+        if picture.quality == Quality::Sharp && kind == Kind::Still {
+            // An older version may have been an animation.
+            self.badges.remove(&index);
+        }
         if self.badge(index).is_none() {
             self.mark(index, Some(kind));
         }
+    }
+
+    /// The file can't be loaded. `index` is where it is, if it still is.
+    pub fn fail(&mut self, path: PathBuf, index: Option<usize>) {
+        if let Some(index) = index {
+            self.badges.remove(&index);
+        }
+        self.failed.insert(path);
     }
 
     fn update_sizes(&mut self) {
@@ -351,7 +412,11 @@ impl Gallery {
             if !can_make(path, source) {
                 return false;
             }
-            match store.copies.picture(&thumb_key(source, path)) {
+            let key = thumb_key(source, path);
+            if store.copies.is_outdated(&key) {
+                return !self.writing.contains(path);
+            }
+            match store.copies.picture(&key) {
                 Some(picture) if picture.quality == Quality::Sharp => {
                     // Asked for this tall before, so it doesn't get any better.
                     let tried = self.sharpened.get(path);
@@ -574,6 +639,33 @@ mod tests {
         assert_eq!(*gallery.sizes, [Some((16, 9)), None]);
         assert_eq!(gallery.unread(0..2), [1]);
         assert!(gallery.visible.is_empty() && gallery.badge(1).is_none());
+    }
+
+    #[test]
+    fn a_changed_file_is_read_again_and_keeps_its_place_until_then() {
+        let (mut gallery, _) = gallery(&["a.nef", "b.png"]);
+        gallery.learn(vec![(0, sized(3, 2)), (1, sized(16, 9))]);
+        gallery.failed.insert("a.nef".into());
+        let readings = gallery.readings;
+        gallery.forget(&["a.nef".into()].into(), false);
+        assert_ne!(gallery.readings, readings, "what is on its way is old");
+        assert_eq!(gallery.unread(0..2), [0]);
+        assert!(gallery.failed.is_empty());
+        assert_eq!(gallery.sizes[0], Some((3, 2)));
+
+        // Its file gives no size, so the picture has to.
+        gallery.learn(vec![(0, Facts::default())]);
+        let new = Picture {
+            original: (2, 3),
+            ..picture(Quality::Sharp, 200)
+        };
+        gallery.learn_picture(0, &new);
+        assert_eq!(gallery.sizes[0], Some((2, 3)));
+
+        gallery.writing.insert("not in the list yet.png".into());
+        gallery.forget(&HashSet::new(), true);
+        assert_eq!(gallery.unread(0..2), [0, 1]);
+        assert!(gallery.writing.is_empty());
     }
 
     #[test]

@@ -17,12 +17,13 @@ use crate::media::store::{ImageKey, Job, Tier};
 
 /// The files `changes` names, and all this window has loaded if some of the
 /// events were lost.
-pub(super) fn affected(win: &Window, changes: Changes) -> HashSet<PathBuf> {
+pub(super) fn affected(win: &Window, shared: &Shared, changes: Changes) -> HashSet<PathBuf> {
     let mut paths = changes.files;
     if let Some(viewer) = win.viewer().filter(|_| changes.lost) {
         paths.extend(viewer.cache.keys().cloned());
         paths.extend(viewer.anim_player.leased_paths().cloned());
         paths.insert(viewer.nav.current().to_path_buf());
+        paths.extend(crate::components::gallery::held(viewer, shared));
     }
     paths
 }
@@ -41,9 +42,9 @@ pub(super) fn files_changed(
     let mut tasks = Vec::new();
     for path in paths {
         let key = ImageKey::new(&viewer.source, &path);
-        shared
-            .thumbs
-            .mark_outdated(thumb_key(&viewer.source, &path));
+        let thumb = thumb_key(&viewer.source, &path);
+        crate::components::gallery::mark_outdated(viewer, shared, &path);
+        shared.thumbs.mark_outdated(thumb);
         let is_current = viewer.nav.current() == path;
         let leased = viewer
             .cache
@@ -90,11 +91,13 @@ pub(super) fn files_changed(
 }
 
 /// Catch up on what can wait until the writer is done: thumbnails, the file
-/// size and info on screen, and files that would not open before.
+/// size and info on screen, the galleries, and files that would not open before.
+/// `lost` says that others may have changed too.
 pub(super) fn files_settled(
     win: &mut Window,
     shared: &mut Shared,
     paths: &HashSet<PathBuf>,
+    lost: bool,
 ) -> Task<Message> {
     let Some(viewer) = win.viewer().filter(|viewer| viewer.is_fs()) else {
         return Task::none();
@@ -118,7 +121,9 @@ pub(super) fn files_settled(
     let outdated = |path: &&PathBuf| shared.thumbs.is_outdated(&thumb_key(&viewer.source, path));
     let outdated = paths.iter().filter(outdated).cloned().collect();
     let purge = purge_disk_thumbs(&shared.pipeline, outdated);
-    tasks.push(purge.chain(refresh_thumbs(win, shared)));
+    let galleries = crate::components::gallery::files_changed(shared, paths, lost);
+    let refresh = refresh_thumbs(win, shared);
+    tasks.push(purge.chain(Task::batch([refresh, galleries])));
     let Some(viewer) = win.viewer_mut() else {
         return Task::none();
     };
@@ -398,7 +403,7 @@ mod tests {
             viewer.displayed = DisplayedImage::Error(failure);
             viewer.displayed_path = Some(path.into());
             let paths = HashSet::from([path.into()]);
-            let _ = files_settled(&mut app.window, &mut app.shared, &paths);
+            let _ = files_settled(&mut app.window, &mut app.shared, &paths, false);
             let viewer = app.viewer().unwrap();
             assert!(!matches!(viewer.displayed, DisplayedImage::Error(_)));
             assert!(viewer.failed_loads.is_empty());
@@ -520,7 +525,7 @@ mod tests {
             assert_eq!(shown_after(&mut app, task, &path).await, expected);
             assert!(app.viewer().unwrap().failed_loads.is_empty());
             let paths = HashSet::from([path.clone()]);
-            let task = files_settled(&mut app.window, &mut app.shared, &paths);
+            let task = files_settled(&mut app.window, &mut app.shared, &paths, false);
             assert_eq!(shown_after(&mut app, task, &path).await, expected);
         }
     }
@@ -535,7 +540,7 @@ mod tests {
         assert_eq!(shown_after(&mut app, task, &path).await, (2, 2));
         std::fs::write(&path, &whole).unwrap();
         let paths = HashSet::from([path.clone()]);
-        let task = files_settled(&mut app.window, &mut app.shared, &paths);
+        let task = files_settled(&mut app.window, &mut app.shared, &paths, false);
         assert_eq!(shown_after(&mut app, task, &path).await, (64, 48));
     }
 
@@ -558,11 +563,11 @@ mod tests {
         let paths = HashSet::from([path.clone()]);
         let task = files_changed(&mut app.window, &mut app.shared, [path.clone()]);
         assert_eq!(shown_after(&mut app, task, &path).await, (2, 2));
-        let task = files_settled(&mut app.window, &mut app.shared, &paths);
+        let task = files_settled(&mut app.window, &mut app.shared, &paths, false);
         assert_eq!(shown_after(&mut app, task, &path).await, (2, 2));
         assert!(app.viewer().unwrap().failed_loads.is_empty());
         drop(locked);
-        let task = files_settled(&mut app.window, &mut app.shared, &paths);
+        let task = files_settled(&mut app.window, &mut app.shared, &paths, false);
         assert_eq!(shown_after(&mut app, task, &path).await, (64, 48));
     }
 
@@ -583,7 +588,7 @@ mod tests {
         assert!(matches!(viewer.displayed, DisplayedImage::Error(_)));
         drop(locked);
         let paths = HashSet::from([path.clone()]);
-        let task = files_settled(&mut app.window, &mut app.shared, &paths);
+        let task = files_settled(&mut app.window, &mut app.shared, &paths, false);
         assert_eq!(shown_after(&mut app, task, &path).await, (64, 48));
         assert!(app.viewer().unwrap().failed_loads.is_empty());
     }
@@ -985,7 +990,12 @@ mod tests {
         let viewer = app.viewer_mut().unwrap();
         viewer.displayed = DisplayedImage::Error(failure);
         viewer.pending_nav = Some(1);
-        let _ = files_settled(&mut app.window, &mut app.shared, &[PATH.into()].into());
+        let _ = files_settled(
+            &mut app.window,
+            &mut app.shared,
+            &[PATH.into()].into(),
+            false,
+        );
         assert_eq!(app.viewer().unwrap().pending_nav, Some(1));
     }
 }

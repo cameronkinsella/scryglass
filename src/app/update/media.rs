@@ -550,12 +550,13 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::FilesChanged(changes) => {
-            let paths = refresh::affected(win, changes);
+            let paths = refresh::affected(win, shared, changes);
             refresh::files_changed(win, shared, paths)
         }
         Message::FilesSettled(changes) => {
-            let paths = refresh::affected(win, changes);
-            refresh::files_settled(win, shared, &paths)
+            let lost = changes.lost;
+            let paths = refresh::affected(win, shared, changes);
+            refresh::files_settled(win, shared, &paths, lost)
         }
 
         Message::SortCompleted {

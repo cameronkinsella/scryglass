@@ -394,6 +394,23 @@ pub(crate) fn archive_source(dir: &tempfile::TempDir, entries: &[&str]) -> Sourc
     archive_of(&dir.path().join("photos.zip"), &entries)
 }
 
+/// The folder went quiet after `files` changed, or with events that got `lost`.
+#[cfg(feature = "gallery")]
+pub(crate) fn settled(files: &[&str], lost: bool) -> crate::app::MediaMessage {
+    let files = files.iter().map(std::path::PathBuf::from).collect();
+    let changes = crate::app::folder_watch::Changes { files, lost };
+    crate::app::MediaMessage::FilesSettled(changes)
+}
+
+/// `files` were just written to.
+#[cfg(feature = "gallery")]
+pub(crate) fn changed(files: &[&str]) -> crate::app::MediaMessage {
+    crate::app::MediaMessage::FilesChanged(crate::app::folder_watch::Changes {
+        files: files.iter().map(std::path::PathBuf::from).collect(),
+        lost: false,
+    })
+}
+
 /// A new zip at `path`, opened.
 pub(crate) fn archive_of(path: &std::path::Path, entries: &[(&str, &[u8])]) -> Source {
     use std::io::Write;

@@ -1,18 +1,27 @@
+use std::path::Path;
+
 use super::*;
-use crate::app::test_support::{TestApp, cache_thumb, draw_at, into_app, viewing_app};
+use crate::app::test_support::{
+    TestApp, cache_thumb, changed, draw_at, finish, into_app, settled, viewing_app,
+};
 use crate::app::{
     App, ContextMenuMessage, Envelope, ModalMessage, OpenMessage, ToolbarMessage, ViewerMessage,
 };
 use crate::ui::image_surface::test_keepalive;
 use crate::ui::spinner::SPINNER_DELAY;
-#[cfg(feature = "video")]
 use widget::Badge;
 
 fn send(app: &mut TestApp, message: impl Into<AppMessage>) {
+    let _ = start(app, message);
+}
+
+/// Send `message` and return the work it starts.
+fn start(app: &mut TestApp, message: impl Into<AppMessage>) -> Task<Envelope> {
     let mut whole = lift(app);
     let id = *whole.windows.keys().next().unwrap();
-    let _ = crate::app::update(&mut whole, Envelope::Win(id, message.into()));
+    let task = crate::app::update(&mut whole, Envelope::Win(id, message.into()));
     lower(app, whole);
+    task
 }
 
 /// The app's own update takes a whole app, so lend it this one.
@@ -278,6 +287,488 @@ fn what_was_said_of_an_older_list_is_ignored() {
     let index = 1;
     send(&mut app, Message::Open { list: old, index });
     assert!(app.window.gallery_open());
+}
+
+#[tokio::test]
+async fn a_changed_file_is_loaded_again_in_every_window() {
+    let animation = Picture {
+        kind: Kind::Animation,
+        ..picture(Quality::Sharp, 300)
+    };
+    let mut app = showing(&["a.gif", "b.png"], 0);
+    made(&mut app, "a.gif", Ok(Some(animation.clone())));
+    made(&mut app, "b.png", Ok(Some(animation.clone())));
+    rest(&mut app, Some(0));
+    let id = gallery(&mut app).id;
+    let started = Some(app.shared.gallery.start_making("a.gif".into()));
+    let (mut whole, first) = into_app(app);
+    let second = showing(&["b.png", "a.gif"], 0).window;
+    let windows = [(first, 0), (second.id, 1)];
+    whole.windows.insert(second.id, second);
+
+    let changed = settled(&["a.gif"], false);
+    let task = crate::app::update(&mut whole, Envelope::Win(first, changed.into()));
+    // Every window still shows the old version.
+    let shown = |app: &App| {
+        let picture = app.shared.gallery.copies.picture("a.gif".as_ref());
+        picture.map(|picture| picture.handle.id())
+    };
+    let old = Some(animation.handle.id());
+    let copies = &whole.shared.gallery.copies;
+    assert!(copies.current("a.gif".as_ref()).is_none() && shown(&whole) == old);
+    assert!(copies.current("b.png".as_ref()).is_some());
+    // Nothing is loaded while a saved copy of the old version may be there.
+    let steps = |app: &App, window: iced::window::Id| {
+        let viewer = app.windows[&window].viewer().unwrap();
+        let gallery = viewer.gallery.as_ref().unwrap();
+        let work = gallery.work(&Source::Fs, &app.shared.gallery);
+        work.map(|(tile, _)| gallery.files[tile.index].clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(!steps(&whole, first).contains(&"a.gif".into()));
+
+    let actions = iced_runtime::task::into_stream(task).unwrap();
+    let mut told = std::pin::pin!(actions.filter_map(async |action| match action {
+        iced_runtime::Action::Output(told @ Envelope::Win(_, AppMessage::Gallery(_))) => Some(told),
+        _ => None,
+    }));
+    let told = told.next().await.unwrap();
+    let _ = crate::app::update(&mut whole, told);
+    for (window, index) in windows {
+        let viewer = whole.windows[&window].viewer().unwrap();
+        let gallery = viewer.gallery.as_ref().unwrap();
+        assert_eq!(gallery.unread(0..2), [index]);
+        assert!(gallery.reading.is_some());
+        assert_eq!(gallery.badge(index), Some(&Badge::animation()));
+        assert!(gallery.playing.is_none());
+        assert_eq!(gallery.sizes[index], Some((3000, 2000)), "until it is read");
+        assert!(steps(&whole, window).contains(&"a.gif".into()));
+    }
+
+    // What was made of the old version comes too late.
+    let late = Message::Made {
+        id,
+        index: 0,
+        path: "a.gif".into(),
+        result: Ok(Some(Picture {
+            handle: Handle::from_rgba(1, 1, vec![0; 4]),
+            ..animation.clone()
+        })),
+        making: started,
+    };
+    let _ = crate::app::update(&mut whole, Envelope::Win(first, late.into()));
+    assert!(shown(&whole) == old);
+
+    let new = Picture {
+        handle: Handle::from_rgba(1, 1, vec![1; 4]),
+        original: (2000, 3000),
+        ..animation
+    };
+    let making = Some(whole.shared.gallery.start_making("a.gif".into()));
+    let new = Message::Made {
+        id,
+        index: 0,
+        path: "a.gif".into(),
+        result: Ok(Some(new)),
+        making,
+    };
+    let _ = crate::app::update(&mut whole, Envelope::Win(first, new.into()));
+    assert!(shown(&whole) != old);
+    for (window, index) in windows {
+        let viewer = whole.windows[&window].viewer().unwrap();
+        let gallery = viewer.gallery.as_ref().unwrap();
+        assert_eq!(gallery.sizes[index], Some((2000, 3000)));
+        assert_eq!(gallery.badge(index), Some(&Badge::animation()));
+    }
+    // The pointer still rests on it.
+    let viewer = whole.windows[&first].viewer().unwrap();
+    assert!(viewer.gallery.as_ref().unwrap().playing.is_some());
+}
+
+#[tokio::test]
+async fn lost_events_count_as_a_change_of_all_that_is_loaded() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    made(&mut app, "b.png", Ok(Some(picture(Quality::Sharp, 300))));
+    send(&mut app, settled(&[], true));
+    let copies = &app.shared.gallery.copies;
+    assert!(copies.current("b.png".as_ref()).is_none());
+    let change = Change {
+        paths: Arc::default(),
+        lost: true,
+        held: Arc::default(),
+    };
+    send(&mut app, Message::Changed(change));
+    assert_eq!(gallery(&mut app).unread(0..2), [0, 1]);
+}
+
+#[tokio::test]
+async fn an_old_copy_never_stands_in_for_the_new_version() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    let key = std::path::Path::new("b.png");
+    made(&mut app, "b.png", Ok(Some(picture(Quality::Sharp, 300))));
+    assert!(copy_of(&app.shared, key).is_some());
+    send(&mut app, changed(&["b.png"]));
+    assert!(copy_of(&app.shared, key).is_none());
+    // The gallery shows it until the file is written.
+    assert!(app.shared.gallery.copies.picture(key).is_some());
+
+    // Neither does an old thumbnail in the gallery.
+    cache_thumb(&mut app, "a.png", 30, 20);
+    send(&mut app, changed(&["a.png"]));
+    view_all(&mut app);
+    let a = std::path::Path::new("a.png");
+    assert!(app.shared.gallery.copies.picture(a).is_none());
+}
+
+/// Write a photo of one `color`. `version` is when, so each one counts as new.
+fn paint(path: &Path, size: (u32, u32), color: [u8; 3], version: u64) {
+    let photo = image::RgbImage::from_pixel(size.0, size.1, image::Rgb(color));
+    photo.save(path).unwrap();
+    set_version(path, version);
+}
+
+fn set_version(path: &Path, version: u64) {
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    let written = std::time::UNIX_EPOCH + Duration::from_secs(1_000_000 + version);
+    file.set_modified(written).unwrap();
+}
+
+const OLD: [u8; 3] = [200, 0, 0];
+const NEW: [u8; 3] = [0, 0, 200];
+const SIZE: (u32, u32) = (600, 400);
+
+/// A gallery of a real photo, which is `OLD` and `SIZE`, and another one. The
+/// image being viewed is the other.
+async fn on_disk() -> (tempfile::TempDir, TestApp, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let [photo, other] = ["photo.png", "viewed.png"].map(|name| dir.path().join(name));
+    paint(&photo, SIZE, OLD, 0);
+    paint(&other, SIZE, OLD, 0);
+    let mut app = viewing_app(&[photo.to_str().unwrap(), other.to_str().unwrap()], 1);
+    let opening = start(&mut app, Message::Toggle);
+    #[cfg(feature = "disk-thumbs")]
+    app.shared.gallery.save_at(dir.path().join("saved"));
+    run(&mut app, vec![opening], |_| {}).await;
+    view_and_run(&mut app, |_| {}).await;
+    assert_eq!(seen(&app, &photo), Some(OLD));
+    (dir, app, photo)
+}
+
+/// Have the gallery do `tasks` and all that follows from them, with a `check`
+/// after every step.
+async fn run(app: &mut TestApp, mut tasks: Vec<Task<Envelope>>, check: impl Fn(&TestApp)) {
+    while !tasks.is_empty() {
+        for told in finish(Task::batch(std::mem::take(&mut tasks))).await {
+            if let Envelope::Win(_, message @ AppMessage::Gallery(_)) = told {
+                tasks.push(start(app, message));
+                check(app);
+            }
+        }
+    }
+}
+
+/// Bring every photo into view and load them.
+async fn view_and_run(app: &mut TestApp, check: impl Fn(&TestApp)) {
+    let list = gallery(app).list();
+    let tiles = (0..gallery(app).files.len()).map(|index| Visible {
+        index,
+        size: (300, 200),
+    });
+    let viewed = Message::Viewed {
+        list,
+        tiles: tiles.collect(),
+        scale: 1.0,
+    };
+    let task = start(app, viewed);
+    run(app, vec![task], check).await;
+}
+
+fn color(picture: &Picture) -> [u8; 3] {
+    let Handle::Rgba { pixels, .. } = &picture.handle else {
+        panic!("pixels");
+    };
+    [pixels[0], pixels[1], pixels[2]]
+}
+
+/// The color of the picture the gallery shows of `path`.
+fn seen(app: &TestApp, path: &Path) -> Option<[u8; 3]> {
+    app.shared.gallery.copies.picture(path).map(color)
+}
+
+/// The files to load a preview or a sharp picture of.
+fn to_load(app: &TestApp) -> Vec<&Path> {
+    let gallery = app.viewer().unwrap().gallery.as_ref().unwrap();
+    let work = gallery.work(&Source::Fs, &app.shared.gallery);
+    work.map(|(tile, _)| gallery.files[tile.index].as_path())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_changed_photo_shows_its_old_version_until_the_new_one_is_ready() {
+    for (case, expected) in [
+        ("same dimensions", Some(NEW)),
+        ("other dimensions", Some(NEW)),
+        ("unreadable", None),
+        ("gone", None),
+    ] {
+        let (_dir, mut app, photo) = on_disk().await;
+        match case {
+            "same dimensions" => paint(&photo, SIZE, NEW, 1),
+            "other dimensions" => paint(&photo, (400, 600), NEW, 1),
+            "unreadable" => {
+                std::fs::write(&photo, "no longer a photo").unwrap();
+                set_version(&photo, 1);
+            }
+            _ => std::fs::remove_file(&photo).unwrap(),
+        }
+        let name = photo.to_str().unwrap();
+        let check = |app: &TestApp| {
+            let gallery = app.viewer().unwrap().gallery.as_ref().unwrap();
+            let is_old = seen(app, &photo) == Some(OLD);
+            if case == "same dimensions" {
+                assert!(seen(app, &photo).is_some(), "{case}");
+            }
+            // Nothing is stretched, and it isn't taken for the new version.
+            assert!(!is_old || gallery.sizes[0] == Some(SIZE), "{case}");
+            assert!(!is_old || copy_of(&app.shared, &photo).is_none(), "{case}");
+        };
+        send(&mut app, changed(&[name]));
+        assert_eq!(seen(&app, &photo), Some(OLD), "{case}");
+        let task = start(&mut app, settled(&[name], false));
+        assert_eq!(seen(&app, &photo), Some(OLD), "{case}");
+        check(&app);
+        run(&mut app, vec![task], check).await;
+
+        assert_eq!(seen(&app, &photo), expected, "{case}");
+        let is_current = app.shared.gallery.copies.current(&photo).is_some();
+        assert_eq!(is_current, expected.is_some(), "{case}");
+        // Nothing is left to do, and no spinner says there is.
+        assert_eq!(to_load(&app), [&photo; 0], "{case}");
+        let shared = &app.shared.gallery;
+        let gallery = app.viewer().unwrap().gallery.as_ref().unwrap();
+        assert!(!gallery.loading && !gallery.is_loading(0, &Source::Fs, shared));
+        // What is saved is the new version, never the old one under its name.
+        #[cfg(feature = "disk-thumbs")]
+        if let Some(stamp) = crate::media::stamp::Stamp::of(&photo) {
+            let (container, name) = cache_key(&Source::Fs, &photo);
+            let saved = shared.disk().unwrap().load(&container, &name, stamp);
+            assert_eq!(saved.as_ref().map(color), expected, "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_old_picture_of_another_shape_goes_as_soon_as_that_is_known() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    for (size, stays) in [
+        (Some((3000, 2000)), true),
+        // Not every format says.
+        (None, true),
+        (Some((2000, 3000)), false),
+    ] {
+        made(&mut app, "a.png", Ok(Some(picture(Quality::Sharp, 300))));
+        for change in changes(start(&mut app, settled(&["a.png"], false))).await {
+            send(&mut app, change);
+        }
+        let (id, reading) = (gallery(&mut app).id, gallery(&mut app).readings);
+        let facts = Facts {
+            size,
+            ..Facts::default()
+        };
+        let batch = vec![(0, facts)];
+        send(&mut app, Message::SizesRead { id, reading, batch });
+        let copies = &app.shared.gallery.copies;
+        assert_eq!(copies.picture("a.png".as_ref()).is_some(), stays);
+        assert!(to_load(&app).contains(&Path::new("a.png")));
+    }
+}
+
+#[tokio::test]
+async fn a_file_is_left_alone_while_it_is_being_written() {
+    for quality in [Quality::Preview, Quality::Sharp] {
+        let mut app = showing(&["a.png"], 0);
+        made(&mut app, "a.png", Ok(Some(picture(quality, 300))));
+        let started = app.shared.gallery.start_making("a.png".into());
+        send(&mut app, changed(&["a.png"]));
+        // What was started before may fail on half a file.
+        let id = gallery(&mut app).id;
+        let failed = Message::Made {
+            id,
+            index: 0,
+            path: "a.png".into(),
+            result: Err(()),
+            making: Some(started),
+        };
+        send(&mut app, failed);
+        gallery(&mut app).failed.clear();
+        let reading = gallery(&mut app).readings;
+        let half = Facts {
+            size: Some((1, 1)),
+            ..Facts::default()
+        };
+        let batch = vec![(0, half)];
+        send(&mut app, Message::SizesRead { id, reading, batch });
+        look_at(&mut app, Vec::new());
+        view_all(&mut app);
+        assert!(to_load(&app).is_empty(), "{quality:?}");
+        let copies = &app.shared.gallery.copies;
+        assert!(copies.picture("a.png".as_ref()).is_some(), "{quality:?}");
+
+        for change in changes(start(&mut app, settled(&["a.png"], false))).await {
+            send(&mut app, change);
+        }
+        assert_eq!(to_load(&app), [Path::new("a.png")], "{quality:?}");
+        let copies = &app.shared.gallery.copies;
+        assert!(copies.picture("a.png".as_ref()).is_some(), "{quality:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_window_that_leaves_before_the_file_is_written_keeps_no_other_from_it() {
+    let (_dir, mut app, photo) = on_disk().await;
+    let name = photo.to_str().unwrap();
+    paint(&photo, SIZE, NEW, 1);
+    // Another window still claims the copy, and doesn't hear of the change.
+    let claimant = app.shared.gallery.copies.claimant();
+    let shown = HashSet::from([photo.clone()]);
+    app.shared.gallery.copies.show(shown, &claimant);
+    send(&mut app, changed(&[name]));
+    assert_eq!(to_load(&app), [&photo; 0]);
+
+    let TestApp { window, shared } = &mut app;
+    *window = viewing_app(&[name], 0).window;
+    collect(shared);
+    let opening = start(&mut app, Message::Toggle);
+    run(&mut app, vec![opening], |_| {}).await;
+    assert_eq!(seen(&app, &photo), Some(OLD));
+    view_and_run(&mut app, |app| assert!(seen(app, &photo).is_some())).await;
+    assert_eq!(seen(&app, &photo), Some(NEW));
+    assert_eq!(to_load(&app), [&photo; 0]);
+}
+
+#[tokio::test]
+async fn the_last_of_two_edits_in_a_row_wins() {
+    // Whether the first one's picture is ready before the second is written.
+    for is_ready in [false, true] {
+        let (_dir, mut app, photo) = on_disk().await;
+        let name = photo.to_str().unwrap();
+        let between = [0, 200, 0];
+        paint(&photo, SIZE, between, 1);
+        send(&mut app, changed(&[name]));
+        let mut tasks = Vec::new();
+        for change in changes(start(&mut app, settled(&[name], false))).await {
+            tasks.push(start(&mut app, change));
+        }
+        let result = make::sharp(
+            &Subject {
+                source: Source::Fs,
+                path: photo.clone(),
+                loaded: None,
+            },
+            target(&app.shared.config.advanced.gallery, 1.0, (300, 200), None),
+            &app.shared.pipeline.decode_opts(),
+            None,
+        );
+        let first = Message::Made {
+            id: gallery(&mut app).id,
+            index: 0,
+            path: photo.clone(),
+            result: result.map(Some).map_err(|_| ()),
+            making: Some(app.shared.gallery.start_making(photo.clone())),
+        };
+        let shown = if is_ready { between } else { OLD };
+        if is_ready {
+            send(&mut app, first.clone());
+        }
+        paint(&photo, SIZE, NEW, 2);
+        send(&mut app, changed(&[name]));
+        assert_eq!(seen(&app, &photo), Some(shown));
+        tasks.push(start(&mut app, settled(&[name], false)));
+        if !is_ready {
+            send(&mut app, first);
+        }
+        assert_eq!(seen(&app, &photo), Some(shown));
+        run(&mut app, tasks, |app| {
+            assert!([Some(shown), Some(NEW)].contains(&seen(app, &photo)));
+        })
+        .await;
+        assert_eq!(seen(&app, &photo), Some(NEW));
+        assert_eq!(to_load(&app), [&photo; 0]);
+    }
+}
+
+#[tokio::test]
+async fn the_badge_is_that_of_the_picture_until_the_new_version_has_its_own() {
+    let still = picture(Quality::Sharp, 300);
+    let animation = Picture {
+        kind: Kind::Animation,
+        ..still.clone()
+    };
+    for (new, badge) in [
+        (Ok(Some(animation.clone())), Some(Badge::animation())),
+        (Ok(Some(still)), None),
+        (Err(()), None),
+    ] {
+        let mut app = showing(&["a.gif"], 0);
+        made(&mut app, "a.gif", Ok(Some(animation.clone())));
+        for change in changes(start(&mut app, settled(&["a.gif"], false))).await {
+            send(&mut app, change);
+        }
+        assert_eq!(gallery(&mut app).badge(0), Some(&Badge::animation()));
+        // It could be anything by now.
+        rest(&mut app, Some(0));
+        assert!(gallery(&mut app).playing.is_none());
+        made(&mut app, "a.gif", new);
+        assert_eq!(gallery(&mut app).badge(0), badge.as_ref());
+        assert_eq!(gallery(&mut app).playing.is_some(), badge.is_some());
+    }
+}
+
+#[cfg(feature = "video")]
+#[tokio::test]
+async fn a_changed_video_has_its_new_length_once_that_is_read() {
+    let seconds = |seconds| Some(Duration::from_secs(seconds));
+    let video = |length| Picture {
+        kind: Kind::Video {
+            duration: seconds(length),
+        },
+        ..picture(Quality::Sharp, 300)
+    };
+    let mut app = showing(&["a.mp4"], 0);
+    let change = async |app: &mut TestApp| {
+        for change in changes(start(app, settled(&["a.mp4"], false))).await {
+            send(app, change);
+        }
+        (gallery(app).id, gallery(app).readings)
+    };
+    let _ = change(&mut app).await;
+    made(&mut app, "a.mp4", Ok(Some(video(5))));
+    assert_eq!(gallery(&mut app).badge(0), Some(&Badge::video(seconds(5))));
+    let (id, reading) = change(&mut app).await;
+    view_all(&mut app);
+    assert_eq!(gallery(&mut app).unread(0..1), [0]);
+    let facts = Facts {
+        size: Some((3000, 2000)),
+        duration: seconds(9),
+    };
+    let batch = vec![(0, facts)];
+    send(&mut app, Message::SizesRead { id, reading, batch });
+    assert_eq!(gallery(&mut app).badge(0), Some(&Badge::video(seconds(9))));
+    // The picture may come first.
+    let _ = change(&mut app).await;
+    view_all(&mut app);
+    made(&mut app, "a.mp4", Ok(Some(video(7))));
+    assert_eq!(gallery(&mut app).badge(0), Some(&Badge::video(seconds(7))));
+}
+
+/// What the galleries tell themselves about changed files once `task` is done.
+async fn changes(task: Task<Envelope>) -> Vec<AppMessage> {
+    let told = finish(task).await.into_iter();
+    told.filter_map(|told| match told {
+        Envelope::Win(_, told @ AppMessage::Gallery(Message::Changed(_))) => Some(told),
+        _ => None,
+    })
+    .collect()
 }
 
 /// A gallery playing the photo under the pointer.

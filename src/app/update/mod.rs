@@ -111,6 +111,14 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
         Envelope::Win(from, Message::Open(open::Message::NewWindow(target))) => {
             beside::open(app, from, target)
         }
+        #[cfg(feature = "gallery")]
+        Envelope::Win(_, message @ Message::Gallery(super::GalleryMessage::Changed(_))) => {
+            let App { shared, windows } = app;
+            Task::batch(windows.iter_mut().map(|(id, win)| {
+                let renewed = dispatch(win, shared, message.clone());
+                Envelope::wrap(*id, renewed)
+            }))
+        }
         Envelope::Win(id, message) => {
             #[cfg(feature = "disk-thumbs")]
             if let Message::Settings(crate::app::SettingsMessage::DiskThumbsCleared) = &message {

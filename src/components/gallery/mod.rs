@@ -10,7 +10,7 @@ pub(crate) use state::{Gallery, List, Store};
 pub(crate) use view::{toolbar_button, view};
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -98,6 +98,9 @@ pub enum Message {
         id: u64,
         since: Hidden,
     },
+    /// Files changed, and nothing saved of their old version is left. For every
+    /// window's gallery.
+    Changed(Change),
 }
 
 /// Since when a gallery is out of sight, as the counter that tells whether it
@@ -107,6 +110,15 @@ pub enum Hidden {
     Closed(u64),
     /// Its window went to the background.
     Background(u64),
+}
+
+#[derive(Debug, Clone)]
+pub struct Change {
+    paths: Arc<HashSet<PathBuf>>,
+    /// Other files may have changed too.
+    lost: bool,
+    /// Keeps the files from being loaded until the message is handled.
+    held: Arc<()>,
 }
 
 impl Message {
@@ -135,6 +147,15 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             let Some(gallery) = named(win, id).filter(|g| g.readings == reading) else {
                 return Task::none();
             };
+            for (index, facts) in &batch {
+                let path = &gallery.files[*index];
+                if let Some(size) = facts.size.filter(|_| !gallery.writing.contains(path)) {
+                    // An old picture would be stretched.
+                    let key = thumb_key(&Source::Fs, path);
+                    let copies = &mut shared.gallery.copies;
+                    copies.drop_outdated(&key, |old| old.original != size);
+                }
+            }
             gallery.learn(batch);
             let shape = shape(&shared.config.advanced.gallery);
             gallery.shown = gallery.shown || gallery.can_show(shape, area);
@@ -183,9 +204,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 // The file changed since.
                 return Task::none();
             }
+            let index = gallery.place(&path, index);
             match result {
                 Ok(Some(picture)) => {
-                    if let Some(index) = gallery.place(&path, index) {
+                    if let Some(index) = index {
                         gallery.learn_picture(index, &picture);
                     }
                     shared
@@ -195,7 +217,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 }
                 Ok(None) => {}
                 Err(()) => {
-                    gallery.failed.insert(path);
+                    if !gallery.writing.contains(&path) {
+                        shared.gallery.copies.drop_outdated(&key, |_| true);
+                    }
+                    gallery.fail(path, index);
                 }
             }
             // Every window's gallery is refreshed after this.
@@ -263,6 +288,23 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 shared.gallery.copies.release(&gallery.claimant);
             }
             Task::none()
+        }
+        Message::Changed(change) => {
+            for path in change.paths.iter() {
+                let key = thumb_key(&Source::Fs, path);
+                shared.gallery.end_making(&key, &change.held);
+            }
+            let Some(viewer) = win.viewer_mut().filter(|viewer| viewer.is_fs()) else {
+                return Task::none();
+            };
+            let Some(gallery) = viewer.gallery.as_mut() else {
+                return Task::none();
+            };
+            gallery.forget(&change.paths, change.lost);
+            if !gallery.open {
+                return Task::none();
+            }
+            Task::batch([refresh(win, shared), read_sizes(win, shared)])
         }
     }
 }
@@ -511,13 +553,14 @@ fn show(viewer: &mut Viewer, shared: &mut Shared) {
         // The filmstrip's own thumbnail stands in without loading anything.
         if copies.picture(&key).is_none()
             && let Some(thumb) = shared.thumbs.peek(&key)
+            && !shared.thumbs.is_outdated(&key)
         {
             copies.insert(key.clone(), stand_in(thumb), &gallery.claimant);
         }
-        if let Some(picture) = copies.picture(&key) {
+        if let Some(picture) = copies.current(&key) {
             gallery.learn_picture(index, picture);
         } else if gallery.badge(index).is_none() {
-            gallery.mark(index, None);
+            gallery.mark(index, copies.picture(&key).map(|old| old.kind));
         }
     }
 }
@@ -665,7 +708,7 @@ fn start_job(
     let index = tile.index;
     let path = gallery.files[index].clone();
     let key = thumb_key(source, &path);
-    let held = shared.gallery.copies.picture(&key);
+    let held = shared.gallery.copies.current(&key);
     let held = held
         .filter(|picture| picture.quality == Quality::Sharp)
         .map(|picture| (picture.size.1, picture.original.1));
@@ -729,7 +772,7 @@ fn start_playing(viewer: &mut Viewer, shared: &Shared) -> Task<AppMessage> {
     }
     let path = gallery.files[index].clone();
     let key = thumb_key(source, &path);
-    let kind = shared.gallery.copies.picture(&key).map(|copy| copy.kind);
+    let kind = shared.gallery.copies.current(&key).map(|copy| copy.kind);
     let (id, hover) = (gallery.id, gallery.hover);
     let played = move |frame| AppMessage::Gallery(Message::Played { id, hover, frame });
     let task = if crate::video::is_video(&path) {
@@ -813,13 +856,57 @@ pub(crate) fn on_state_change(win: &mut Window, shared: &mut Shared) -> Task<App
 }
 
 /// The gallery's copy of an image as a stand-in while the image itself loads.
-pub(crate) fn copy_of(shared: &Shared, key: &std::path::Path) -> Option<Thumb> {
-    let copy = shared.gallery.copies.picture(key)?;
+pub(crate) fn copy_of(shared: &Shared, key: &Path) -> Option<Thumb> {
+    let copy = shared.gallery.copies.current(key)?;
     (copy.quality == Quality::Sharp).then(|| Thumb {
         handle: copy.handle.clone(),
         size: copy.size,
         original_size: copy.original,
     })
+}
+
+/// The file is being written, so its copy is of the old version.
+pub(crate) fn mark_outdated(viewer: &mut Viewer, shared: &mut Shared, path: &Path) {
+    let key = thumb_key(&viewer.source, path);
+    shared.gallery.copies.mark_outdated(&key);
+    if let Some(gallery) = &mut viewer.gallery {
+        gallery.writing.insert(path.to_path_buf());
+    }
+}
+
+/// The files of this viewer's gallery that have a copy in memory.
+pub(crate) fn held<'a>(
+    viewer: &'a Viewer,
+    shared: &'a Shared,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    let files = viewer
+        .gallery
+        .iter()
+        .flat_map(|gallery| gallery.files.iter());
+    files
+        .filter(|path| {
+            let key = thumb_key(&viewer.source, path);
+            shared.gallery.copies.picture(&key).is_some()
+        })
+        .cloned()
+}
+
+/// Delete what is saved of the old version of `paths`, then have every gallery
+/// load the new one. They show the old one until then. `lost` says that others may
+/// have changed too.
+pub(crate) fn files_changed(
+    shared: &mut Shared,
+    paths: &HashSet<PathBuf>,
+    lost: bool,
+) -> Task<AppMessage> {
+    let keys = paths.iter().map(|path| thumb_key(&Source::Fs, path));
+    let change = Change {
+        held: shared.gallery.hold_back(keys),
+        paths: Arc::new(paths.clone()),
+        lost,
+    };
+    let changed = Task::done(AppMessage::Gallery(Message::Changed(change)));
+    delete_saved(shared, paths.iter().cloned().collect()).chain(changed)
 }
 
 /// Forget a file that was deleted or renamed, in memory and on disk.
@@ -848,10 +935,7 @@ fn delete_saved(shared: &Shared, paths: Vec<PathBuf>) -> Task<AppMessage> {
 }
 
 /// Delete the saved copies of files no longer in a folder. Blocking.
-pub(crate) fn reconcile<'a>(
-    container: &std::path::Path,
-    live: impl IntoIterator<Item = &'a std::ffi::OsStr>,
-) {
+pub(crate) fn reconcile<'a>(container: &Path, live: impl IntoIterator<Item = &'a std::ffi::OsStr>) {
     if let Some(disk) = DiskCopies::new(0) {
         disk.reconcile(container, live);
     }

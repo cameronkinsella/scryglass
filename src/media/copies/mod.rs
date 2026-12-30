@@ -129,6 +129,8 @@ struct Held {
     claims: Vec<Claim>,
     /// Clock value when it was last on screen.
     seen: u64,
+    /// The file has changed since. The picture is shown until there is a new one.
+    outdated: bool,
 }
 
 impl Held {
@@ -203,6 +205,31 @@ impl Copies {
         self.held.get(key).map(|held| &held.picture)
     }
 
+    /// The picture, unless its file has changed since.
+    pub fn current(&self, key: &Path) -> Option<&Picture> {
+        let held = self.held.get(key).filter(|held| !held.outdated)?;
+        Some(&held.picture)
+    }
+
+    pub fn is_outdated(&self, key: &Path) -> bool {
+        self.held.get(key).is_some_and(|held| held.outdated)
+    }
+
+    pub fn mark_outdated(&mut self, key: &Path) {
+        if let Some(held) = self.held.get_mut(key) {
+            held.outdated = true;
+        }
+    }
+
+    /// Drop an outdated picture that can't be shown for the new version, as `is_over`
+    /// tells.
+    pub fn drop_outdated(&mut self, key: &Path, is_over: impl FnOnce(&Picture) -> bool) {
+        let held = self.held.get(key);
+        if held.is_some_and(|held| held.outdated && is_over(&held.picture)) {
+            self.held.remove(key);
+        }
+    }
+
     /// `claimant`'s texture of an image, or another window's until it has one.
     pub fn texture(&self, key: &Path, claimant: &Claimant) -> Option<&Keepalive> {
         let claims = &self.held.get(key)?.claims;
@@ -242,16 +269,22 @@ impl Copies {
 
     /// Keep `picture` for `claimant`, unless a better one is already here.
     pub fn insert(&mut self, key: PathBuf, picture: Picture, claimant: &Claimant) {
+        // Its texture is shown until the new one is made, but not in another shape.
+        self.drop_outdated(&key, |old| old.original != picture.original);
         self.clock += 1;
         let seen = self.clock;
         match self.held.get_mut(&key) {
             Some(held) if held.picture.quality > picture.quality => {}
-            Some(held) => held.picture = picture,
+            Some(held) => {
+                held.picture = picture;
+                held.outdated = false;
+            }
             None => {
                 let held = Held {
                     picture,
                     claims: Vec::new(),
                     seen,
+                    outdated: false,
                 };
                 self.held.insert(key.clone(), held);
             }
@@ -329,7 +362,7 @@ impl Copies {
         }
     }
 
-    /// Forget an image whose file was deleted, renamed or changed.
+    /// Forget an image whose file was deleted or renamed.
     pub fn remove(&mut self, key: &Path) {
         self.held.remove(key);
     }
@@ -539,6 +572,50 @@ mod tests {
         copies.collect();
         assert!(held(&copies).is_empty());
         assert_eq!(copies.bytes(), 0);
+    }
+
+    #[test]
+    fn a_copy_of_an_older_version_is_not_current() {
+        let mut copies = Copies::new(u64::MAX);
+        let window = copies.claimant();
+        let key = Path::new("a");
+        insert(&mut copies, "a", &window);
+        assert!(copies.current(key).is_some());
+        copies.mark_outdated(key);
+        assert!(copies.current(key).is_none() && copies.picture(key).is_some());
+        insert(&mut copies, "a", &window);
+        assert!(copies.current(key).is_some());
+    }
+
+    #[test]
+    fn an_old_texture_stays_until_the_new_one_is_made_if_it_has_the_same_shape() {
+        let mut copies = Copies::new(u64::MAX);
+        let window = copies.claimant();
+        let key = Path::new("a");
+        for (original, stays) in [((100, 100), true), ((100, 50), false)] {
+            insert(&mut copies, "a", &window);
+            copies.set_texture(key, test_keepalive(), &any_fit(), &window);
+            copies.mark_outdated(key);
+            assert!(copies.texture(key, &window).is_some());
+            let new = Picture {
+                original,
+                ..picture(Quality::Sharp)
+            };
+            copies.insert(key.into(), new, &window);
+            assert_eq!(copies.texture(key, &window).is_some(), stays);
+            assert!(copies.fit(key, &window, (10, 10)).is_some());
+        }
+    }
+
+    #[test]
+    fn an_outdated_copy_counts_toward_the_limit() {
+        let mut copies = Copies::new(EACH);
+        let window = copies.claimant();
+        insert(&mut copies, "a", &window);
+        copies.mark_outdated(Path::new("a"));
+        assert_eq!(copies.bytes(), EACH);
+        insert(&mut copies, "b", &window);
+        assert_eq!(held(&copies), ["b"]);
     }
 
     #[test]

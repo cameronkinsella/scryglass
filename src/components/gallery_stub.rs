@@ -1,11 +1,12 @@
 //! Stands in for the gallery in builds without it.
 
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use iced::{Element, Task};
 
-use crate::app::state::Thumb;
+use crate::app::state::{Thumb, Viewer};
 use crate::app::{Message as AppMessage, Shared, Window};
 
 /// Nothing sends these.
@@ -69,6 +70,16 @@ pub(crate) fn on_config_change(_: &mut Window, _: &mut Shared) -> Task<AppMessag
 
 pub(crate) fn copy_of(_: &Shared, _: &Path) -> Option<Thumb> {
     None
+}
+
+pub(crate) fn mark_outdated(_: &mut Viewer, _: &mut Shared, _: &Path) {}
+
+pub(crate) fn held<'a>(_: &'a Viewer, _: &'a Shared) -> impl Iterator<Item = PathBuf> + 'a {
+    std::iter::empty()
+}
+
+pub(crate) fn files_changed(_: &mut Shared, _: &HashSet<PathBuf>, _: bool) -> Task<AppMessage> {
+    Task::none()
 }
 
 pub(crate) fn purge(_: &mut Shared, _: PathBuf) -> Task<AppMessage> {
