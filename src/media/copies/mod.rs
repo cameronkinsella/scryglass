@@ -12,6 +12,7 @@ pub mod disk;
 pub mod disk;
 pub mod make;
 pub mod play;
+pub mod sizes;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

@@ -633,6 +633,12 @@ mod tests {
         let displayed = turned_size((frame.width, frame.height), frame.rotation);
         assert_eq!((still.width, still.height), displayed);
         assert_eq!(still.native_size, displayed);
+        #[cfg(feature = "gallery")]
+        {
+            assert!(still.duration.is_some());
+            let probed = crate::video::probe(Path::new(&path));
+            assert_eq!(probed, Some((still.native_size, still.duration)));
+        }
     }
 
     #[test]

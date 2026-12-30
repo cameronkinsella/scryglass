@@ -10,6 +10,8 @@
 //! Reads run on blocking worker threads either way.
 
 use std::collections::HashMap;
+#[cfg(feature = "gallery")]
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -125,6 +127,14 @@ impl ArchiveIndex {
         self.entries.get(entry).map(|e| e.size)
     }
 
+    /// Which version of an entry an archive with the stamp `archive` holds.
+    pub fn entry_stamp(&self, entry: &Path, archive: Stamp) -> Stamp {
+        Stamp {
+            bytes: self.entry_size(entry).unwrap_or(archive.bytes),
+            ..archive
+        }
+    }
+
     /// Read one entry's bytes. Blocking, run on a worker.
     pub fn read(&self, entry: &Path) -> Result<Vec<u8>> {
         let name = &self
@@ -142,12 +152,57 @@ impl ArchiveIndex {
         }
     }
 
-    /// Which version of an entry an archive with the stamp `archive` holds.
-    pub fn entry_stamp(&self, entry: &Path, archive: Stamp) -> Stamp {
-        Stamp {
-            bytes: self.entry_size(entry).unwrap_or(archive.bytes),
-            ..archive
+    /// Hand each of `entries` to `visit` in one pass over the archive, until it
+    /// returns false. Reading them one by one would unpack a solid archive again
+    /// for each. A zip follows the order given, the others their own, and no
+    /// other entry is unpacked unless the format leaves no choice. Blocking, run
+    /// on a worker.
+    #[cfg(feature = "gallery")]
+    pub fn walk(
+        &self,
+        entries: &[&Path],
+        mut visit: impl FnMut(&Path, &mut dyn Read) -> bool,
+    ) -> Result<()> {
+        let mut wanted = Wanted(entries.iter().copied().collect());
+        if wanted.0.is_empty() {
+            return Ok(());
         }
+        let mut visit = |name: &str, reader: &mut dyn Read| visit(Path::new(name), reader);
+        match self.kind {
+            Kind::Zip => {
+                let file = BufReader::new(File::open(&self.archive_path)?);
+                let mut archive = zip::ZipArchive::new(file)?;
+                for entry in entries.iter().filter_map(|path| self.entries.get(*path)) {
+                    if let Ok(mut file) = archive.by_name(&entry.name)
+                        && !visit(&entry.name, &mut file)
+                    {
+                        break;
+                    }
+                }
+                Ok(())
+            }
+            Kind::Tar => walk_tar(open_tar(&self.archive_path)?, &mut wanted, visit),
+            Kind::TarGz => walk_tar(open_tar_gz(&self.archive_path)?, &mut wanted, visit),
+            Kind::SevenZ => walk_7z(&self.archive_path, &mut wanted, visit),
+            #[cfg(feature = "rar")]
+            Kind::Rar => walk_rar(&self.archive_path, &mut wanted, visit),
+        }
+    }
+}
+
+/// The entries a walk still has to visit.
+#[cfg(feature = "gallery")]
+struct Wanted<'a>(HashSet<&'a Path>);
+
+#[cfg(feature = "gallery")]
+impl Wanted<'_> {
+    /// Whether this is one of them, which it no longer is afterwards.
+    fn take(&mut self, name: &str) -> bool {
+        self.0.remove(Path::new(name))
+    }
+
+    fn is_done(&self) -> bool {
+        self.0.is_empty()
     }
 }
 
@@ -214,6 +269,23 @@ fn read_tar<R: Read>(mut archive: tar::Archive<R>, name: &str) -> Result<Vec<u8>
     Err(anyhow!("entry not found in tar"))
 }
 
+#[cfg(feature = "gallery")]
+fn walk_tar<R: Read>(
+    mut archive: tar::Archive<R>,
+    wanted: &mut Wanted<'_>,
+    mut visit: impl FnMut(&str, &mut dyn Read) -> bool,
+) -> Result<()> {
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let name = entry.path()?.to_string_lossy().into_owned();
+        let visited = entry.header().entry_type().is_file() && wanted.take(&name);
+        if visited && (!visit(&name, &mut entry) || wanted.is_done()) {
+            break;
+        }
+    }
+    Ok(())
+}
+
 // --- 7z ---
 
 fn list_7z(path: &Path) -> Result<Vec<Entry>> {
@@ -232,6 +304,31 @@ fn list_7z(path: &Path) -> Result<Vec<Entry>> {
 fn read_7z(path: &Path, name: &str) -> Result<Vec<u8>> {
     let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?;
     Ok(reader.read_file(name)?)
+}
+
+#[cfg(feature = "gallery")]
+fn walk_7z(
+    path: &Path,
+    wanted: &mut Wanted<'_>,
+    mut visit: impl FnMut(&str, &mut dyn Read) -> bool,
+) -> Result<()> {
+    use sevenz_rust2::EntryDecision;
+    let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())?;
+    let solid = reader.archive().is_solid;
+    reader.for_each_entries_with_decision(|entry, data| {
+        let visited = !entry.is_directory() && wanted.take(entry.name());
+        Ok(
+            if visited && (!visit(entry.name(), data) || wanted.is_done()) {
+                EntryDecision::Stop
+            } else if solid {
+                EntryDecision::Continue
+            } else {
+                // The entry has a block of its own, so its rest needn't be read.
+                EntryDecision::SkipBlock
+            },
+        )
+    })?;
+    Ok(())
 }
 
 // --- rar ---
@@ -269,6 +366,31 @@ fn read_rar(path: &Path, name: &str) -> Result<Vec<u8>> {
     Err(anyhow!("entry not found in rar"))
 }
 
+#[cfg(all(feature = "rar", feature = "gallery"))]
+fn walk_rar(
+    path: &Path,
+    wanted: &mut Wanted<'_>,
+    mut visit: impl FnMut(&str, &mut dyn Read) -> bool,
+) -> Result<()> {
+    let mut archive = unrar::Archive::new(path)
+        .open_for_processing()
+        .context("open rar")?;
+    while let Some(header) = archive.read_header().context("read rar header")? {
+        let name = header.entry().filename.to_string_lossy().into_owned();
+        if header.entry().is_file() && wanted.take(&name) {
+            // The library only unpacks an entry as a whole.
+            let (data, rest) = header.read().context("read rar entry")?;
+            if !visit(&name, &mut data.as_slice()) || wanted.is_done() {
+                break;
+            }
+            archive = rest;
+        } else {
+            archive = header.skip().context("skip rar entry")?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,7 +424,7 @@ mod tests {
         let path = dir.path().join("photos.tar");
         let mut builder = tar::Builder::new(File::create(&path).unwrap());
         let png = png_bytes();
-        for name in ["x.png", "skip.txt"] {
+        for name in ["x.png", "skip.txt", "y.png"] {
             let data: &[u8] = if name.ends_with(".png") {
                 &png
             } else {
@@ -316,6 +438,85 @@ mod tests {
         }
         builder.finish().unwrap();
         path
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn walking_visits_each_image_once_and_stops_when_told() {
+        let dir = TempDir::new().unwrap();
+        let sevenz = dir.path().join("photos.7z");
+        let source = dir.path().join("source");
+        std::fs::create_dir(&source).unwrap();
+        for name in ["one.png", "two.png", "skip.txt"] {
+            std::fs::write(source.join(name), png_bytes()).unwrap();
+        }
+        sevenz_rust2::compress_to_path(&source, &sevenz).unwrap();
+        for (path, images) in [(write_zip(&dir), 3), (write_tar(&dir), 2), (sevenz, 2)] {
+            let index = ArchiveIndex::open(&path).unwrap();
+            let entries = index.image_entries();
+            assert_eq!(entries.len(), images);
+            let entries: Vec<_> = entries.iter().map(PathBuf::as_path).collect();
+            let mut seen = Vec::new();
+            index
+                .walk(&entries, |entry, reader| {
+                    // A partly read entry must not upset the next one.
+                    let mut start = [0; 8];
+                    reader.read_exact(&mut start).unwrap();
+                    assert_eq!(start, png_bytes()[..8]);
+                    seen.push(entry.to_path_buf());
+                    true
+                })
+                .unwrap();
+            if index.kind != Kind::Zip {
+                seen.sort();
+            }
+            assert_eq!(seen, entries);
+
+            let mut visits = 0;
+            index
+                .walk(&entries, |_, _| {
+                    visits += 1;
+                    false
+                })
+                .unwrap();
+            assert_eq!(visits, 1);
+
+            let last = entries[images - 1];
+            let mut seen = Vec::new();
+            index
+                .walk(&[last], |entry, _| {
+                    seen.push(entry.to_path_buf());
+                    true
+                })
+                .unwrap();
+            assert_eq!(seen, [last]);
+        }
+    }
+
+    /// `a.mp4` in this archive fails its checksum, so it can't be unpacked.
+    #[cfg(all(feature = "rar", feature = "gallery"))]
+    #[test]
+    fn walking_a_rar_unpacks_only_what_is_asked_for() {
+        const RAR: &[u8] = b"Rar!\x1a\x07\x01\x003\x92\xb5\xe5\n\x01\x05\x06\x00\x05\x01\x01\
+            \x80\x80\x00\xa9\x07T\x15\x15\x02\x02\x90\x00\x04\x90\x00\x20\xe1QN\x9f\x80\x00\x00\
+            \x05a.mp4Not a real video\x9e\x0c\xb4%\x15\x02\x02\xc8\x00\x04\xc8\x00\x20\xcft\xd8\xb1\
+            \x80\x00\x00\x05b.png\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x04\x00\x00\x00\
+            \x02\x08\x00\x00\x00\x00Z\xc3\"\xbf\x00\x00\x00\x0fIDATx\xdac`dbfa\x00\x11\x00\x00d\
+            \x00\x15\xf6\xb18*\x00\x00\x00\x00IEND\xaeB`\x82\x1dwVQ\x03\x05\x04\x00";
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a.rar");
+        std::fs::write(&path, RAR).unwrap();
+        let index = ArchiveIndex::open(&path).unwrap();
+        let walk = |name| {
+            let mut read = Vec::new();
+            index.walk(&[Path::new(name)], |_, entry| {
+                entry.read_to_end(&mut read).is_ok()
+            })?;
+            Ok::<_, anyhow::Error>(read)
+        };
+        assert!(walk("b.png").unwrap().starts_with(b"\x89PNG"));
+        #[cfg(feature = "video")]
+        assert!(walk("a.mp4").is_err());
     }
 
     #[test]
@@ -402,7 +603,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let index = ArchiveIndex::open(&write_tar(&dir)).unwrap();
         let entries = index.image_entries();
-        assert_eq!(entries, [PathBuf::from("x.png")]);
+        assert_eq!(entries, ["x.png", "y.png"].map(PathBuf::from));
         assert_eq!(index.read(Path::new("x.png")).unwrap(), png_bytes());
     }
 }
