@@ -67,6 +67,8 @@ struct Row {
     /// fraction of a pixel.
     y: f64,
     height: f32,
+    /// Photos came or went since it was laid out.
+    changed: bool,
 }
 
 /// Where every photo goes at one width.
@@ -101,7 +103,12 @@ impl Layout {
         let mut y = 0.0;
         let (breaks, pin) = breaks(&ratios, shape, width, pin, held);
         for (start, height) in breaks {
-            rows.push(Row { start, y, height });
+            rows.push(Row {
+                start,
+                y,
+                height,
+                changed: false,
+            });
             y += f64::from(height) + f64::from(GAP);
         }
         Self {
@@ -110,6 +117,36 @@ impl Layout {
             width,
             height: (y - f64::from(GAP)).max(0.0),
             pin,
+        }
+    }
+
+    /// The same rows for a changed list of `count` photos, still in the same order.
+    /// `places` says where each photo is in it, if it's there.
+    pub fn renumbered(&self, places: &[Option<usize>], count: usize) -> Self {
+        let mut sizes = vec![None; count];
+        // Where each photo is now, or the next one if it's gone.
+        let mut starts = vec![count; places.len() + 1];
+        for (tile, place) in places.iter().enumerate().rev() {
+            starts[tile] = place.unwrap_or(starts[tile + 1]);
+            if let Some(place) = place {
+                sizes[*place] = self.sizes[tile];
+            }
+        }
+        let rows = (0..self.row_count()).map(|index| {
+            let (row, tiles) = (self.row(index), self.tiles(index));
+            let (start, end) = (starts[tiles.start], starts[tiles.end]);
+            let is_same = end - start == tiles.len() && places[tiles].iter().all(Option::is_some);
+            Row {
+                start,
+                changed: row.changed || !is_same,
+                ..row
+            }
+        });
+        Self {
+            sizes: sizes.into(),
+            rows: rows.collect(),
+            pin: starts[self.pin],
+            ..*self
         }
     }
 
@@ -149,6 +186,7 @@ impl Layout {
                 start: 0,
                 y: 0.0,
                 height: 0.0,
+                changed: false,
             };
         };
         let beyond = row - nearest;
@@ -156,6 +194,7 @@ impl Layout {
             start: if beyond > 0 { self.len() } else { edge.start },
             y: edge.y + beyond as f64 * (f64::from(edge.height) + f64::from(GAP)),
             height: edge.height,
+            changed: beyond == 0 && edge.changed,
         }
     }
 
@@ -266,7 +305,9 @@ impl Layout {
     /// Whether `row` has the same photos, of the same sizes, as a row of `other`.
     pub fn has_row(&self, row: isize, other: &Self, other_row: isize) -> bool {
         let tiles = self.tiles(row);
-        tiles == other.tiles(other_row) && self.sizes[tiles.clone()] == other.sizes[tiles]
+        tiles == other.tiles(other_row)
+            && !other.row(other_row).changed
+            && self.sizes[tiles.clone()] == other.sizes[tiles]
     }
 
     /// The photo itself inside a tile of `cell`: all of it, or its full size
@@ -312,7 +353,10 @@ fn breaks(
     if let Some(held) = held.filter(|held| held.len() == count) {
         for row in 0..held.row_count() {
             let tiles = held.tiles(row);
-            held_starts[tiles.end] = Some(tiles.start);
+            // A row can have lost all its photos.
+            if !tiles.is_empty() {
+                held_starts[tiles.end] = Some(tiles.start);
+            }
         }
     }
     // The cheapest way to lay out the first n photos, and its last row.
@@ -736,6 +780,44 @@ pub mod tests {
             let lengths = row_lengths(&pinned);
             assert_eq!(lengths[first as usize..], row_lengths(&alone));
         }
+    }
+
+    #[test]
+    fn a_row_that_lost_its_photos_leaves_the_others_held() {
+        let shape = Shape::default();
+        let before = shuffled(60);
+        let mut rearranged = 0;
+        for width in (700..1400).step_by(20) {
+            let old = Layout::new(before.clone(), shape, width as f32);
+            let width = width as f32 * 1.1;
+            for row in 0..old.row_count() {
+                let gone = old.tiles(row);
+                let after = [&before[..gone.start], &before[gone.end..]].concat();
+                let place = |tile| match tile {
+                    tile if gone.contains(&tile) => None,
+                    tile if tile < gone.start => Some(tile),
+                    tile => Some(tile - gone.len()),
+                };
+                let places: Vec<_> = (0..before.len()).map(place).collect();
+                let held = old.renumbered(&places, after.len());
+                assert!(held.tiles(row).is_empty());
+
+                let rows = (0..held.row_count()).map(|row| held.tiles(row));
+                let rows: Vec<_> = rows.filter(|tiles| !tiles.is_empty()).collect();
+                let can_stay = rows.iter().all(|tiles| {
+                    let total: f32 = after[tiles.clone()].iter().map(|size| ratio(*size)).sum();
+                    let height = (width - GAP * (tiles.len() - 1) as f32) / total;
+                    HOLD.contains(&(height / shape.target(total / tiles.len() as f32)))
+                });
+                if can_stay {
+                    let new = |held| Layout::pinned(after.clone().into(), shape, width, 0, held);
+                    let kept: Vec<_> = rows.iter().map(|tiles| tiles.start).collect();
+                    assert_eq!(starts(&new(Some(&held))), kept, "row {row}, {width} wide");
+                    rearranged += usize::from(starts(&new(None)) != kept);
+                }
+            }
+        }
+        assert!(rearranged > 0, "they would have stayed anyway");
     }
 
     #[test]

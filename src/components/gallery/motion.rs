@@ -108,7 +108,6 @@ impl Motion {
     /// Start moving from what `old` showed at `now` to `new`.
     pub fn carry(&mut self, old: View<'_>, new: View<'_>, now: Instant) {
         let strips = self.strips(old, now);
-        // With photos added or removed, an index no longer names the same one.
         let (Some(first), Some(last)) = (strips.first(), strips.last()) else {
             return self.0 = None;
         };

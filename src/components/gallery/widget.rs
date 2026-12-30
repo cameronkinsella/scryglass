@@ -466,30 +466,38 @@ struct State {
 }
 
 impl State {
-    /// Take in a changed file list, staying at the same file.
+    /// Take in a changed file list, staying at the same file. The photos slide to
+    /// their new places if they are still in the same order.
     fn follow(&mut self, files: &Arc<[PathBuf]>) {
         if Arc::ptr_eq(&self.files, files) {
             return;
         }
         let old = std::mem::replace(&mut self.files, files.clone());
+        let places = places(&old, files);
         if let Some(anchor) = self.anchor() {
-            let tile = same_file(&old, anchor.tile, files);
+            let tile = nearest_place(&places, anchor.tile);
             self.anchor = Some(Anchor {
                 tile: tile.unwrap_or(anchor.tile.min(files.len().saturating_sub(1))),
                 ..anchor
             });
         }
-        // The old numbers mean other files now, so nothing carries over.
-        self.layout = None;
-        self.drawn = None;
-        self.motion = Motion::default();
+        self.highlighted = self
+            .highlighted
+            .and_then(|tile| nearest_place(&places, tile));
+        // The old numbers mean other files now.
+        let (layout, drawn) = (self.layout.take(), self.drawn.take());
+        if let Some(places) = in_order(places) {
+            let renumbered =
+                |layout: Arc<Layout>| Arc::new(layout.renumbered(&places, files.len()));
+            self.layout = layout.map(renumbered);
+            self.drawn = drawn.map(|(layout, scroll)| (renumbered(layout), scroll));
+        } else {
+            self.motion = Motion::default();
+        }
         self.empty.clear();
         self.viewed = None;
         self.pressed = None;
         self.touched = None;
-        self.highlighted = self
-            .highlighted
-            .and_then(|tile| same_file(&old, tile, files));
         // The app stopped what was playing, so the pointer has to rest again.
         self.hovered = None;
         self.rests_at = None;
@@ -752,19 +760,54 @@ impl State {
     }
 }
 
-/// Where the file at `index` of `old` is in `new`. If it is gone, the nearest
-/// one after it that isn't, or else before it.
-fn same_file(old: &[PathBuf], index: usize, new: &[PathBuf]) -> Option<usize> {
-    let places: HashMap<&Path, usize> = new
+/// Where each file of `old` is in `new`. One with another in its place was
+/// renamed, and counts as the same.
+fn places(old: &[PathBuf], new: &[PathBuf]) -> Vec<Option<usize>> {
+    let by_path: HashMap<&Path, usize> = new
         .iter()
         .enumerate()
         .map(|(place, path)| (path.as_path(), place))
         .collect();
-    let (before, after) = old.split_at(index.min(old.len()));
-    after
-        .iter()
-        .chain(before.iter().rev())
-        .find_map(|path| places.get(path.as_path()).copied())
+    let places = old.iter().map(|path| by_path.get(path.as_path()).copied());
+    let mut places: Vec<_> = places.collect();
+    let mut gone = (0..old.len()).filter(|index| places[*index].is_none());
+    if let (Some(index), None) = (gone.next(), gone.next())
+        && old.len() == new.len()
+        && !places.contains(&Some(index))
+    {
+        places[index] = Some(index);
+    }
+    places
+}
+
+/// Where the file at `index` is now. If it is gone, the nearest one after it
+/// that isn't, or else before it.
+fn nearest_place(places: &[Option<usize>], index: usize) -> Option<usize> {
+    let (before, after) = places.split_at(index.min(places.len()));
+    let mut found = after.iter().chain(before.iter().rev()).flatten();
+    found.next().copied()
+}
+
+/// `places` without the one file that moved past others, as a renamed one does.
+/// `None` if more of them are in another order, or none is left.
+fn in_order(mut places: Vec<Option<usize>>) -> Option<Vec<Option<usize>>> {
+    let is_ordered = |places: &[Option<usize>]| places.iter().flatten().is_sorted();
+    if is_ordered(&places) {
+        return places.iter().any(Option::is_some).then_some(places);
+    }
+    let left = (0..places.len()).filter(|index| places[*index].is_some());
+    let left: Vec<usize> = left.collect();
+    let swapped = left
+        .windows(2)
+        .find(|pair| places[pair[0]] > places[pair[1]])?;
+    for index in swapped {
+        let place = places[*index].take();
+        if is_ordered(&places) {
+            return Some(places);
+        }
+        places[*index] = place;
+    }
+    None
 }
 
 impl Anchor {
@@ -1522,6 +1565,182 @@ mod tests {
         }
     }
 
+    /// A gallery of files that come, go and move, with sizes that go by name.
+    struct Folder {
+        state: State,
+        names: Vec<usize>,
+        /// By name.
+        sizes: Sizes,
+        now: Instant,
+    }
+
+    impl Folder {
+        fn new(count: usize, open_at: usize) -> Self {
+            let sizes = mixed(&FOLDER, 1000);
+            let mut state = opened(&sizes[..count].into(), open_at, 1200.0);
+            state.files = files(0..count);
+            Self {
+                now: state.now.unwrap(),
+                names: (0..count).collect(),
+                sizes,
+                state,
+            }
+        }
+
+        fn change(&mut self, change: impl FnOnce(&mut Vec<usize>)) {
+            change(&mut self.names);
+            self.state.follow(&files(self.names.clone()));
+            let sizes = self.names.iter().map(|name| self.sizes[*name]);
+            resize_at(&mut self.state, &sizes.collect(), 1200.0, self.now);
+        }
+
+        /// What is on screen, by name.
+        fn shown(&self) -> Vec<(usize, Rectangle)> {
+            let screen = Rectangle::with_size(Size::new(1200.0, VIEW));
+            let tiles = shown(&self.state, self.now).into_iter();
+            tiles
+                .filter(|tile| tile.bounds.intersects(&screen))
+                .map(|tile| (self.names[tile.index], tile.bounds))
+                .collect()
+        }
+
+        /// The names in the row of `name`.
+        fn row(&self, name: usize) -> Vec<usize> {
+            let layout = self.state.layout.as_ref().unwrap();
+            let tile = self.names.iter().position(|other| *other == name);
+            let row = layout.tiles(layout.row_of(tile.unwrap()));
+            row.map(|tile| self.names[tile]).collect()
+        }
+
+        /// Let the photos slide until they rest, locked together all the way.
+        fn slide(&mut self, case: &str) {
+            for _ in 0..12 {
+                assert_rigid(&self.state, self.now, case);
+                self.now += Duration::from_millis(16);
+                self.state.advance(VIEW, self.now);
+            }
+            assert!(!self.state.motion.is_animating(self.now), "{case}");
+            let layout = self.state.layout.as_ref().unwrap();
+            let view = view(layout, self.state.scroll, VIEW);
+            for (name, at) in self.shown() {
+                let tile = self.names.iter().position(|other| *other == name).unwrap();
+                let rest = view.rest(layout.row_of(tile), tile);
+                assert!(is_near(at, rest), "{case}");
+            }
+        }
+    }
+
+    fn is_near(a: Rectangle, b: Rectangle) -> bool {
+        let sides = |of: Rectangle| [of.x, of.y, of.width, of.height];
+        let mut pairs = sides(a).into_iter().zip(sides(b));
+        pairs.all(|(a, b)| (a - b).abs() < 0.5)
+    }
+
+    #[test]
+    fn photos_slide_into_place_after_one_goes() {
+        for open_at in [0, 60, 119] {
+            let in_view = Folder::new(120, open_at).shown();
+            for (gone, _) in in_view {
+                let mut folder = Folder::new(120, open_at);
+                let before = folder.shown();
+                let (_, place) = *before.iter().find(|(name, _)| *name == gone).unwrap();
+                let row = folder.row(gone);
+                folder.change(|names| names.retain(|name| *name != gone));
+
+                let case = format!("{gone} went, from {open_at}");
+                assert!(folder.state.motion.is_animating(folder.now), "{case}");
+                // Only what was beside it in its row closes up at once. All else
+                // starts out where it was.
+                let after = folder.shown();
+                for (name, was) in &before {
+                    let closes_up = row.contains(name) && was.x >= place.x;
+                    let stays = after.iter().any(|(n, is)| n == name && is_near(*was, *is));
+                    assert!(closes_up || stays, "{name} jumped, {case}");
+                }
+                folder.slide(&case);
+            }
+        }
+    }
+
+    #[test]
+    fn photos_slide_into_place_after_one_moves_or_comes() {
+        let open_at = 150;
+        let folder = Folder::new(300, open_at);
+        let shown = folder.shown();
+        let moved = shown[shown.len() / 2].0;
+        for (from, to) in [(moved, 0), (moved, 299), (moved, moved + 4), (0, moved)] {
+            let mut folder = Folder::new(300, open_at);
+            let before = folder.shown();
+            let rows = [folder.row(from), folder.row(to)].concat();
+            folder.change(|names| {
+                let name = names.remove(from);
+                names.insert(to, name);
+            });
+            let case = format!("{from} moved to {to}");
+            assert!(folder.state.motion.is_animating(folder.now), "{case}");
+            let after = folder.shown();
+            for (name, was) in &before {
+                let stays = after.iter().any(|(n, is)| n == name && is_near(*was, *is));
+                assert!(rows.contains(name) || stays, "{name} jumped, {case}");
+            }
+            folder.slide(&case);
+        }
+
+        let mut folder = Folder::new(300, open_at);
+        folder.change(|names| names.insert(moved, 500));
+        assert!(folder.state.motion.is_animating(folder.now));
+        folder.slide("a file came");
+    }
+
+    #[test]
+    fn files_that_go_during_a_slide_keep_photos_locked_together() {
+        for open_at in [0, 150, 299] {
+            let mut folder = Folder::new(300, open_at);
+            for step in 0..60_u64 {
+                let random = step.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+                let shown = folder.shown();
+                let (name, _) = shown[random as usize % shown.len()];
+                folder.change(|names| names.retain(|other| *other != name));
+                for _ in 0..=random % 7 {
+                    assert_rigid(&folder.state, folder.now, &format!("step {step}"));
+                    folder.now += Duration::from_millis(18);
+                    folder.state.advance(VIEW, folder.now);
+                }
+            }
+            folder.slide("the last one");
+        }
+    }
+
+    #[test]
+    fn a_renamed_photo_stays_where_it_is() {
+        let mut folder = Folder::new(300, 150);
+        let shown = folder.shown();
+        let renamed = shown[shown.len() / 2].0;
+        folder.state.highlighted = Some(renamed);
+        // It is as large as before, under a name of its own.
+        let as_large = |name: &usize| folder.sizes[*name] == folder.sizes[renamed];
+        let new = (300..1000).find(as_large).unwrap();
+        folder.change(|names| names[renamed] = new);
+        assert!(!folder.state.motion.is_animating(folder.now));
+        assert_eq!(folder.state.highlighted, Some(renamed));
+        let after = folder.shown().into_iter();
+        let after = after.map(|(name, at)| (if name == new { renamed } else { name }, at));
+        assert!(after.eq(shown));
+    }
+
+    #[test]
+    fn a_slide_goes_on_when_the_same_files_are_listed_again() {
+        let mut folder = Folder::new(300, 150);
+        let gone = folder.shown()[3].0;
+        folder.change(|names| names.retain(|name| *name != gone));
+        folder.now += Duration::from_millis(50);
+        folder.state.advance(VIEW, folder.now);
+        let before = folder.shown();
+        folder.change(|_| {});
+        assert!(folder.state.motion.is_animating(folder.now));
+        assert_eq!(folder.shown(), before);
+    }
+
     fn files(names: impl IntoIterator<Item = usize>) -> Arc<[PathBuf]> {
         names
             .into_iter()
@@ -2000,13 +2219,13 @@ mod tests {
 
         // Ten files at the start went away.
         state.follow(&files(10..3000));
-        resize(&mut state, &sizes(2990), 1000.0);
+        resize(&mut state, &before[10..].into(), 1000.0);
         let layout = state.layout.clone().unwrap();
         assert_eq!(Anchor::at(&layout, state.scroll).tile, first - 10);
         assert!(!state.motion.is_animating(state.now.unwrap()));
 
         // As many files, but others.
-        state.follow(&files(11..3001));
+        state.follow(&files(5000..7990));
         resize(&mut state, &mixed(&FOLDER, 2990), 1000.0);
         assert!(!state.motion.is_animating(state.now.unwrap()));
     }
@@ -2014,10 +2233,33 @@ mod tests {
     #[test]
     fn a_file_that_went_away_gives_its_place_to_the_next() {
         let old = files(0..6);
-        assert_eq!(same_file(&old, 3, &files([5, 3])), Some(1));
-        assert_eq!(same_file(&old, 3, &files([0, 5])), Some(1));
-        assert_eq!(same_file(&old, 3, &files([0, 1])), Some(1));
-        assert_eq!(same_file(&old, 3, &files([])), None);
+        let third = |new: Vec<usize>| nearest_place(&places(&old, &files(new)), 3);
+        assert_eq!(third(vec![5, 3]), Some(1));
+        assert_eq!(third(vec![0, 5]), Some(1));
+        assert_eq!(third(vec![0, 1]), Some(1));
+        assert_eq!(third(vec![]), None);
+        // Renamed.
+        assert_eq!(third(vec![0, 1, 2, 9, 4, 5]), Some(3));
+    }
+
+    #[test]
+    fn only_one_file_can_move_past_others_for_the_rest_to_slide() {
+        let old = files(0..6);
+        let order = |new: Vec<usize>| in_order(places(&old, &files(new)));
+        let all = |places: [usize; 6]| Some(places.map(Some).to_vec());
+        assert_eq!(order(vec![0, 1, 2, 3, 4, 5]), all([0, 1, 2, 3, 4, 5]));
+        assert_eq!(order(vec![0, 7, 1, 2, 3, 4, 5]), all([0, 2, 3, 4, 5, 6]));
+        let moved = |at: usize, mut places: Vec<Option<usize>>| {
+            places.insert(at, None);
+            Some(places)
+        };
+        let [a, b, c, d, e, f] = [0, 1, 2, 3, 4, 5].map(Some);
+        assert_eq!(order(vec![1, 2, 3, 4, 0, 5]), moved(0, vec![a, b, c, d, f]));
+        assert_eq!(order(vec![0, 4, 1, 2, 3, 5]), moved(4, vec![a, c, d, e, f]));
+        assert_eq!(order(vec![5, 4, 3, 2, 1, 0]), None);
+        assert_eq!(order(vec![1, 0, 3, 2, 4, 5]), None);
+        assert_eq!(order(vec![7, 8, 9]), None);
+        assert_eq!(order(vec![]), None);
     }
 
     #[test]
