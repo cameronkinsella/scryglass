@@ -20,6 +20,10 @@ impl DiskThumbs {
         None
     }
 
+    pub fn refresh(&self, _container: &Path, _name: &OsStr) -> bool {
+        false
+    }
+
     pub fn store(
         &self,
         _container: &Path,

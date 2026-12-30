@@ -55,8 +55,29 @@ impl<T> ImageCache<T> {
         self.entries.contains_key(path)
     }
 
-    /// Fetch a cached value (recency is tracked by insertion, not access, since
-    /// the render paths read through `peek`).
+    pub fn budget(&self) -> usize {
+        self.budget
+    }
+
+    /// Bytes a cached value costs, or `None` when it isn't cached.
+    pub fn cost(&self, path: &Path) -> Option<usize> {
+        self.entries.get(path).map(|e| e.bytes)
+    }
+
+    /// Make an entry the last in line for eviction.
+    pub fn touch(&mut self, path: &Path) {
+        let Some(entry) = self.entries.get_mut(path) else {
+            return;
+        };
+        if let Some(key) = self.order.remove(&entry.last_used) {
+            self.clock += 1;
+            entry.last_used = self.clock;
+            self.order.insert(self.clock, key);
+        }
+    }
+
+    /// Fetch a cached value without changing its place in the eviction order,
+    /// since the render paths read through this.
     pub fn peek(&self, path: &Path) -> Option<&T> {
         self.entries.get(path).map(|e| &e.value)
     }
@@ -187,6 +208,27 @@ mod tests {
         assert!(cache.contains(Path::new("a.png")));
         assert!(!cache.contains(Path::new("b.png")));
         assert!(cache.contains(Path::new("c.png")));
+    }
+
+    #[test]
+    fn a_touched_entry_goes_last() {
+        let mut cache: ImageCache<u8> = ImageCache::new(100);
+        cache.insert("a.png".into(), 1, 40);
+        cache.insert("b.png".into(), 2, 40);
+        cache.touch(Path::new("a.png"));
+        cache.touch(Path::new("missing.png"));
+        cache.insert("c.png".into(), 3, 40);
+        assert!(cache.contains(Path::new("a.png")));
+        assert!(!cache.contains(Path::new("b.png")));
+        assert_eq!(cache.used_bytes(), 80);
+    }
+
+    #[test]
+    fn cost_reports_only_cached_entries() {
+        let mut cache: ImageCache<u8> = ImageCache::new(100);
+        cache.insert("a.png".into(), 1, 40);
+        assert_eq!(cache.cost(Path::new("a.png")), Some(40));
+        assert_eq!(cache.cost(Path::new("b.png")), None);
     }
 
     #[test]

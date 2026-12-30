@@ -7,6 +7,9 @@ pub enum Message {
     DiskCacheSize(u64),
     #[cfg(feature = "disk-thumbs")]
     ClearDiskThumbs,
+    /// The saved thumbnails are gone, for every window.
+    #[cfg(feature = "disk-thumbs")]
+    DiskThumbsCleared,
     SetLanguage(LanguageChoice),
     SetPrefetchDepth(usize),
     ToggleReadOnly,
@@ -132,10 +135,19 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 Task::future(async move {
                     let _ = tokio::task::spawn_blocking(move || disk.clear()).await;
                 })
-                .then(move |_| probe_disk_cache_size(&pipeline)),
+                .then(move |_| {
+                    Task::batch([
+                        Task::done(AppMessage::Settings(Message::DiskThumbsCleared)),
+                        probe_disk_cache_size(&pipeline),
+                    ])
+                }),
                 push_toast(win, shared, ToastKind::Info, fl!("thumb-store-cleared")),
             ])
         }
+
+        // Handled for all windows in `route`.
+        #[cfg(feature = "disk-thumbs")]
+        Message::DiskThumbsCleared => Task::none(),
 
         Message::SetLanguage(language) => {
             shared.config.standard.display.language = language;
@@ -215,6 +227,30 @@ mod widget;
 mod tests {
     use super::*;
     use crate::app::test_support::empty_app;
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn clearing_the_store_reports_when_it_is_empty() {
+        use iced::futures::StreamExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let saved = dir.path().join("bucket");
+        std::fs::create_dir(&saved).unwrap();
+        let mut app = empty_app();
+        let disk = crate::media::disk_thumbs::DiskThumbs::at(dir.path().to_path_buf());
+        app.shared.pipeline = crate::media::pipeline::Pipeline::new(Some(disk));
+        let task = update(&mut app.window, &mut app.shared, Message::ClearDiskThumbs);
+        let mut stream = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = stream.next().await {
+            if let iced_runtime::Action::Output(AppMessage::Settings(Message::DiskThumbsCleared)) =
+                action
+            {
+                assert!(!saved.exists());
+                return;
+            }
+        }
+        panic!("the windows were never told");
+    }
 
     #[test]
     fn choosing_a_language_records_it() {

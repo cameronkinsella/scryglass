@@ -155,6 +155,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::DecodeFailed { .. }
                 | media::Message::AnimDecoded { .. }
                 | media::Message::ThumbLoaded { .. }
+                | media::Message::ThumbPrepared { .. }
                 | media::Message::FileSizeProbed(_, _)
                 | media::Message::Resorted(_)
                 | media::Message::SortCompleted { .. }

@@ -59,7 +59,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 if viewer.in_flight_thumbs.is_empty() {
                     Task::batch(fire_thumbnailer(
                         &pipeline,
-                        &shared.thumbs,
+                        &mut shared.thumbs,
                         viewer,
                         3,
                         window_w,
@@ -100,7 +100,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             viewer.in_flight_thumbs.clear();
             Task::batch(fire_thumbnailer(
                 &pipeline,
-                &shared.thumbs,
+                &mut shared.thumbs,
                 viewer,
                 3,
                 window_w,
