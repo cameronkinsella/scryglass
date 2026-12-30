@@ -22,11 +22,11 @@ pub(crate) use tiles::{fire_tiles, settle_tiles};
 use iced::Size;
 use iced::widget::image::Handle;
 
+use crate::app::Shared;
 use crate::app::state::{DisplayedImage, Thumb, Viewer};
 use crate::app::viewer_math::{auto_zoom, compute_zoom};
 use crate::config::{PrefetchVram, ZoomMode};
-use crate::media::cache::ImageCache;
-use crate::media::pipeline::{Lane, thumb_key};
+use crate::media::pipeline::{Lane, Source, thumb_key};
 use crate::media::store::Tier;
 use crate::ui::geometry::turned_size;
 
@@ -100,7 +100,7 @@ pub(crate) fn show_loaded(
 /// Show a placeholder thumbnail while the full image loads. Zoom uses the
 /// true dimensions, so geometry is identical when the full image swaps in
 /// (no jump). The load stays pending.
-pub(crate) fn show_placeholder(
+fn show_placeholder(
     viewer: &mut Viewer,
     path: &std::path::Path,
     thumb: Thumb,
@@ -116,17 +116,24 @@ pub(crate) fn show_placeholder(
     viewer.displayed_path = Some(path.to_path_buf());
 }
 
-/// Show the cached thumbnail for `path` if there is one, otherwise clear
+/// What stands in for an image until it loads: the gallery's copy of it, or
+/// else its thumbnail.
+pub(crate) fn stand_in(shared: &Shared, source: &Source, path: &std::path::Path) -> Option<Thumb> {
+    let key = thumb_key(source, path);
+    crate::components::gallery::copy_of(shared, &key).or_else(|| shared.thumbs.peek(&key).cloned())
+}
+
+/// Show the stand-in for `path` if there is one, otherwise clear
 /// the image area. Returns true when a placeholder was shown. Either way
 /// the image area now refers to `path`, never to a previous image.
 pub(crate) fn show_placeholder_or_clear(
     viewer: &mut Viewer,
-    thumbs: &ImageCache<Thumb>,
+    shared: &Shared,
     path: &std::path::Path,
     zoom_mode: ZoomMode,
     viewport: Size,
 ) -> bool {
-    if let Some(thumb) = thumbs.peek(&thumb_key(&viewer.source, path)).cloned() {
+    if let Some(thumb) = stand_in(shared, &viewer.source, path) {
         show_placeholder(viewer, path, thumb, zoom_mode, viewport);
         true
     } else {

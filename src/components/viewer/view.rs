@@ -302,10 +302,8 @@ fn blur_fallback<'a>(
     path: Option<&'a std::path::Path>,
 ) -> Element<'a, Message> {
     match path.and_then(|p| {
-        shared
-            .thumbs
-            .peek(&crate::media::pipeline::thumb_key(&viewer.source, p))
-            .map(|thumb| viewer.blur_thumb(thumb))
+        crate::app::update::stand_in(shared, &viewer.source, p)
+            .map(|thumb| viewer.blur_thumb(&thumb))
     }) {
         Some(thumb) => ui::image_display::image_display(
             &thumb.handle,

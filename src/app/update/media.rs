@@ -126,7 +126,7 @@ use crate::app::state::DisplayedImage;
 use crate::app::update::media_tasks::fire_thumb;
 use crate::app::update::{
     complete_navigation, fire_thumbnailer, refresh, refresh_thumbs, resolve_pending_nav, run_jobs,
-    run_jobs_at, show_loaded, show_placeholder,
+    run_jobs_at, show_loaded, show_placeholder_or_clear,
 };
 use crate::app::viewer_math::compute_zoom;
 use crate::app::{Message as AppMessage, Shared, Window};
@@ -446,12 +446,12 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     let cost = thumb.byte_cost();
                     shared
                         .thumbs
-                        .insert(thumb_key(&viewer.source, &path), thumb.clone(), cost);
+                        .insert(thumb_key(&viewer.source, &path), thumb, cost);
                     if viewer.nav.current() == path
                         && viewer.pending_since.is_some()
                         && viewer.pending_nav.is_none()
                     {
-                        show_placeholder(viewer, &path, thumb, zoom_mode, viewport);
+                        show_placeholder_or_clear(viewer, shared, &path, zoom_mode, viewport);
                     }
                 }
                 // Cancelled. While a full decode of this file is in flight the

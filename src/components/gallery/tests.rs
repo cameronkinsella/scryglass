@@ -830,6 +830,19 @@ fn background_thumbnails_wait_for_what_is_in_view() {
 }
 
 #[test]
+fn the_sharp_copy_stands_in_for_the_image() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    cache_thumb(&mut app, "b.png", 30, 20);
+    made(&mut app, "b.png", Ok(Some(picture(Quality::Sharp, 300))));
+    click(&mut app, 1);
+    let crate::app::state::DisplayedImage::Placeholder(shown) = &app.viewer().unwrap().displayed
+    else {
+        panic!("a placeholder until the image loads");
+    };
+    assert_eq!(shown.size, (450, 300));
+}
+
+#[test]
 fn another_window_gets_its_turn_when_a_job_ends() {
     let first = showing(&["a.png"], 0);
     let second = showing(&["a.png"], 0);
@@ -922,4 +935,13 @@ fn the_toolbar_button_follows_the_tabs() {
     app.shared.config.standard.chrome.gallery_button = true;
     app.shared.config.advanced.gallery.enabled = false;
     assert!(!pressed(&app));
+}
+
+#[tokio::test]
+async fn stepping_does_not_wait_for_an_image_the_gallery_has() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    made(&mut app, "b.png", Ok(Some(picture(Quality::Sharp, 300))));
+    send(&mut app, Message::Toggle);
+    send(&mut app, ViewerMessage::Next);
+    assert_eq!(app.viewer().unwrap().nav.cursor(), 1);
 }

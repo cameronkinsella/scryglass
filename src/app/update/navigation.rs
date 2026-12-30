@@ -17,7 +17,7 @@ use crate::nav::{self, Nav};
 use super::NavTarget;
 use super::media_tasks::{
     fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, pin_thumbs, probe_size,
-    show_loaded, show_placeholder_or_clear, try_start_shared_anim,
+    show_loaded, show_placeholder_or_clear, stand_in, try_start_shared_anim,
 };
 use super::video_flow::start_video;
 
@@ -620,7 +620,9 @@ pub(crate) fn navigate(win: &mut Window, shared: &mut Shared, target: NavTarget)
 
     // Something is on hand to show (full image, blur, or cached GIF):
     // move immediately.
-    if viewer.displayable(&shared.thumbs, &target_path) {
+    if viewer.displayable(&shared.thumbs, &target_path)
+        || stand_in(shared, &viewer.source, &target_path).is_some()
+    {
         return complete_navigation(win, shared, target_index, true);
     }
 
@@ -689,7 +691,7 @@ pub(crate) fn scrub_to(
         // Show the blur if one exists, otherwise a spinner. The sharp image
         // loads on settle.
         viewer.pending_since = Some(Instant::now());
-        show_placeholder_or_clear(viewer, &shared.thumbs, &current, zoom_mode, viewport);
+        show_placeholder_or_clear(viewer, shared, &current, zoom_mode, viewport);
     }
 
     let mut tasks = Vec::new();
@@ -743,7 +745,9 @@ pub(crate) fn resolve_pending_nav(win: &mut Window, shared: &mut Shared) -> Task
         viewer.abandon_pending_nav();
         return Task::none();
     };
-    if viewer.displayable(&shared.thumbs, &target_path) {
+    if viewer.displayable(&shared.thumbs, &target_path)
+        || stand_in(shared, &viewer.source, &target_path).is_some()
+    {
         // No generation bump: the in-flight load for this very image must
         // survive the move (a bump would cancel it and double the decode).
         complete_navigation(win, shared, target_index, false)
@@ -808,7 +812,7 @@ pub(crate) fn complete_navigation(
         // Video: blur-free spinner until the first frame arrives. The
         // session's tick subscription drives frames from here.
         viewer.pending_since = Some(Instant::now());
-        show_placeholder_or_clear(viewer, &shared.thumbs, &current, zoom_mode, viewport);
+        show_placeholder_or_clear(viewer, shared, &current, zoom_mode, viewport);
         tasks.push(start_video(
             viewer,
             current.clone(),
@@ -822,7 +826,7 @@ pub(crate) fn complete_navigation(
         // Animation resident in the shared store (this window or another): play it
         // with no decode. The blur stands in until frame 0 allocates.
         viewer.pending_since = Some(Instant::now());
-        show_placeholder_or_clear(viewer, &shared.thumbs, &current, zoom_mode, viewport);
+        show_placeholder_or_clear(viewer, shared, &current, zoom_mode, viewport);
         tasks.push(anim_task.map(Message::Anim));
     } else {
         let key = ImageKey::new(&viewer.source, &current);
@@ -868,7 +872,7 @@ pub(crate) fn complete_navigation(
             // RAM only here, or still decoding: the blur stands in while the store
             // brings it to a full-res texture (no disk read when the RAM survives).
             viewer.pending_since = Some(Instant::now());
-            show_placeholder_or_clear(viewer, &shared.thumbs, &current, zoom_mode, viewport);
+            show_placeholder_or_clear(viewer, shared, &current, zoom_mode, viewport);
             if want < Tier::Full {
                 tasks.push(fire_load(
                     window_id,

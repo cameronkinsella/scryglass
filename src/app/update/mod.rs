@@ -39,7 +39,7 @@ pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{
     fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, fire_tiles, refresh_thumbs,
     run_jobs, run_jobs_at, set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded,
-    show_placeholder, try_start_shared_anim,
+    show_placeholder_or_clear, stand_in, try_start_shared_anim,
 };
 #[cfg(any(feature = "favorites", feature = "folder-panel"))]
 pub(crate) use navigation::open_at;

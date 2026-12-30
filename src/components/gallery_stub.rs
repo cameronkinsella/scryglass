@@ -1,7 +1,10 @@
 //! Stands in for the gallery in builds without it.
 
+use std::path::Path;
+
 use iced::{Element, Task};
 
+use crate::app::state::Thumb;
 use crate::app::{Message as AppMessage, Shared, Window};
 
 /// Nothing sends these.
@@ -61,6 +64,10 @@ pub(crate) fn on_state_change(_: &mut Window, _: &mut Shared) -> Task<AppMessage
 
 pub(crate) fn on_config_change(_: &mut Window, _: &mut Shared) -> Task<AppMessage> {
     Task::none()
+}
+
+pub(crate) fn copy_of(_: &Shared, _: &Path) -> Option<Thumb> {
+    None
 }
 
 /// Nothing holds copies to collect.

@@ -812,6 +812,16 @@ pub(crate) fn on_state_change(win: &mut Window, shared: &mut Shared) -> Task<App
     Task::batch([refresh(win, shared), evict])
 }
 
+/// The gallery's copy of an image as a stand-in while the image itself loads.
+pub(crate) fn copy_of(shared: &Shared, key: &std::path::Path) -> Option<Thumb> {
+    let copy = shared.gallery.copies.picture(key)?;
+    (copy.quality == Quality::Sharp).then(|| Thumb {
+        handle: copy.handle.clone(),
+        size: copy.size,
+        original_size: copy.original,
+    })
+}
+
 /// Free what belonged to galleries that are gone.
 pub(crate) fn collect(shared: &mut Shared) {
     shared.gallery.copies.collect();
