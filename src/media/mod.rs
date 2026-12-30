@@ -8,6 +8,8 @@
 pub mod animation;
 pub mod archive;
 pub mod cache;
+#[cfg(feature = "gallery")]
+pub mod copies;
 pub mod decoders;
 pub mod dimensions;
 #[cfg(feature = "disk-thumbs")]

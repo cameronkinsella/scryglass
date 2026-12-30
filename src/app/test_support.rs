@@ -387,16 +387,22 @@ pub(crate) fn write_gif(dir: &tempfile::TempDir, name: &str, colors: &[[u8; 3]])
 
 /// The opened `photos.zip` in `dir`, holding these images.
 pub(crate) fn archive_source(dir: &tempfile::TempDir, entries: &[&str]) -> Source {
+    let image = png(4, 4);
+    let entries: Vec<_> = entries.iter().map(|entry| (*entry, &image[..])).collect();
+    archive_of(&dir.path().join("photos.zip"), &entries)
+}
+
+/// A new zip at `path`, opened.
+pub(crate) fn archive_of(path: &std::path::Path, entries: &[(&str, &[u8])]) -> Source {
     use std::io::Write;
-    let path = dir.path().join("photos.zip");
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-    for entry in entries {
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (entry, bytes) in entries {
         zip.start_file(*entry, zip::write::SimpleFileOptions::default())
             .unwrap();
-        zip.write_all(&png(4, 4)).unwrap();
+        zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap();
-    let index = crate::media::archive::ArchiveIndex::open(&path).unwrap();
+    let index = crate::media::archive::ArchiveIndex::open(path).unwrap();
     Source::Archive(std::sync::Arc::new(index))
 }
 

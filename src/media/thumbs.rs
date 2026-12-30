@@ -100,8 +100,14 @@ fn orientation_swaps_axes(orientation: Orientation) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A photo with a smaller one in its EXIF data.
+    #[cfg(all(feature = "gallery", feature = "disk-thumbs"))]
+    pub fn photo_with_preview() -> Vec<u8> {
+        jpeg_with_thumbnail(640, 320, 1, &encode_jpeg(8, 4, 50))
+    }
 
     fn encode_jpeg(width: u32, height: u32, shade: u8) -> Vec<u8> {
         let img = image::RgbImage::from_pixel(width, height, image::Rgb([shade, shade, shade]));
