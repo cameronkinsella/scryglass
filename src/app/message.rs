@@ -1,5 +1,6 @@
 use iced::Task;
 
+use super::target::{Origin, Target};
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
@@ -140,8 +141,10 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
 }
 
 /// Messages that act on the image being viewed or the chrome around it, neither
-/// of which is on screen while the gallery is.
-pub fn is_gallery_blocked(msg: &Message) -> bool {
+/// of which is on screen while the gallery is. With a menu open on a photo, the
+/// shortcuts act on that one.
+pub fn is_gallery_blocked(msg: &Message, menu_open: bool) -> bool {
+    let is_behind = |target: &Target| target.origin == Origin::Viewer;
     match msg {
         Message::Viewer(message) => !matches!(
             message,
@@ -168,13 +171,27 @@ pub fn is_gallery_blocked(msg: &Message) -> bool {
             message,
             video_controls::Message::Tick | video_controls::Message::Extracted { .. }
         ),
-        Message::ContextMenu(message) => !matches!(
-            message,
-            context_menu::Message::Dismiss | context_menu::Message::CopyImageFinished(_)
-        ),
-        Message::Favorites(message) => !message.is_passive(),
-        Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
-        | Message::NavSlider(_) => true,
+        Message::ContextMenu(message) => match message {
+            context_menu::Message::Show | context_menu::Message::ShowFile(_) => true,
+            context_menu::Message::CopyImage
+            | context_menu::Message::CopyFilePath
+            | context_menu::Message::OpenNewWindow => !menu_open,
+            context_menu::Message::Run(_, target) => is_behind(target),
+            context_menu::Message::Dismiss
+            | context_menu::Message::ToggleToolbar
+            | context_menu::Message::DetailsRead(..)
+            | context_menu::Message::CopyImageFinished(_)
+            | context_menu::Message::OpenLocationFinished(_) => false,
+        },
+        Message::Favorites(message) => {
+            !message.is_passive() && !(menu_open && message.uses_menu_file())
+        }
+        Message::Modal(message) => match message {
+            modal::Message::RequestDelete | modal::Message::RequestRename => !menu_open,
+            modal::Message::Delete(target) | modal::Message::Rename(target) => is_behind(target),
+            _ => false,
+        },
+        Message::NavSlider(_) => true,
         _ => false,
     }
 }
@@ -332,6 +349,71 @@ mod tests {
         ));
         assert!(!is_modal_blocked(&modal::Message::Submit.into()));
         assert!(!is_modal_blocked(&video_controls::Message::Tick.into()));
+    }
+
+    #[test]
+    fn in_the_gallery_only_what_acts_on_a_photo_gets_through() {
+        use context_menu::{Action, Message as Menu};
+        let photo = Target::thumbnail(crate::media::pipeline::Source::Fs, "a.png".into());
+        let behind = Target {
+            origin: Origin::Viewer,
+            ..photo.clone()
+        };
+        let actions = [
+            Action::CopyImage,
+            Action::CopyFile,
+            Action::CopyPath,
+            Action::CopyName,
+            Action::OpenNewWindow,
+            Action::OpenFolder,
+            Action::OpenLocation,
+            Action::Properties,
+        ];
+        // An entry carries its file, so it can come after the menu has closed.
+        let entries = |target: &Target| {
+            let mut entries = vec![
+                Message::from(modal::Message::Delete(target.clone())),
+                modal::Message::Rename(target.clone()).into(),
+            ];
+            entries.extend(actions.map(|action| Menu::Run(action, target.clone()).into()));
+            entries
+        };
+        let shortcuts = [
+            Message::from(Menu::CopyImage),
+            Menu::CopyFilePath.into(),
+            Menu::OpenNewWindow.into(),
+            modal::Message::RequestDelete.into(),
+            modal::Message::RequestRename.into(),
+            #[cfg(feature = "favorites")]
+            favorites::Message::Toggle.into(),
+        ];
+        let results = [
+            Message::from(Menu::DetailsRead("a.png".into(), Default::default())),
+            Menu::OpenLocationFinished(Ok(())).into(),
+            Menu::CopyImageFinished(Ok(())).into(),
+            Menu::Dismiss.into(),
+        ];
+        let behind = [
+            entries(&behind),
+            vec![
+                Menu::Show.into(),
+                viewer::Message::Next.into(),
+                #[cfg(feature = "favorites")]
+                favorites::Message::ToggleList.into(),
+            ],
+        ]
+        .concat();
+        for menu_open in [false, true] {
+            let blocked = |message: &Message| is_gallery_blocked(message, menu_open);
+            assert!(!entries(&photo).iter().any(blocked));
+            assert!(!results.iter().any(blocked));
+            assert!(behind.iter().all(blocked));
+            assert!(
+                shortcuts
+                    .iter()
+                    .all(|message| blocked(message) != menu_open)
+            );
+        }
     }
 
     #[test]

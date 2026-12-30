@@ -134,7 +134,8 @@ fn toggle_file(win: &mut Window, shared: &mut Shared, target: Target) -> Task<Ap
     };
     let saved = save(favorites);
     let viewed = win.current_target().map(|target| target.path);
-    if shared.config.standard.chrome.footer && !win.fullscreen && viewed == Some(target.path) {
+    let has_star = shared.config.standard.chrome.footer && !win.fullscreen && !win.gallery_open();
+    if has_star && viewed == Some(target.path) {
         return saved;
     }
     Task::batch([saved, push_toast(win, shared, ToastKind::Info, done)])

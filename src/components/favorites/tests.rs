@@ -759,6 +759,54 @@ fn a_list_in_use_keeps_its_image_as_files_are_found() {
     }
 }
 
+#[cfg(feature = "gallery")]
+#[test]
+fn what_is_done_with_a_photo_in_the_gallery_keeps_the_list_there() {
+    use crate::app::GalleryMessage as Gallery;
+    let index = 0;
+    for (action, stays) in [
+        ("open", true),
+        ("open in a new window", true),
+        ("menu", true),
+        ("open and close the gallery", false),
+        ("open one of an older list", false),
+    ] {
+        for already_found in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut app, id, [a, b]) = list_at_c(dir.path());
+            let _ = apply_in_runtime(&mut app, id, Gallery::Toggle);
+            let list = viewer(&app, id).gallery.as_ref().unwrap().list();
+            let act = |app: &mut App| {
+                let message = match action {
+                    "open in a new window" => Gallery::OpenInNewWindow { list, index },
+                    "menu" => Gallery::Menu { list, index },
+                    "open and close the gallery" => Gallery::Toggle,
+                    _ => Gallery::Open { list, index },
+                };
+                let _ = apply_in_runtime(app, id, message);
+            };
+            if action == "open one of an older list" {
+                let found = arrived(&app, id, &b);
+                send(&mut app, id, found);
+            }
+            let found = arrived(&app, id, &a);
+            let sort = if already_found {
+                let sort = apply_in_runtime(&mut app, id, found);
+                act(&mut app);
+                sort
+            } else {
+                act(&mut app);
+                apply_in_runtime(&mut app, id, found)
+            };
+            settle(&mut app, sort);
+            let current = viewer(&app, id).nav.current();
+            let case = format!("{action}, found before: {already_found}");
+            assert_eq!(current.ends_with("c.png"), stays, "{case}");
+            assert_eq!(current == a, !stays, "{case}");
+        }
+    }
+}
+
 /// Handles `message` and returns the work it starts.
 fn apply_in_runtime(
     app: &mut App,
@@ -1038,6 +1086,83 @@ fn a_rename_that_only_changes_the_case_is_followed() {
         assert_eq!(names(&app, id), ["A.png"]);
     }
     assert_eq!(viewer(&app, id).rotation, 1, "it shows the file already");
+}
+
+/// The gallery of two favorites, at the first, with the menu open on the second.
+#[cfg(feature = "gallery")]
+fn gallery_menu_on_second(dir: &Path) -> (App, window::Id, [PathBuf; 2]) {
+    use crate::app::{ContextMenuMessage, GalleryMessage};
+    let (mut app, id, files) = menu_on_second(dir);
+    let _ = apply_in_runtime(&mut app, id, ContextMenuMessage::Dismiss);
+    let _ = apply_in_runtime(&mut app, id, GalleryMessage::Toggle);
+    let list = viewer(&app, id).gallery.as_ref().unwrap().list();
+    let _ = apply_in_runtime(&mut app, id, GalleryMessage::Menu { list, index: 1 });
+    assert_eq!(app.windows[&id].menu_file().unwrap().target.path, files[1]);
+    (app, id, files)
+}
+
+#[cfg(feature = "gallery")]
+#[test]
+fn a_photo_in_the_gallery_leads_to_its_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [_, b]) = gallery_menu_on_second(dir.path());
+    let mut ui = simulator(crate::app::view(&app, id));
+    ui.click("Open folder").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    assert_eq!(messages.len(), 1);
+    let enter = Envelope::Win(id, ModalMessage::Submit.into());
+    for message in [messages[0].clone(), enter] {
+        let (mut app, id, _) = gallery_menu_on_second(dir.path());
+        let Envelope::Win(_, message) = message else {
+            panic!("{message:?}");
+        };
+        send(&mut app, id, message);
+        assert!(!app.windows[&id].gallery_open());
+        assert!(viewer(&app, id).favorites.is_none());
+        assert_eq!(names(&app, id), ["b.png", "c.png"]);
+        assert_eq!(viewer(&app, id).nav.current(), b);
+    }
+    // Without a menu there is no photo to go to.
+    let _ = apply_in_runtime(&mut app, id, crate::app::ContextMenuMessage::Dismiss);
+    send(&mut app, id, ModalMessage::Submit);
+    assert!(app.windows[&id].gallery_open());
+}
+
+#[cfg(feature = "gallery")]
+#[test]
+fn a_star_in_the_gallery_needs_a_menu_and_is_confirmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, b]) = gallery_menu_on_second(dir.path());
+    let _ = apply_in_runtime(&mut app, id, Message::Toggle);
+    assert!(app.shared.favorites.contains(&a) && !app.shared.favorites.contains(&b));
+    let _ = apply_in_runtime(&mut app, id, Message::Toggle);
+    assert!(app.shared.favorites.contains(&a) && !app.shared.favorites.contains(&b));
+    assert_eq!(toasts(&app, id), ["Removed from favorites"]);
+    // The footer has no star while the gallery is open, not even for the image
+    // behind it.
+    let list = viewer(&app, id).gallery.as_ref().unwrap().list();
+    let menu = crate::app::GalleryMessage::Menu { list, index: 0 };
+    let _ = apply_in_runtime(&mut app, id, menu);
+    let _ = apply_in_runtime(&mut app, id, Message::Toggle);
+    assert!(!app.shared.favorites.contains(&a));
+    assert_eq!(toasts(&app, id).len(), 2);
+    assert!(app.windows[&id].gallery_open());
+}
+
+#[cfg(feature = "gallery")]
+#[test]
+fn deleting_a_favorite_in_the_gallery_leaves_it_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, id, [a, b]) = gallery_menu_on_second(dir.path());
+    let _ = apply_in_runtime(&mut app, id, crate::app::ContextMenuMessage::Dismiss);
+    let deleted = ModalMessage::DeleteFinished(a.clone(), Ok(()), None);
+    send(&mut app, id, deleted);
+    assert!(app.windows[&id].gallery_open());
+    let gallery = viewer(&app, id).gallery.as_ref().unwrap();
+    assert_eq!(*gallery.files, *std::slice::from_ref(&b));
+    assert!(!app.shared.favorites.contains(&a));
+    send(&mut app, id, ModalMessage::DeleteFinished(b, Ok(()), None));
+    assert!(matches!(app.windows[&id].session, Session::Empty));
 }
 
 #[cfg(feature = "gallery")]

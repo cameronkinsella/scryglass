@@ -1,9 +1,11 @@
 use std::path::Path;
 
 use super::*;
-use crate::app::target::Target;
+use crate::app::state::Session;
+use crate::app::target::{Origin, Target};
 use crate::app::test_support::{
-    TestApp, cache_thumb, changed, draw_at, finish, into_app, settled, viewing_app,
+    TestApp, archive_source, cache_thumb, changed, clipboard_texts, draw_at, finish, into_app,
+    settled, viewing_app, write_png,
 };
 use crate::app::{
     App, ContextMenuMessage, Envelope, Modal, ModalMessage, OpenMessage, ToolbarMessage,
@@ -82,6 +84,12 @@ fn look_at(app: &mut TestApp, tiles: Vec<Visible>) {
 fn click(app: &mut TestApp, index: usize) {
     let list = gallery(app).list();
     send(app, Message::Open { list, index });
+}
+
+/// Open the menu on a photo.
+fn right_click(app: &mut TestApp, index: usize) {
+    let list = gallery(app).list();
+    send(app, Message::Menu { list, index });
 }
 
 /// The file `task` opens in a new window.
@@ -277,6 +285,8 @@ fn what_was_said_of_an_older_list_is_ignored() {
             Message::Open { list, index: 2 },
             Message::Open { list, index: 0 },
             Message::OpenInNewWindow { list, index: 0 },
+            Message::Menu { list, index: 2 },
+            Message::Menu { list, index: 0 },
             Message::Rested {
                 list,
                 index: Some(2),
@@ -288,7 +298,7 @@ fn what_was_said_of_an_older_list_is_ignored() {
                 let _ = settle(&mut app.window, &mut app.shared);
             }
             send(&mut app, message);
-            assert!(app.window.gallery_open());
+            assert!(app.window.gallery_open() && app.window.menu_file().is_none());
             let gallery = gallery(&mut app);
             assert!(gallery.visible.is_empty() && gallery.hovered.is_none());
             assert_eq!(*gallery.files, files);
@@ -813,6 +823,17 @@ fn nothing_plays_under_a_menu() {
     send(&mut app, ToolbarMessage::ToggleLayoutMenu);
     rest(&mut app, Some(0));
     assert!(gallery(&mut app).playing.is_some());
+
+    // By the time its file can be deleted or renamed, it has stopped.
+    right_click(&mut app, 0);
+    assert!(gallery(&mut app).playing.is_none());
+    for dialog in [ModalMessage::RequestDelete, ModalMessage::RequestRename] {
+        right_click(&mut app, 0);
+        send(&mut app, dialog);
+        rest(&mut app, Some(0));
+        assert!(gallery(&mut app).playing.is_none());
+        send(&mut app, ModalMessage::Cancel);
+    }
 }
 
 #[cfg(feature = "folder-panel")]
@@ -936,6 +957,67 @@ fn what_acts_on_the_image_does_nothing() {
     assert!(app.shared.config != before);
 }
 
+#[test]
+fn a_right_click_opens_the_menu_on_that_photo() {
+    let mut app = showing(&["a.png", "b.png", "c.png"], 0);
+    app.window.last_cursor_pos = iced::Point::new(500.0, 300.0);
+    for (index, name) in [(2, "c.png"), (1, "b.png")] {
+        right_click(&mut app, index);
+        assert_eq!(
+            app.window.context_menu_pos,
+            Some(app.window.last_cursor_pos)
+        );
+        let target = &app.window.menu_file().unwrap().target;
+        assert_eq!(target.path, Path::new(name));
+        assert_eq!(target.origin, Origin::Thumbnail);
+    }
+    assert!(app.window.gallery_open());
+    assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+}
+
+#[test]
+fn hiding_the_toolbar_keeps_the_menu_on_its_photo() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    app.window.last_cursor_pos = iced::Point::new(500.0, 300.0);
+    right_click(&mut app, 1);
+    let place = app.window.context_menu_pos;
+    let shown = app.shared.config.standard.chrome.toolbar;
+    for shown in [!shown, shown] {
+        send(&mut app, ToolbarMessage::ToggleToolbar);
+        assert_eq!(app.shared.config.standard.chrome.toolbar, shown);
+        assert!(app.window.gallery_open());
+        assert!(place.is_some() && app.window.context_menu_pos == place);
+        assert_eq!(app.window.marked_thumbnail(), Some(Path::new("b.png")));
+    }
+}
+
+#[test]
+fn the_wheel_closes_a_photos_menu_except_over_the_menu() {
+    use iced::mouse;
+    let names = folder();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut app = showing(&names, 0);
+    app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+    right_click(&mut app, 1);
+    for (at, stays) in [((230.0, 130.0), true), ((20.0, 120.0), false)] {
+        let mut whole = lift(&mut app);
+        let id = *whole.windows.keys().next().unwrap();
+        let size = whole.windows[&id].window_size;
+        let page = crate::app::view(&whole, id);
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, page);
+        ui.point_at(iced::Point::from(at));
+        let delta = mouse::ScrollDelta::Lines { x: 0.0, y: -1.0 };
+        let wheel = mouse::Event::WheelScrolled { delta };
+        let _ = ui.simulate([iced::Event::Mouse(wheel)]);
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            let _ = crate::app::update(&mut whole, message);
+        }
+        lower(&mut app, whole);
+        assert_eq!(app.window.context_menu_pos.is_some(), stays, "{at:?}");
+    }
+    assert!(app.window.gallery_open());
+}
+
 #[tokio::test]
 async fn a_middle_or_command_click_opens_a_window_and_leaves_the_gallery() {
     let mut app = showing(&["a.png", "b.png", "c.png"], 0);
@@ -957,6 +1039,317 @@ async fn a_middle_or_command_click_opens_a_window_and_leaves_the_gallery() {
         Message::OpenInNewWindow { list, index: 1 },
     );
     assert_eq!(late.units(), 0);
+}
+
+/// The menu as it's on screen.
+fn menu_shows(app: &mut TestApp, text: &str) -> bool {
+    let whole = lift(app);
+    let id = *whole.windows.keys().next().unwrap();
+    let shows = iced_test::simulator(crate::app::view(&whole, id))
+        .find(text)
+        .is_ok();
+    lower(app, whole);
+    shows
+}
+
+#[tokio::test]
+async fn a_menu_on_a_photo_of_known_size_loads_no_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    // The gallery says otherwise, which tells where the header has it from.
+    let files = ["a.png", "b.png"].map(|name| write_png(&dir, name, 4, 3));
+    let names = files.each_ref().map(|file| file.to_str().unwrap());
+    for is_known in [true, false] {
+        let mut app = showing(&names, 0);
+        app.viewer_mut().unwrap().in_flight_thumbs.clear();
+        if !is_known {
+            gallery(&mut app).forget(&[files[1].clone()].into(), false);
+        }
+        let list = gallery(&mut app).list();
+        let task = start(&mut app, Message::Menu { list, index: 1 });
+        let loads = !app.viewer().unwrap().in_flight_thumbs.is_empty();
+        assert_eq!(loads, !is_known);
+        assert_eq!(menu_shows(&mut app, "3000 × 2000 pixels  |  …"), is_known);
+        for envelope in finish(task).await {
+            if let Envelope::Win(_, message @ AppMessage::ContextMenu(_)) = envelope {
+                send(&mut app, message);
+            }
+        }
+        let size = crate::ui::format_file_size(std::fs::metadata(&files[1]).unwrap().len());
+        let dimensions = if is_known { "3000 × 2000" } else { "4 × 3" };
+        let details = format!("{dimensions} pixels  |  {size}");
+        assert!(menu_shows(&mut app, &details), "{details}");
+    }
+}
+
+#[test]
+fn a_menu_in_an_archive_loads_nothing_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = viewing_app(&["a.png", "b.png"], 0);
+    app.viewer_mut().unwrap().source = archive_source(&dir, &["a.png", "b.png"]);
+    send(&mut app, Message::Toggle);
+    let (id, reading) = (gallery(&mut app).id, gallery(&mut app).readings);
+    let batch = vec![sized(0), sized(1)];
+    send(&mut app, Message::SizesRead { id, reading, batch });
+    app.viewer_mut().unwrap().in_flight_thumbs.clear();
+    let list = gallery(&mut app).list();
+    let task = start(&mut app, Message::Menu { list, index: 1 });
+    assert_eq!(task.units(), 0);
+    assert!(app.viewer().unwrap().in_flight_thumbs.is_empty());
+    assert!(menu_shows(&mut app, "Copy image") && menu_shows(&mut app, "b.png"));
+    assert!(!menu_shows(&mut app, "Rename") && !menu_shows(&mut app, "Delete"));
+}
+
+/// What a shortcut or menu entry did: open a dialog, copy a text or open a window.
+/// Never for one that does anything else, which this would really do.
+async fn outcome(app: &mut TestApp, task: Task<Envelope>) -> Option<String> {
+    match app.window.modal.take() {
+        Some(Modal::ConfirmDelete(target)) => return Some(format!("delete {}", target.name())),
+        Some(Modal::Rename { target, .. }) => return Some(format!("rename {}", target.name())),
+        _ => {}
+    }
+    if task.units() == 0 {
+        return None;
+    }
+    if !std::mem::take(&mut app.window.toasts).is_empty() {
+        return clipboard_texts(task).next().await;
+    }
+    let opened = beside(task).await;
+    Some(format!("open {}", opened.first()?.display()))
+}
+
+#[tokio::test]
+async fn shortcuts_need_an_open_menu_and_act_on_its_photo() {
+    let mut app = showing(&["one/a.png", "one/b.png"], 0);
+    for (shortcut, expected) in [
+        (
+            AppMessage::from(ModalMessage::RequestDelete),
+            "delete b.png",
+        ),
+        (ModalMessage::RequestRename.into(), "rename b.png"),
+        (ContextMenuMessage::CopyFilePath.into(), "one/b.png"),
+        (ContextMenuMessage::OpenNewWindow.into(), "open one/b.png"),
+    ] {
+        for (menu, expected) in [
+            ("none", None),
+            ("open", Some(expected)),
+            ("used", None),
+            ("dismissed", None),
+        ] {
+            if ["open", "dismissed"].contains(&menu) {
+                right_click(&mut app, 1);
+            }
+            if menu == "dismissed" {
+                send(&mut app, ContextMenuMessage::Dismiss);
+            }
+            let task = start(&mut app, shortcut.clone());
+            let outcome = outcome(&mut app, task).await;
+            assert_eq!(outcome.as_deref(), expected, "{shortcut:?}, menu {menu}");
+            assert!(app.window.context_menu_pos.is_none() && app.window.gallery_open());
+        }
+    }
+
+    // Copying would replace the real clipboard, so it's never run. The image
+    // behind isn't loaded, which copying that one would complain about.
+    let copy = || ContextMenuMessage::CopyImage;
+    assert_eq!(start(&mut app, copy()).units(), 0);
+    right_click(&mut app, 1);
+    assert!(start(&mut app, copy()).units() > 0);
+    assert!(app.window.toasts.is_empty() && app.window.context_menu_pos.is_none());
+    assert_eq!(start(&mut app, copy()).units(), 0);
+
+    // Everything about the image behind stays off under a menu too.
+    for message in [
+        AppMessage::Viewer(ViewerMessage::Next),
+        ViewerMessage::Rotate(1).into(),
+        ContextMenuMessage::Show.into(),
+    ] {
+        right_click(&mut app, 1);
+        send(&mut app, message);
+        let viewer = app.viewer().unwrap();
+        assert_eq!((viewer.nav.cursor(), viewer.rotation), (0, 0));
+        let menu = app.window.menu_file();
+        assert!(menu.is_none_or(|file| file.target.path == Path::new("one/b.png")));
+    }
+}
+
+#[tokio::test]
+async fn every_menu_entry_works_on_the_photo() {
+    let mut app = showing(&["one/a.png", "one/b.png"], 0);
+    // The others would change the real clipboard or open a window of the system.
+    for (entry, expected) in [
+        ("Copy image", None),
+        ("Copy file", None),
+        ("Copy file path", Some("one/b.png")),
+        ("Copy filename", Some("b.png")),
+        ("Open in new window", Some("open one/b.png")),
+        ("Open image location", None),
+        ("Image properties", None),
+        ("Rename", Some("rename b.png")),
+        ("Delete", Some("delete b.png")),
+    ] {
+        right_click(&mut app, 1);
+        let whole = lift(&mut app);
+        let id = *whole.windows.keys().next().unwrap();
+        let size = whole.windows[&id].window_size;
+        let page = crate::app::view(&whole, id);
+        let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, page);
+        ui.click(entry).unwrap();
+        let told: Vec<_> = ui.into_messages().collect();
+        lower(&mut app, whole);
+        let [Envelope::Win(_, message)] = told.as_slice() else {
+            panic!("{entry}: {told:?}");
+        };
+        let target = match message {
+            AppMessage::ContextMenu(ContextMenuMessage::Run(_, target))
+            | AppMessage::Modal(ModalMessage::Rename(target) | ModalMessage::Delete(target)) => {
+                target
+            }
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(target.path, Path::new("one/b.png"));
+        if expected.is_some() {
+            let task = start(&mut app, message.clone());
+            let outcome = outcome(&mut app, task).await;
+            assert_eq!(outcome.as_deref(), expected, "{entry}");
+            assert!(app.window.gallery_open() && app.window.context_menu_pos.is_none());
+        }
+    }
+
+    // One for the image behind does nothing.
+    let behind = Target {
+        origin: Origin::Viewer,
+        ..Target::thumbnail(Source::Fs, "one/a.png".into())
+    };
+    send(&mut app, ModalMessage::Delete(behind));
+    assert!(app.window.modal.is_none());
+}
+
+#[test]
+fn the_photo_stays_marked_until_its_menu_and_dialog_are_gone() {
+    let mut app = showing(&["b.png", "a.png"], 0);
+    let is_marked = |app: &TestApp| app.window.marked_thumbnail() == Some(Path::new("b.png"));
+    let drawn = |app: &TestApp| {
+        let page = view(&app.window, &app.shared).unwrap();
+        draw_at(page, Instant::now()).1
+    };
+    let plain = drawn(&app);
+    right_click(&mut app, 0);
+    let marked = drawn(&app);
+    assert!(is_marked(&app));
+    assert!(marked != plain);
+    for dialog in [ModalMessage::RequestDelete, ModalMessage::RequestRename] {
+        right_click(&mut app, 0);
+        send(&mut app, dialog);
+        assert!(app.window.context_menu_pos.is_none() && app.window.modal.is_some());
+        assert!(is_marked(&app) && drawn(&app) == marked);
+        send(&mut app, ModalMessage::Cancel);
+        assert!(!is_marked(&app) && drawn(&app) == plain);
+    }
+    right_click(&mut app, 0);
+    send(&mut app, ContextMenuMessage::Dismiss);
+    assert!(drawn(&app) == plain);
+}
+
+/// The messages of a click with `button` at `at` in the whole window.
+fn click_at(app: &mut TestApp, at: iced::Point, button: iced::mouse::Button) -> Vec<AppMessage> {
+    use iced::mouse::Event::{ButtonPressed, ButtonReleased};
+    let whole = lift(app);
+    let id = *whole.windows.keys().next().unwrap();
+    let size = whole.windows[&id].window_size;
+    let page = crate::app::view(&whole, id);
+    let mut ui = iced_test::Simulator::with_size(iced::Settings::default(), size, page);
+    ui.point_at(at);
+    let redraw = iced::window::Event::RedrawRequested(Instant::now());
+    let _ = ui.simulate([iced::Event::Window(redraw)]);
+    let _ = ui.simulate([ButtonPressed(button), ButtonReleased(button)].map(iced::Event::Mouse));
+    let told = ui.into_messages();
+    let told = told.filter_map(|envelope| match envelope {
+        Envelope::Win(_, AppMessage::Gallery(Message::Viewed { .. })) => None,
+        Envelope::Win(_, message) => Some(message),
+        _ => None,
+    });
+    let told = told.collect();
+    lower(app, whole);
+    told
+}
+
+#[test]
+fn a_click_beside_an_open_menu_closes_it_and_opens_nothing() {
+    use iced::mouse::Button::{Left, Right};
+    for fullscreen in [false, true] {
+        let mut app = showing(&["a.png", "b.png"], 0);
+        app.window.fullscreen = fullscreen;
+        // Both photos are in the first row.
+        let (first, second) = (
+            iced::Point::new(60.0, 120.0),
+            iced::Point::new(400.0, 120.0),
+        );
+        app.window.last_cursor_pos = second;
+        let told = click_at(&mut app, second, Right);
+        let [AppMessage::Gallery(Message::Menu { index: 1, .. })] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        send(&mut app, told[0].clone());
+
+        let dismisses = |told: Vec<AppMessage>| {
+            let [message] = told.as_slice() else {
+                panic!("{told:?}");
+            };
+            matches!(
+                message,
+                AppMessage::ContextMenu(ContextMenuMessage::Dismiss)
+            )
+        };
+        assert!(dismisses(click_at(&mut app, first, Left)));
+        let empty = iced::Point::new(60.0, 560.0);
+        assert!(dismisses(click_at(&mut app, empty, Right)));
+        // The menu itself covers what is under it.
+        let on_menu = second + iced::Vector::new(20.0, 10.0);
+        assert!(click_at(&mut app, on_menu, Right).is_empty());
+        // On another photo it moves there.
+        let told = click_at(&mut app, first, Right);
+        let [AppMessage::Gallery(Message::Menu { index: 0, .. })] = told.as_slice() else {
+            panic!("{told:?}");
+        };
+        app.window.last_cursor_pos = first;
+        send(&mut app, told[0].clone());
+        assert_eq!(app.window.context_menu_pos, Some(first));
+        assert_eq!(app.window.marked_thumbnail(), Some(Path::new("a.png")));
+
+        // It takes the place of a menu of the toolbar.
+        if !fullscreen {
+            send(&mut app, ToolbarMessage::ToggleLayoutMenu);
+            assert!(app.window.open_menu.is_some());
+            let told = click_at(&mut app, first, Right);
+            assert_eq!(told.len(), 1);
+            send(&mut app, told[0].clone());
+            assert!(app.window.open_menu.is_none());
+            assert_eq!(app.window.marked_thumbnail(), Some(Path::new("a.png")));
+        }
+
+        // Under a dialog or the help there is nothing to click.
+        send(&mut app, ModalMessage::RequestDelete);
+        assert!(app.window.modal.is_some());
+        let is_menu = |told: &AppMessage| matches!(told, AppMessage::Gallery(Message::Menu { .. }));
+        assert!(!click_at(&mut app, first, Right).iter().any(is_menu));
+        send(&mut app, ModalMessage::Cancel);
+        app.window.help_open = true;
+        assert!(!click_at(&mut app, first, Right).iter().any(is_menu));
+    }
+}
+
+#[cfg(feature = "folder-panel")]
+#[test]
+fn a_right_click_beside_the_folder_panel_opens_no_menu() {
+    use crate::components::folder_panel;
+    let mut app = showing(&["a.png", "b.png"], 0);
+    app.shared.config.advanced.folder_panel.enabled = true;
+    send(&mut app, folder_panel::Message::Show);
+    assert!(app.window.folder_panel.is_open());
+    let photo = iced::Point::new(60.0, 120.0);
+    let told = click_at(&mut app, photo, iced::mouse::Button::Right);
+    let is_menu = |told: &AppMessage| matches!(told, AppMessage::Gallery(Message::Menu { .. }));
+    assert!(!told.iter().any(is_menu), "{told:?}");
 }
 
 #[test]
@@ -1424,6 +1817,38 @@ async fn a_deleted_file_takes_its_copy_along() {
     send(&mut app, deleted);
     assert_eq!(app.shared.gallery.copies.bytes(), 0);
     assert_eq!(*gallery(&mut app).files, [PathBuf::from("b.png")]);
+}
+
+#[tokio::test]
+async fn deleting_leaves_the_gallery_open_until_nothing_is_left() {
+    let mut app = showing(&["a.png", "b.png", "c.png"], 1);
+    // One before the image being viewed, that image, and the last one.
+    for (gone, left, current) in [
+        ("a.png", &["b.png", "c.png"][..], "b.png"),
+        ("b.png", &["c.png"], "c.png"),
+    ] {
+        let deleted = ModalMessage::DeleteFinished(gone.into(), Ok(()), None);
+        send(&mut app, deleted);
+        assert!(app.window.gallery_open());
+        assert_eq!(app.viewer().unwrap().nav.current(), Path::new(current));
+        let gallery = gallery(&mut app);
+        assert!(gallery.files.iter().eq(left.iter().map(Path::new)));
+        assert!(gallery.shown && gallery.sizes.iter().all(Option::is_some));
+    }
+    let deleted = ModalMessage::DeleteFinished("c.png".into(), Ok(()), None);
+    send(&mut app, deleted);
+    assert!(matches!(app.window.session, Session::Empty));
+}
+
+#[cfg(feature = "video")]
+#[tokio::test]
+async fn a_video_that_follows_a_deleted_image_waits_behind_the_gallery() {
+    let mut app = showing(&["a.png", "b.mp4"], 0);
+    let deleted = ModalMessage::DeleteFinished("a.png".into(), Ok(()), None);
+    send(&mut app, deleted);
+    let session = app.viewer().unwrap().video.session.as_ref();
+    assert!(session.is_some_and(|session| !session.playing));
+    assert!(app.window.gallery_open());
 }
 
 #[tokio::test]

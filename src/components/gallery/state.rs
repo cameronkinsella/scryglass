@@ -295,6 +295,12 @@ impl Gallery {
         self.failed.remove(new);
     }
 
+    /// The dimensions its file says it has.
+    pub fn dimensions(&self, path: &Path) -> Option<(u32, u32)> {
+        let known = &self.known[self.files.iter().position(|file| file == path)?];
+        known.facts.size.filter(|_| known.read)
+    }
+
     pub fn facts(&self, index: usize) -> Facts {
         self.known.get(index).copied().unwrap_or_default().facts
     }

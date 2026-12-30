@@ -311,7 +311,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Some(Modal::ConfirmDelete(_)) => update(win, shared, Message::ConfirmDeleteNow),
             Some(Modal::Rename { .. }) => update(win, shared, Message::CommitRename),
             Some(Modal::Settings) => update(win, shared, Message::Cancel),
-            None if win.gallery_open() => Task::none(),
+            None if win.gallery_open() && win.menu_file().is_none() => Task::none(),
             None => {
                 let target = win.shortcut_target();
                 win.context_menu_pos = None;

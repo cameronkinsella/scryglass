@@ -187,7 +187,8 @@ the OS reclaims idle memory on its own.
 `G` shows the folder as rows of images. Images come from three places, quickest
 first: copies in memory, smaller copies saved on disk, and the files themselves.
 The arrow keys highlight an image and `Enter` opens it. `Page Up`, `Page Down`,
-`Home` and `End` scroll.
+`Home` and `End` scroll. A right-click opens the context menu of an image, and
+while it is open, shortcuts such as `Delete` and `F2` act on that image.
 `Ctrl`-click (macOS: `Cmd`) and middle-click open an image in a new window.
 
 | Key | Type | Default | Effect |

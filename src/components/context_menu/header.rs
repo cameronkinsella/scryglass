@@ -38,12 +38,13 @@ impl Details {
     }
 }
 
-/// Read a file's details from disk, decoding no pixels.
-pub async fn read(path: PathBuf) -> Details {
+/// Read a file's details from disk, decoding no pixels. `dimensions` are the ones
+/// known already.
+pub async fn read(path: PathBuf, dimensions: Option<(u32, u32)>) -> Details {
     let read = tokio::task::spawn_blocking(move || {
         let size = std::fs::metadata(&path).ok()?.len();
         Some(Details {
-            dimensions: dimensions::of_file(&path),
+            dimensions: dimensions.or_else(|| dimensions::of_file(&path)),
             size: Some(size),
             loading: false,
         })
@@ -118,20 +119,20 @@ mod tests {
 
     #[tokio::test]
     async fn an_unreadable_file_has_no_details() {
-        assert_eq!(read("nowhere.png".into()).await, Details::default());
+        assert_eq!(read("nowhere.png".into(), None).await, Details::default());
     }
 
     #[tokio::test]
     async fn dimensions_show_for_every_format_that_gives_them() {
         let dir = tempfile::tempdir().unwrap();
         let png = crate::app::test_support::write_png(&dir, "a.png", 4, 3);
-        assert_eq!(read(png).await.dimensions, Some((4, 3)));
+        assert_eq!(read(png, None).await.dimensions, Some((4, 3)));
         #[cfg(feature = "svg")]
         {
             let drawing = dir.path().join("drawing.svg");
             let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='3'/>";
             std::fs::write(&drawing, svg).unwrap();
-            let (width, height) = read(drawing).await.dimensions.unwrap();
+            let (width, height) = read(drawing, None).await.dimensions.unwrap();
             assert_eq!(width * 3, height * 4);
         }
         // Those in a camera RAW are its preview's.
@@ -139,7 +140,7 @@ mod tests {
         {
             let raw = crate::app::test_support::write_png(&dir, "a.nef", 4, 3);
             let size = std::fs::metadata(&raw).unwrap().len();
-            let details = read(raw).await;
+            let details = read(raw, None).await;
             assert_eq!((details.dimensions, details.size), (None, Some(size)));
             assert_eq!(details.label(), ui::format_file_size(size));
         }

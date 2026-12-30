@@ -48,6 +48,10 @@ const TAP_SLOP: f32 = 8.0;
 pub struct Style {
     pub placeholder: Color,
     pub hovered: Border,
+    /// Laid over the photo a menu is open on.
+    pub marked: Color,
+    /// Laid over the others meanwhile.
+    pub dimmed: Color,
 }
 
 /// Marks a photo that can play.
@@ -181,6 +185,8 @@ pub struct Contents<'a, Message> {
     pub playing: Option<(usize, Element<'a, Message>)>,
     /// Off while something else in the window takes the clicks and keys.
     pub interactive: bool,
+    /// The file an open menu or dialog is about.
+    pub marked: Option<&'a Path>,
     pub style: fn(&Theme) -> Style,
     /// The photos in view, from the middle out, whenever others come into view
     /// or their size changes.
@@ -189,6 +195,10 @@ pub struct Contents<'a, Message> {
     pub on_rest: Box<dyn Fn(Option<usize>) -> Message + 'a>,
     pub on_open: Box<dyn Fn(usize) -> Message + 'a>,
     pub on_open_beside: Box<dyn Fn(usize) -> Message + 'a>,
+    /// Also on while a photo's menu is open, to move it to another photo.
+    pub on_menu: Option<Box<dyn Fn(usize) -> Message + 'a>>,
+    /// The wheel was turned over the photos.
+    pub on_wheel: Option<Message>,
 }
 
 /// The photos a gallery of `area` would open with.
@@ -201,8 +211,9 @@ pub fn opening_view(sizes: Sizes, shape: Shape, open_at: usize, area: Size) -> R
     layout.tiles(rows.start).start..layout.tiles(rows.end).start
 }
 
-pub fn gallery<'a, Message: 'a>(contents: Contents<'a, Message>) -> Element<'a, Message> {
+pub fn gallery<'a, Message: 'a>(mut contents: Contents<'a, Message>) -> Element<'a, Message> {
     let (interactive, current) = (contents.interactive, contents.current);
+    let on_wheel = contents.on_wheel.take();
     let tiles = Tiles(contents);
     let bar = Scrollbar::new()
         .width(SCROLLBAR_WIDTH)
@@ -218,6 +229,7 @@ pub fn gallery<'a, Message: 'a>(contents: Contents<'a, Message>) -> Element<'a, 
         .into(),
         interactive,
         current,
+        on_wheel,
     })
 }
 
@@ -227,6 +239,7 @@ struct Gallery<'a, Message> {
     content: Element<'a, Message>,
     interactive: bool,
     current: usize,
+    on_wheel: Option<Message>,
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Gallery<'_, Message> {
@@ -281,6 +294,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Gallery<'_, Message> {
         shell: &mut Shell<'_, Message>,
         viewport: &Rectangle,
     ) {
+        if matches!(event, Event::Mouse(mouse::Event::WheelScrolled { .. }))
+            && cursor.is_over(layout.bounds())
+            && let Some(message) = self.on_wheel.take()
+        {
+            shell.publish(message);
+        }
         self.content.as_widget_mut().update(
             &mut tree.children[0],
             event,
@@ -933,16 +952,18 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
             _ => return,
         }
 
-        let under = cursor
-            .position_over(*viewport)
-            .filter(|_| self.0.interactive)
-            .and_then(|at| {
-                let at = at - viewport.position();
-                state
-                    .layout
-                    .as_ref()?
-                    .tile_at(at.x - GAP, state.scroll + f64::from(at.y - GAP))
-            });
+        let pointed = cursor.position_over(*viewport).and_then(|at| {
+            let at = at - viewport.position();
+            state
+                .layout
+                .as_ref()?
+                .tile_at(at.x - GAP, state.scroll + f64::from(at.y - GAP))
+        });
+        let under = pointed.filter(|_| self.0.interactive);
+        if !self.0.interactive {
+            state.pressed = None;
+            state.touched = None;
+        }
         let hovered = under.map(|tile| (tile, state.scroll));
         if state.hovered != hovered {
             state.hovered = hovered;
@@ -976,6 +997,13 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
                 if let Some(tile) = under {
                     shell.publish((self.0.on_open_beside)(tile));
+                }
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let (Some(tile), Some(on_menu)) = (pointed, &self.0.on_menu) {
+                    shell.publish(on_menu(tile));
+                    // Otherwise this also closes the menu that is open.
+                    shell.capture_event();
                 }
             }
             Event::Touch(touch::Event::FingerPressed { position, .. }) => {
@@ -1037,6 +1065,9 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
         }
         let marked = [state.hovered.map(|(tile, _)| tile), state.highlighted];
         self.draw_marks(&tiles, layout, marked, renderer, theme, style, viewport);
+        if let Some(marked) = self.0.marked {
+            self.draw_veil(marked, &tiles, layout, renderer, style, viewport);
+        }
     }
 }
 
@@ -1078,6 +1109,33 @@ impl<Message> Tiles<'_, Message> {
                         Color::TRANSPARENT,
                     );
                 }
+            }
+        });
+    }
+
+    /// Light up the photo of the file `marked` and dim the others, with everything
+    /// on them. Nothing is dimmed while that photo is out of sight.
+    fn draw_veil(
+        &self,
+        marked: &Path,
+        tiles: &[Tile],
+        layout: &Layout,
+        renderer: &mut Renderer,
+        style: Style,
+        viewport: &Rectangle,
+    ) {
+        let is_marked = |tile: &Tile| self.0.files[tile.index] == marked;
+        if !tiles.iter().any(is_marked) {
+            return;
+        }
+        renderer.with_layer(*viewport, |renderer| {
+            for tile in tiles {
+                let (bounds, color) = if is_marked(tile) {
+                    (layout.photo(tile.index, tile.bounds), style.marked)
+                } else {
+                    (tile.bounds, style.dimmed)
+                };
+                fill(renderer, on_screen(bounds, viewport), color);
             }
         });
     }
@@ -1760,6 +1818,7 @@ mod tests {
         Rest(Option<usize>),
         Open(usize),
         OpenBeside(usize),
+        Menu(usize),
     }
 
     fn contents(count: usize, interactive: bool) -> Contents<'static, Told> {
@@ -1775,16 +1834,23 @@ mod tests {
             badge: Box::new(|_| None),
             playing: None,
             interactive,
+            marked: None,
             style: |_| Style {
                 placeholder: Color::WHITE,
                 hovered: Border::default(),
+                marked: MARKED,
+                dimmed: Color::BLACK.scale_alpha(0.6),
             },
             on_view: Box::new(Told::View),
             on_rest: Box::new(Told::Rest),
             on_open: Box::new(Told::Open),
             on_open_beside: Box::new(Told::OpenBeside),
+            on_menu: Some(Box::new(Told::Menu)),
+            on_wheel: None,
         }
     }
+
+    const MARKED: Color = Color::from_rgb(1.0, 0.0, 0.0);
 
     fn redraw() -> Event {
         Event::Window(window::Event::RedrawRequested(Instant::now()))
@@ -1858,6 +1924,7 @@ mod tests {
         for (button, told) in [
             (mouse::Button::Left, Told::Open(1)),
             (mouse::Button::Middle, Told::OpenBeside(1)),
+            (mouse::Button::Right, Told::Menu(1)),
         ] {
             let at = |at| told_at(at, contents(300, true), &click(button));
             assert_eq!(at(photo), [told]);
@@ -1865,6 +1932,175 @@ mod tests {
                 assert_eq!(at(gap), [], "{button:?} at {gap}");
             }
         }
+    }
+
+    #[test]
+    fn a_menu_can_move_to_another_photo_but_nothing_else_reacts() {
+        let (photo, gaps) = on_and_beside_a_photo();
+        let under_menu = |at, button| told_at(at, contents(300, false), &click(button));
+        assert_eq!(under_menu(photo, mouse::Button::Right), [Told::Menu(1)]);
+        assert_eq!(under_menu(gaps[0], mouse::Button::Right), []);
+        assert_eq!(under_menu(photo, mouse::Button::Left), []);
+        assert_eq!(under_menu(photo, mouse::Button::Middle), []);
+    }
+
+    /// Show each of `steps` in turn, with the pointer at `at`. Returns what they
+    /// said and how the last one looks.
+    fn in_turn(
+        at: mouse::Cursor,
+        steps: impl IntoIterator<Item = (Contents<'static, Told>, Vec<Event>)>,
+    ) -> (Vec<Told>, Vec<u8>) {
+        use iced::advanced::renderer::Headless;
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        let mut renderer = renderer();
+        let mut cache = Cache::new();
+        let mut told = Vec::new();
+        let mut steps = steps.into_iter().peekable();
+        while let Some((contents, events)) = steps.next() {
+            let size = Size::new(1024.0, 768.0);
+            let page = gallery(contents);
+            let mut ui = UserInterface::build(page, size, cache, &mut renderer);
+            let clipboard = &mut iced::advanced::clipboard::Null;
+            let _ = ui.update(&events, at, &mut renderer, clipboard, &mut told);
+            if steps.peek().is_none() {
+                let style = renderer::Style::default();
+                ui.draw(&mut renderer, &Theme::Dark, &style, at);
+            }
+            cache = ui.into_cache();
+        }
+        let pixels = renderer.screenshot(Size::new(1024, 768), 1.0, Color::BLACK);
+        told.retain(|told| !matches!(told, Told::View(..)));
+        (told, pixels)
+    }
+
+    #[test]
+    fn a_click_that_starts_before_a_menu_or_under_it_opens_nothing() {
+        let press = || mouse(PRESS);
+        // The menu is open during the second step.
+        for (before, during, opened) in [
+            (vec![press()], vec![], vec![]),
+            (vec![], vec![press()], vec![]),
+            (vec![], vec![], vec![Told::Open(0)]),
+        ] {
+            let after = if opened.is_empty() {
+                vec![mouse(RELEASE)]
+            } else {
+                vec![press(), mouse(RELEASE)]
+            };
+            let steps = [(before, true), (during, false), (after, true)];
+            let steps = steps.map(|(events, interactive)| {
+                let events = [redraw()].into_iter().chain(events).collect();
+                (contents(300, interactive), events)
+            });
+            let at = mouse::Cursor::Available(Point::new(20.0, 20.0));
+            let mut told = in_turn(at, steps).0;
+            told.retain(|told| matches!(told, Told::Open(_)));
+            assert_eq!(told, opened);
+        }
+    }
+
+    #[test]
+    fn the_highlight_is_still_there_after_a_menu() {
+        let key = |key| iced_test::simulator::press_key(key, None);
+        let steps = [
+            (contents(300, true), vec![redraw(), key(Named::ArrowDown)]),
+            (contents(300, true), vec![redraw(), key(Named::ArrowRight)]),
+            (contents(300, false), vec![redraw(), key(Named::ArrowRight)]),
+            (contents(300, true), vec![redraw(), key(Named::Enter)]),
+        ];
+        let (told, _) = in_turn(mouse::Cursor::Unavailable, steps);
+        assert_eq!(told.last(), Some(&Told::Open(1)));
+    }
+
+    /// The gallery as it looks with the menu open on `marked`.
+    fn drawn_with(files: Arc<[PathBuf]>, marked: Option<&'static str>) -> Vec<u8> {
+        let badge: &'static Badge = Box::leak(Box::new(Badge::animation()));
+        let contents = Contents {
+            files,
+            marked: marked.map(Path::new),
+            badge: Box::new(move |_| Some(badge)),
+            ..contents(300, false)
+        };
+        in_turn(mouse::Cursor::Unavailable, [(contents, vec![redraw()])]).1
+    }
+
+    #[test]
+    fn the_light_moves_with_its_photo() {
+        let start = Instant::now();
+        // Which pixels are lit so long after the first photo went.
+        let lit = |after: u64| -> Vec<(usize, usize)> {
+            let marked = Some(Path::new("7.png"));
+            let frame = |at| vec![Event::Window(window::Event::RedrawRequested(at))];
+            let before = Contents {
+                marked,
+                ..contents(300, false)
+            };
+            let changed = || Contents {
+                files: files(1..300),
+                marked,
+                ..contents(299, false)
+            };
+            let steps = [
+                (before, frame(start)),
+                (changed(), frame(start)),
+                (changed(), frame(start + Duration::from_millis(after))),
+            ];
+            let (_, pixels) = in_turn(mouse::Cursor::Unavailable, steps);
+            let (pixels, _) = pixels.as_chunks::<4>();
+            assert!(!pixels.iter().any(|pixel| pixel[..3] == [255; 3]));
+            let lit = (0..pixels.len()).filter(|at| pixels[*at][..3] == [255, 0, 0]);
+            let lit = lit.map(|at| (at % 1024, at / 1024));
+            // The scrollbar lies over the photos in the gap at the edge.
+            lit.filter(|(x, _)| *x < 1024 - GAP as usize).collect()
+        };
+        let [first, sliding, rest] = [0, 60, 1000].map(lit);
+        assert!(!first.is_empty() && !sliding.is_empty() && !rest.is_empty());
+        assert!(first != sliding && sliding != rest);
+        // One whole photo, wherever it is.
+        for lit in [first, sliding, rest] {
+            let (xs, ys) = (lit.iter().map(|at| at.0), lit.iter().map(|at| at.1));
+            let width = xs.clone().max().unwrap() - xs.min().unwrap() + 1;
+            let height = ys.clone().max().unwrap() - ys.min().unwrap() + 1;
+            assert_eq!(lit.len(), width * height);
+        }
+    }
+
+    #[test]
+    fn the_marked_photo_is_light_and_the_others_dimmed() {
+        let layout = Layout::new(sizes(300), Shape::default(), 1024.0 - 2.0 * GAP);
+        let rows = view(&layout, 0.0, 768.0).rows();
+        // The pixels of each photo in view, without its edge.
+        let photo = |pixels: &[u8], tile: usize| -> Vec<[u8; 3]> {
+            let place = view(&layout, 0.0, 768.0).rest(layout.row_of(tile), tile);
+            let xs = (place.x + GAP) as usize + 2..(place.x + GAP + place.width) as usize - 2;
+            let ys = place.y as usize + 2..(place.y + place.height).min(768.0) as usize - 2;
+            let at = |x: usize, y: usize| 4 * (y * 1024 + x);
+            ys.flat_map(|y| xs.clone().map(move |x| at(x, y)))
+                .map(|at| [pixels[at], pixels[at + 1], pixels[at + 2]])
+                .collect()
+        };
+        let plain = drawn_with(files(0..300), None);
+        assert!(photo(&plain, 1).contains(&[255; 3]));
+
+        let in_view = layout.tiles(rows.start).start..layout.tiles(rows.end).start;
+        for (list, marked) in [(files(0..300), 1), (files(1..301), 0)] {
+            let pixels = drawn_with(list, Some("1.png"));
+            for tile in in_view.clone() {
+                let photo = photo(&pixels, tile);
+                if tile == marked {
+                    assert!(photo.iter().all(|pixel| *pixel == [255, 0, 0]));
+                } else {
+                    // The badge too, which is as white as the photo.
+                    let brightest = photo.iter().flatten().max().unwrap();
+                    assert!((100..=104).contains(brightest), "{tile}: {brightest}");
+                }
+            }
+            // The gaps stay as they are.
+            let gap = |pixels: &[u8]| pixels[4 * 1024 * 2..4 * 1024 * 3].to_vec();
+            assert_eq!(gap(&pixels), gap(&plain));
+        }
+        // There is nothing to stand back for when it's out of sight.
+        assert!(drawn_with(files(0..300), Some("299.png")) == plain);
     }
 
     #[test]
@@ -2173,6 +2409,8 @@ mod tests {
             page.style = |_| Style {
                 placeholder: Color::BLACK,
                 hovered: Border::default().width(2.0).color(Color::WHITE),
+                marked: MARKED,
+                dimmed: MARKED,
             };
             let size = Size::new(1000.0, 600.0);
             let mut ui = UserInterface::build(gallery(page), size, Cache::new(), &mut renderer);

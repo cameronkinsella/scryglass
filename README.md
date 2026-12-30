@@ -136,7 +136,7 @@ from File → Settings.
 | `Space`, `J` / `L`, `M`, `↑` / `↓` | Video: play/pause, seek, mute, volume            |
 | `?`                                | Shortcut help                                    |
 | `Ctrl+N`                           | Open the image in a new window                   |
-| Right-click                        | Context menu, also on thumbnails                 |
+| Right-click                        | Context menu, also on thumbnails and photos      |
 | `Ctrl`-click, middle-click         | Thumbnail or photo in new window (macOS: `Cmd`)  |
 | `Esc`                              | Close menus, dialogs, fullscreen, or the gallery |
 

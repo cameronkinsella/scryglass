@@ -88,6 +88,11 @@ pub enum Message {
         list: List,
         index: usize,
     },
+    /// Open the menu on a photo.
+    Menu {
+        list: List,
+        index: usize,
+    },
     /// The pointer has rested on a photo for a while, or no longer does.
     Rested {
         list: List,
@@ -131,7 +136,10 @@ impl Message {
     pub fn is_passive(&self) -> bool {
         !matches!(
             self,
-            Message::Toggle | Message::Open { .. } | Message::OpenInNewWindow { .. }
+            Message::Toggle
+                | Message::Open { .. }
+                | Message::OpenInNewWindow { .. }
+                | Message::Menu { .. }
         )
     }
 
@@ -267,6 +275,9 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             index,
             filmstrip::Message::OpenInNewWindow,
         ),
+        Message::Menu { list, index } => {
+            as_thumbnail(win, shared, list, index, filmstrip::Message::Menu)
+        }
         Message::Open { list, index } if win.modifiers.command() => {
             update(win, shared, Message::OpenInNewWindow { list, index })
         }
@@ -941,6 +952,12 @@ pub(crate) fn files_changed(
     };
     let changed = Task::done(AppMessage::Gallery(Message::Changed(change)));
     delete_saved(shared, paths.iter().cloned().collect()).chain(changed)
+}
+
+/// The dimensions the open gallery has read from a file.
+pub(crate) fn dimensions(win: &Window, path: &Path) -> Option<(u32, u32)> {
+    let gallery = win.viewer()?.gallery.as_deref()?;
+    gallery.dimensions(path).filter(|_| gallery.open)
 }
 
 /// Keep what is in memory of a file under its new name. What is saved goes by the

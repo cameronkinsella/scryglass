@@ -139,30 +139,33 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             if win.modal.is_some() {
                 return Task::none();
             }
+            let dimensions = crate::components::gallery::dimensions(win, &target.path);
             let (details, read) = match &target.source {
                 Source::Fs => {
                     let key = target.key();
-                    let read = Task::perform(header::read(target.path.clone()), move |details| {
+                    let read = header::read(target.path.clone(), dimensions);
+                    let read = Task::perform(read, move |details| {
                         AppMessage::ContextMenu(Message::DetailsRead(key.clone(), details))
                     });
                     let loading = Details {
+                        dimensions,
+                        size: None,
                         loading: true,
-                        ..Details::default()
                     };
                     (loading, read)
                 }
                 Source::Archive(index) => {
-                    let size = index.entry_size(&target.path);
                     let details = Details {
-                        size,
-                        ..Details::default()
+                        dimensions,
+                        size: index.entry_size(&target.path),
+                        loading: false,
                     };
                     (details, Task::none())
                 }
             };
             // A saved thumbnail has the dimensions of formats the header can't
             // read them from.
-            let thumb = match win.viewer_mut() {
+            let thumb = match win.viewer_mut().filter(|_| dimensions.is_none()) {
                 Some(viewer) => fire_thumb(
                     &shared.pipeline,
                     &mut shared.thumbs,

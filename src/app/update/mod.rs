@@ -713,7 +713,7 @@ fn dispatch_one(win: &mut Window, shared: &mut Shared, message: Message) -> Task
         return Task::none();
     }
 
-    if win.gallery_open() && is_gallery_blocked(&message) {
+    if win.gallery_open() && is_gallery_blocked(&message, win.menu_file().is_some()) {
         return Task::none();
     }
 

@@ -9,7 +9,7 @@ use super::state::{Frame, Gallery, shape};
 use super::widget::{self, Contents, Shown, Style};
 use crate::app::state::Viewer;
 use crate::app::{Message as AppMessage, Shared, Window};
-use crate::components::{empty, footer};
+use crate::components::{context_menu, empty, footer};
 use crate::i18n::fl;
 use crate::media::copies::Quality;
 use crate::media::pipeline::thumb_key;
@@ -80,6 +80,7 @@ fn photos<'a>(
         badge: Box::new(move |index| gallery.badge(index)),
         playing,
         interactive: super::is_interactive(win),
+        marked: win.marked_thumbnail(),
         style,
         on_view: Box::new(move |tiles, scale| {
             AppMessage::Gallery(Message::Viewed { list, tiles, scale })
@@ -89,6 +90,13 @@ fn photos<'a>(
         on_open_beside: Box::new(move |index| {
             AppMessage::Gallery(Message::OpenInNewWindow { list, index })
         }),
+        // A dialog lets clicks through to the photos.
+        on_menu: win.modal.is_none().then(|| {
+            Box::new(move |index| AppMessage::Gallery(Message::Menu { list, index })) as _
+        }),
+        on_wheel: win
+            .context_menu_pos
+            .map(|_| AppMessage::ContextMenu(context_menu::Message::Dismiss)),
     });
     // Always a backdrop, so the photos keep their place in the tree and with it
     // their scroll position.
@@ -162,17 +170,18 @@ fn player(_frame: &Frame, _high_quality: bool) -> Option<Element<'static, AppMes
 
 fn style(theme: &Theme) -> Style {
     let hovered = theme::thumb(theme, iced::widget::button::Status::Hovered).border;
+    let color = |style: container::Style| match style.background {
+        Some(iced::Background::Color(color)) => color,
+        _ => Color::TRANSPARENT,
+    };
     Style {
-        placeholder: theme::thumb_placeholder(theme)
-            .background
-            .and_then(|background| match background {
-                iced::Background::Color(color) => Some(color),
-                iced::Background::Gradient(_) => None,
-            })
-            .unwrap_or(Color::TRANSPARENT),
+        placeholder: color(theme::thumb_placeholder(theme)),
         hovered: Border {
             radius: 0.0.into(),
             ..hovered
         },
+        marked: color(theme::thumb_light(theme)),
+        // As if the photo were that much fainter.
+        dimmed: theme.palette().background.scale_alpha(1.0 - theme::DIMMED),
     }
 }

@@ -82,6 +82,10 @@ pub(crate) fn files_changed(_: &mut Shared, _: &HashSet<PathBuf>, _: bool) -> Ta
     Task::none()
 }
 
+pub(crate) fn dimensions(_: &Window, _: &Path) -> Option<(u32, u32)> {
+    None
+}
+
 pub(crate) fn renamed(_: &mut Window, _: &mut Shared, _: &Path, _: &Path) -> Task<AppMessage> {
     Task::none()
 }
