@@ -625,7 +625,7 @@ mod tests {
             false,
             Arc::default(),
         );
-        let still = crate::video::first_frame(Path::new(&path), None).unwrap();
+        let still = crate::video::first_frame(Path::new(&path), |_| None).unwrap();
         let frame = frames.recv_timeout(Duration::from_secs(10)).unwrap();
         stop.store(true, Ordering::Relaxed);
         assert_eq!(frame.rotation, turns.parse::<u8>().unwrap());

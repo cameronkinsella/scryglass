@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use ffmpeg_next as ffmpeg;
 
-use crate::media::MediaError;
+use crate::media::{MediaError, regime};
 use crate::ui::geometry::turned_size;
 
 mod audio;
@@ -59,20 +59,31 @@ pub struct FirstFrame {
     pub width: u32,
     pub height: u32,
     pub native_size: (u32, u32),
+    #[cfg(feature = "gallery")]
+    pub duration: Option<Duration>,
     pub pixels: Vec<u8>,
 }
 
-/// Decode the first video frame of `path` as RGBA, optionally scaled to
-/// fit `max_dim`. Blocking, run on a worker. Also serves AVIF stills,
-/// which are AV1 keyframes in a HEIF container.
+/// How long an open file is, if it says so.
+fn duration(input: &ffmpeg::format::context::Input) -> Option<Duration> {
+    let micros = u64::try_from(input.duration()).ok();
+    micros.filter(|it| *it > 0).map(Duration::from_micros)
+}
+
+/// Decode the first video frame of `path` as RGBA. `fit` gets its upright size
+/// and returns the one to scale it to, or `None` to keep it. Blocking, run on a
+/// worker. Also serves AVIF stills, which are AV1 keyframes in a HEIF container.
 ///
 /// # Errors
 ///
 /// [`MediaError::Cancelled`] if the file is about to be deleted or renamed, and
 /// [`MediaError::Unsupported`] if it has no frame to show.
-pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Result<FirstFrame, MediaError> {
+pub fn first_frame(
+    path: &Path,
+    fit: impl FnOnce((u32, u32)) -> Option<(u32, u32)>,
+) -> Result<FirstFrame, MediaError> {
     let open = open_files::OpenFile::thumbnail(path);
-    decode_first_frame(path, max_dim, open.stop().clone()).ok_or_else(|| {
+    decode_first_frame(path, fit, open.stop().clone()).ok_or_else(|| {
         if open.stop().load(Ordering::Relaxed) {
             MediaError::Cancelled
         } else {
@@ -90,13 +101,15 @@ fn open_until(path: &Path, stop: Arc<AtomicBool>) -> Option<ffmpeg::format::cont
 
 fn decode_first_frame(
     path: &Path,
-    max_dim: Option<u32>,
+    fit: impl FnOnce((u32, u32)) -> Option<(u32, u32)>,
     stop: Arc<AtomicBool>,
 ) -> Option<FirstFrame> {
     let mut input = open_until(path, stop)?;
     let stream = input.streams().best(ffmpeg::media::Type::Video)?;
     let index = stream.index();
     let turns = rotation::stream_rotation(&stream);
+    #[cfg(feature = "gallery")]
+    let duration = duration(&input);
     let mut decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
         .ok()?
         .decoder()
@@ -116,12 +129,9 @@ fn decode_first_frame(
         }
 
         let (width, height) = (decoder.width(), decoder.height());
-        let scale = match max_dim {
-            Some(dim) => (dim as f32 / width.max(height) as f32).min(1.0),
-            None => 1.0,
-        };
-        let out_w = ((width as f32 * scale) as u32).max(1);
-        let out_h = ((height as f32 * scale) as u32).max(1);
+        let native_size = turned_size((width, height), turns);
+        let fitted = fit(native_size).unwrap_or(native_size);
+        let (out_w, out_h) = turned_size(fitted, turns);
 
         let mut scaler = ffmpeg::software::scaling::Context::get(
             decoder.format(),
@@ -149,17 +159,13 @@ fn decode_first_frame(
         return Some(FirstFrame {
             width: out_w,
             height: out_h,
-            native_size: turned_size((width, height), turns),
+            native_size,
+            #[cfg(feature = "gallery")]
+            duration,
             pixels,
         });
     }
     None
-}
-
-/// How long an open file is, if it says so.
-fn duration(input: &ffmpeg::format::context::Input) -> Option<Duration> {
-    let micros = u64::try_from(input.duration()).ok();
-    micros.filter(|it| *it > 0).map(Duration::from_micros)
 }
 
 /// A video's upright size and its duration, read without decoding. Blocking,
@@ -181,7 +187,7 @@ pub fn probe(path: &Path) -> Option<((u32, u32), Option<Duration>)> {
 /// Decode the first frame, scaled to fit `max_dim`, for the filmstrip.
 /// Blocking, run on a worker.
 pub fn first_frame_thumb(path: &Path, max_dim: u32) -> Result<crate::media::ThumbData, MediaError> {
-    let frame = first_frame(path, Some(max_dim))?;
+    let frame = first_frame(path, |size| regime::fit_within(size, max_dim))?;
     Ok(crate::media::ThumbData {
         width: frame.width,
         height: frame.height,

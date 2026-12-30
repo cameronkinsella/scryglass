@@ -21,6 +21,10 @@ pub enum DecodeIntent {
     Display,
     /// A thumbnail: always the plain dimension cap.
     Thumbnail,
+    /// The gallery: shrunk to this many pixels tall. An animation decodes only
+    /// its first frame.
+    #[cfg(feature = "gallery")]
+    Gallery { height: u32 },
 }
 
 /// Knobs for a single decode.

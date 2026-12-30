@@ -12,6 +12,8 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use super::finish;
 use crate::media::animation;
+#[cfg(feature = "gallery")]
+use crate::media::registry::DecodeIntent;
 use crate::media::registry::{DecodeOpts, ImageFormat, ReadSeek};
 use crate::media::{DecodedMedia, MediaError};
 
@@ -33,8 +35,13 @@ impl ImageFormat for ImageRs {
 
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError> {
         // Animated containers route to the frame decoder. Everything else
-        // (and single-frame APNG/WebP) takes the static path below.
-        if let Some(anim) = decode_animated(bytes)? {
+        // (and single-frame APNG/WebP) takes the static path below, which
+        // yields an animation's first frame.
+        #[cfg(feature = "gallery")]
+        let first_frame = matches!(opts.intent, DecodeIntent::Gallery { .. });
+        #[cfg(not(feature = "gallery"))]
+        let first_frame = false;
+        if !first_frame && let Some(anim) = decode_animated(bytes)? {
             return Ok(DecodedMedia::Animated(std::sync::Arc::new(anim)));
         }
 
@@ -290,6 +297,20 @@ mod tests {
         assert_eq!(ImageRs.dimensions(&mut Cursor::new(cut)), None);
         let garbage = Cursor::new([0xFF, 0xD8, 1, 2, 3]);
         assert_eq!(ImageRs.dimensions(&mut { garbage }), None);
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn the_gallery_decodes_to_its_height() {
+        let opts = DecodeOpts {
+            intent: DecodeIntent::Gallery { height: 30 },
+            ..DecodeOpts::default()
+        };
+        let img = decode(&encode_png(200, 100), &opts);
+        assert_eq!((img.width, img.height), (60, 30));
+        assert_eq!(img.original_size, (200, 100));
+        let img = decode(&encode_png(20, 10), &opts);
+        assert_eq!((img.width, img.height), (20, 10));
     }
 
     #[test]

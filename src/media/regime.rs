@@ -54,6 +54,18 @@ pub fn fit_within(size: (u32, u32), max: u32) -> Option<(u32, u32)> {
     ))
 }
 
+/// The size of `size` shrunk to `height` pixels tall and at most `max` wide,
+/// or `None` when it already fits.
+#[cfg(feature = "gallery")]
+pub fn fit_height(size: (u32, u32), height: u32, max: u32) -> Option<(u32, u32)> {
+    let (w, h) = (f64::from(size.0), f64::from(size.1));
+    let scale = (f64::from(height) / h).min(f64::from(max) / w);
+    (scale < 1.0).then(|| {
+        let side = |length: f64| ((length * scale).round() as u32).max(1);
+        (side(w), side(h))
+    })
+}
+
 /// The size an oversized decode is reduced to, or `None` to keep it as is.
 /// Only a `Clamped` decode is reduced, to the largest aspect-preserving size
 /// within the RAM budget.
@@ -128,6 +140,17 @@ mod tests {
         assert_eq!(fit_within((100, 50), 64), Some((64, 32)));
         assert_eq!(fit_within((50, 100), 64), Some((32, 64)));
         assert_eq!(fit_within((64, 64), 64), None);
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn fit_height_shrinks_to_the_height_or_the_width_cap() {
+        assert_eq!(fit_height((4500, 3000), 300, 8192), Some((450, 300)));
+        assert_eq!(fit_height((90, 60), 300, 8192), None);
+        assert_eq!(fit_height((90, 300), 300, 8192), None);
+        assert_eq!(fit_height((40000, 400), 300, 8000), Some((8000, 80)));
+        assert_eq!(fit_height((9000, 200), 300, 8000), Some((8000, 178)));
+        assert_eq!(fit_height((1, 90000), 300, 8192), Some((1, 300)));
     }
 
     #[test]
