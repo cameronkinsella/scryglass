@@ -11,6 +11,8 @@ pub mod folder_panel;
 #[path = "folder_panel_stub.rs"]
 pub mod folder_panel;
 pub mod footer;
+#[cfg(feature = "gallery")]
+pub mod gallery;
 pub mod help;
 pub mod info_panel;
 pub mod modal;
