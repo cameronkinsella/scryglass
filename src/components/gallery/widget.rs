@@ -169,6 +169,8 @@ pub struct Contents<'a, Message> {
     pub shape: Shape,
     /// The photo to open at.
     pub open_at: usize,
+    /// The image being viewed, where the highlight starts.
+    pub current: usize,
     /// Physical pixels to a logical one, until the window reports a change.
     pub scale: f32,
     pub picture: Box<dyn Fn(usize) -> Option<Shown> + 'a>,
@@ -199,7 +201,7 @@ pub fn opening_view(sizes: Sizes, shape: Shape, open_at: usize, area: Size) -> R
 }
 
 pub fn gallery<'a, Message: 'a>(contents: Contents<'a, Message>) -> Element<'a, Message> {
-    let interactive = contents.interactive;
+    let (interactive, current) = (contents.interactive, contents.current);
     let tiles = Tiles(contents);
     let bar = Scrollbar::new()
         .width(SCROLLBAR_WIDTH)
@@ -214,6 +216,7 @@ pub fn gallery<'a, Message: 'a>(contents: Contents<'a, Message>) -> Element<'a, 
         .height(Length::Fill)
         .into(),
         interactive,
+        current,
     })
 }
 
@@ -222,6 +225,7 @@ pub fn gallery<'a, Message: 'a>(contents: Contents<'a, Message>) -> Element<'a, 
 struct Gallery<'a, Message> {
     content: Element<'a, Message>,
     interactive: bool,
+    current: usize,
 }
 
 impl<Message> Widget<Message, Theme, Renderer> for Gallery<'_, Message> {
@@ -302,7 +306,7 @@ impl<Message> Widget<Message, Theme, Renderer> for Gallery<'_, Message> {
             && modifiers.is_empty()
             && !shell.is_event_captured()
         {
-            let Some(offset) = state.press(*key, layout.bounds().height) else {
+            let Some(offset) = state.press(*key, self.current, layout.bounds().height) else {
                 return;
             };
             self.content.as_widget_mut().operate(
@@ -457,6 +461,8 @@ struct State {
     pressed: Option<usize>,
     /// The photo under a finger, and where the finger came down.
     touched: Option<(usize, Point)>,
+    /// The photo the arrow keys are at.
+    highlighted: Option<usize>,
 }
 
 impl State {
@@ -481,6 +487,9 @@ impl State {
         self.viewed = None;
         self.pressed = None;
         self.touched = None;
+        self.highlighted = self
+            .highlighted
+            .and_then(|tile| same_file(&old, tile, files));
         // The app stopped what was playing, so the pointer has to rest again.
         self.hovered = None;
         self.rests_at = None;
@@ -544,15 +553,102 @@ impl State {
         self.offset
     }
 
-    /// The scrollable's offset after a key, or `None` if it isn't one that scrolls.
-    fn press(&mut self, key: Named, view_height: f32) -> Option<f32> {
+    /// The scrollable's offset after a key, or `None` if it isn't one for the
+    /// gallery. `current` is the image being viewed.
+    fn press(&mut self, key: Named, current: usize, view_height: f32) -> Option<f32> {
         let layout = self.layout.clone()?;
-        let scroll = self.scroll_for(key, &layout, view_height)?;
+        let scroll = match key {
+            Named::ArrowLeft | Named::ArrowRight | Named::ArrowUp | Named::ArrowDown => {
+                let tile = self.highlight_after(key, &layout, current, view_height)?;
+                self.highlighted = Some(tile);
+                self.scroll_to_show(&layout, tile, view_height)
+            }
+            _ => self.scroll_for(key, &layout, view_height)?,
+        };
         let scroll = scroll.clamp(0.0, furthest(&layout, view_height));
-        if scroll != self.scroll {
+        let before = self.scroll;
+        if scroll != before {
             self.scroll_to(scroll, view_height);
         }
+        if let Some(tile) = self.highlighted {
+            self.highlighted = match key {
+                Named::Home => Some(0),
+                Named::End => layout.len().checked_sub(1),
+                Named::PageUp | Named::PageDown => self
+                    .beside(&layout, tile, before, view_height)
+                    .or(Some(tile)),
+                _ => Some(tile),
+            };
+        }
         Some(self.offset)
+    }
+
+    /// The photo an arrow key goes to. The first one only shows the highlight, at
+    /// the current image or else at the first photo in view.
+    fn highlight_after(
+        &self,
+        key: Named,
+        layout: &Layout,
+        current: usize,
+        view_height: f32,
+    ) -> Option<usize> {
+        let last = layout.len().checked_sub(1)?;
+        let Some(tile) = self.highlighted.map(|tile| tile.min(last)) else {
+            let current = current.min(last);
+            let in_view = view(layout, self.scroll, view_height).rows();
+            if in_view.contains(&layout.row_of(current)) {
+                return Some(current);
+            }
+            let first = self.whole_rows(layout, view_height).start;
+            return Some(layout.tiles(first).start);
+        };
+        let row = layout.row_of(tile);
+        let (left, width) = layout.span(row, tile);
+        let middle = left + width / 2.0;
+        match key {
+            Named::ArrowLeft => Some(tile.saturating_sub(1)),
+            Named::ArrowRight => Some((tile + 1).min(last)),
+            Named::ArrowUp if row > 0 => layout.nearest(row - 1, middle),
+            Named::ArrowDown if row + 1 < layout.row_count() => layout.nearest(row + 1, middle),
+            _ => Some(tile),
+        }
+    }
+
+    /// The photo now where `tile` was on screen when the view started at `before`.
+    fn beside(&self, layout: &Layout, tile: usize, before: f64, view_height: f32) -> Option<usize> {
+        let middle = |row: isize| layout.row_y(row) + f64::from(layout.row_height(row)) / 2.0;
+        let row = layout.row_of(tile);
+        let (left, width) = layout.span(row, tile);
+        let wanted = middle(row) - before + self.scroll;
+        let off = |row: isize| (middle(row) - wanted).abs();
+        let rows = self.whole_rows(layout, view_height);
+        let row = rows.min_by(|a, b| off(*a).total_cmp(&off(*b)))?;
+        layout.nearest(row, left + width / 2.0)
+    }
+
+    /// The rows that are in view as a whole, or in part if none is.
+    fn whole_rows(&self, layout: &Layout, view_height: f32) -> Range<isize> {
+        let rows = view(layout, self.scroll, view_height).rows();
+        // The view can start between two pixels.
+        let is_whole = |row: &isize| {
+            let top = layout.row_y(*row) + f64::from(GAP) - self.scroll;
+            top > -1.0 && top + f64::from(layout.row_height(*row)) < f64::from(view_height) + 1.0
+        };
+        let first = rows.clone().find(is_whole);
+        let last = rows.clone().rev().find(is_whole);
+        first
+            .zip(last)
+            .map_or(rows, |(first, last)| first..last + 1)
+    }
+
+    /// Where the view starts after scrolling just enough to show `tile` and the
+    /// gaps around it.
+    fn scroll_to_show(&self, layout: &Layout, tile: usize, view_height: f32) -> f64 {
+        let row = layout.row_of(tile);
+        let top = layout.row_y(row);
+        let height = f64::from(layout.row_height(row)) + 2.0 * f64::from(GAP);
+        let lowest = top + height - f64::from(view_height);
+        self.scroll.max(lowest).min(top)
     }
 
     /// Scroll for the user. What the last frame showed moves along, so a layout
@@ -778,6 +874,17 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
                 }
             }
             Event::Window(window::Event::Rescaled(scale)) => state.scale = *scale,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter),
+                modifiers,
+                ..
+            }) if self.0.interactive && modifiers.is_empty() => {
+                if let Some(tile) = state.highlighted {
+                    shell.publish((self.0.on_open)(tile));
+                    shell.capture_event();
+                }
+                return;
+            }
             Event::Mouse(_) | Event::Touch(_) => {}
             _ => return,
         }
@@ -879,20 +986,20 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
                 draw_spinner(photo, *since, now, renderer, theme);
             }
         }
-        let hovered = state.hovered.map(|(tile, _)| tile);
-        self.draw_marks(&tiles, layout, hovered, renderer, theme, style, viewport);
+        let marked = [state.hovered.map(|(tile, _)| tile), state.highlighted];
+        self.draw_marks(&tiles, layout, marked, renderer, theme, style, viewport);
     }
 }
 
 impl<Message> Tiles<'_, Message> {
     /// What goes over the photos: the one that plays, badges, and the border of
-    /// the one under the pointer.
+    /// the `marked` ones, under the pointer and at the arrow keys.
     #[allow(clippy::too_many_arguments)]
     fn draw_marks(
         &self,
         tiles: &[Tile],
         layout: &Layout,
-        hovered: Option<usize>,
+        marked: [Option<usize>; 2],
         renderer: &mut Renderer,
         theme: &Theme,
         style: Style,
@@ -912,7 +1019,7 @@ impl<Message> Tiles<'_, Message> {
                 if let Some(badge) = (self.0.badge)(tile.index) {
                     badge.draw(renderer, photo, *viewport);
                 }
-                if hovered == Some(tile.index) {
+                if marked.contains(&Some(tile.index)) {
                     renderer.fill_quad(
                         Quad {
                             bounds: photo,
@@ -1435,6 +1542,7 @@ mod tests {
             sizes: sizes(count),
             shape: Shape::default(),
             open_at: 0,
+            current: 0,
             scale: 2.0,
             picture: Box::new(|_| None),
             loading: Box::new(|_| false),
@@ -1598,7 +1706,7 @@ mod tests {
 
     /// Press a key the way the gallery does. Returns where the view starts.
     fn press(state: &mut State, key: Named) -> f64 {
-        let offset = state.press(key, VIEW).unwrap();
+        let offset = state.press(key, 0, VIEW).unwrap();
         state.scrolled_to(offset, VIEW);
         state.scroll
     }
@@ -1612,7 +1720,224 @@ mod tests {
         assert_eq!(press(&mut state, Named::End), furthest);
         assert_eq!(press(&mut state, Named::PageDown), furthest);
         assert_eq!(press(&mut state, Named::Home), 0.0);
-        assert_eq!(state.press(Named::Tab, VIEW), None);
+        assert_eq!(state.highlighted, None);
+        assert_eq!(state.press(Named::Tab, 0, VIEW), None);
+    }
+
+    #[test]
+    fn the_first_arrow_shows_where_the_highlight_starts() {
+        for key in [Named::ArrowLeft, Named::ArrowDown] {
+            let mut state = opened(&sizes(300), 150, 1000.0);
+            let before = state.scroll;
+            state.press(key, 150, VIEW);
+            assert_eq!((state.highlighted, state.scroll), (Some(150), before));
+
+            // Elsewhere it starts at the first photo that is there as a whole.
+            let mut state = opened(&sizes(300), 150, 1000.0);
+            state.press(key, 299, VIEW);
+            let tile = state.highlighted.unwrap();
+            assert_eq!(state.scroll, before);
+            let (top, _) = row_on_screen(&state, tile);
+            let layout = state.layout.as_ref().unwrap();
+            let row = layout.row_of(tile);
+            assert_eq!(layout.tiles(row).start, tile);
+            assert!(top > -1.0 && top - layout.row_height(row - 1) < GAP + 1.0);
+        }
+    }
+
+    #[test]
+    fn arrows_walk_the_photos_and_the_rows() {
+        let mut state = opened(&sizes(300), 0, 1000.0);
+        let layout = state.layout.clone().unwrap();
+        press(&mut state, Named::ArrowLeft);
+        let mut at = |key| {
+            press(&mut state, key);
+            state.highlighted.unwrap()
+        };
+        assert_eq!(at(Named::ArrowLeft), 0);
+        assert_eq!(at(Named::ArrowUp), 0);
+        // On past the end of the row.
+        for tile in 1..=layout.tiles(0).end {
+            assert_eq!(at(Named::ArrowRight), tile);
+        }
+        assert_eq!(at(Named::ArrowLeft), layout.tiles(0).end - 1);
+
+        let middle = |tile| {
+            let (left, width) = layout.span(layout.row_of(tile), tile);
+            left + width / 2.0
+        };
+        let from = layout.tiles(0).end - 1;
+        let below = at(Named::ArrowDown);
+        assert_eq!(layout.row_of(below), 1);
+        let off = |tile| (middle(tile) - middle(from)).abs();
+        assert!(layout.tiles(1).all(|tile| off(below) <= off(tile)));
+        assert_eq!(layout.row_of(at(Named::ArrowUp)), 0);
+        for _ in 0..layout.row_count() {
+            at(Named::ArrowDown);
+        }
+        let last = at(Named::ArrowDown);
+        assert_eq!(layout.row_of(last), layout.row_count() - 1);
+        for _ in layout.tiles(layout.row_count() - 1) {
+            at(Named::ArrowRight);
+        }
+        assert_eq!(at(Named::ArrowRight), 299);
+    }
+
+    #[test]
+    fn the_view_follows_the_highlight_no_further_than_it_has_to() {
+        let mut state = opened(&sizes(300), 0, 1000.0);
+        let last = state.layout.as_ref().unwrap().row_count() - 1;
+        press(&mut state, Named::ArrowDown);
+        for key in [Named::ArrowDown, Named::ArrowUp] {
+            for _ in 0..last {
+                let before = state.scroll;
+                press(&mut state, key);
+                let (top, bottom) = row_on_screen(&state, state.highlighted.unwrap());
+                let (above, below) = (top - GAP, VIEW - GAP - bottom);
+                assert!(
+                    above > -0.01 && below > -0.01,
+                    "{above} above, {below} below"
+                );
+                let edge = if key == Named::ArrowDown {
+                    below
+                } else {
+                    above
+                };
+                assert!(state.scroll == before || edge.abs() < 0.01, "{edge}");
+            }
+        }
+        assert_eq!(state.scroll, 0.0);
+        // It comes back from anywhere.
+        state.scrolled_to(5000.0, VIEW);
+        press(&mut state, Named::ArrowLeft);
+        assert_eq!(state.scroll, 0.0);
+    }
+
+    #[test]
+    fn the_highlight_moves_along_with_the_view() {
+        let mut state = opened(&sizes(300), 0, 1000.0);
+        press(&mut state, Named::ArrowDown);
+        press(&mut state, Named::ArrowDown);
+        let highlight = |state: &State| {
+            let (top, bottom) = row_on_screen(state, state.highlighted.unwrap());
+            assert!(top > -1.0 && bottom < VIEW + 1.0, "{top} to {bottom}");
+            top
+        };
+        let before = highlight(&state);
+        assert_eq!(press(&mut state, Named::PageDown), f64::from(VIEW));
+        assert!((highlight(&state) - before).abs() < 300.0);
+        press(&mut state, Named::End);
+        assert_eq!(state.highlighted, Some(299));
+        press(&mut state, Named::PageUp);
+        highlight(&state);
+        press(&mut state, Named::Home);
+        assert_eq!((state.highlighted, state.scroll), (Some(0), 0.0));
+    }
+
+    #[test]
+    fn the_highlight_keeps_its_photo() {
+        let all = sizes(3000);
+        let mut state = opened(&all, 1500, 1000.0);
+        state.files = files(0..3000);
+        state.press(Named::ArrowRight, 1500, VIEW);
+        for width in [1300.0, 700.0] {
+            resize(&mut state, &all, width);
+            assert_eq!(state.highlighted, Some(1500));
+        }
+        state.follow(&files(10..3000));
+        assert_eq!(state.highlighted, Some(1490));
+        // The next one takes over when it goes away.
+        state.follow(&files((10..3000).filter(|name| *name != 1500)));
+        assert_eq!(
+            state.files[state.highlighted.unwrap()],
+            Path::new("1501.png")
+        );
+        state.follow(&files([]));
+        assert_eq!(state.highlighted, None);
+        assert_eq!(
+            opened(&sizes(0), 0, 1000.0).press(Named::ArrowDown, 0, VIEW),
+            None
+        );
+    }
+
+    #[test]
+    fn the_highlight_moves_no_photo() {
+        let all = sizes(300);
+        let known = |count: usize| -> Sizes {
+            let sizes = all.iter().enumerate();
+            sizes
+                .map(|(index, size)| size.filter(|_| index < count))
+                .collect()
+        };
+        let start = Instant::now();
+        let steps = [(60, 1000.0), (120, 1000.0), (120, 1300.0), (300, 1300.0)];
+        let walk = |highlighted: bool| {
+            let mut state = opened(&known(60), 0, 1000.0);
+            let mut seen = Vec::new();
+            for (step, (count, width)) in (0..).zip(steps) {
+                let now = start + step * Duration::from_millis(50);
+                resize_at(&mut state, &known(count), width, now);
+                if highlighted {
+                    // Goes back and forth within the first row.
+                    let key = [Named::ArrowRight, Named::ArrowLeft][step as usize % 2];
+                    press(&mut state, key);
+                    assert!(state.highlighted.is_some());
+                    assert_rigid(&state, now, &format!("step {step}"));
+                }
+                seen.push((state.scroll, shown(&state, now)));
+            }
+            seen
+        };
+        assert_eq!(walk(true), walk(false));
+    }
+
+    #[test]
+    fn the_highlight_looks_like_the_pointer_is_there() {
+        use iced::advanced::renderer::Headless;
+        use iced_runtime::user_interface::{Cache, UserInterface};
+        let drawn = |key: Option<Named>, cursor: mouse::Cursor| {
+            let mut renderer = renderer();
+            let mut page = contents(300, true);
+            page.style = |_| Style {
+                placeholder: Color::BLACK,
+                hovered: Border::default().width(2.0).color(Color::WHITE),
+            };
+            let size = Size::new(1000.0, 600.0);
+            let mut ui = UserInterface::build(gallery(page), size, Cache::new(), &mut renderer);
+            let key = key.map(|key| iced_test::simulator::press_key(key, None));
+            for event in [redraw()].into_iter().chain(key).chain([redraw()]) {
+                let _ = ui.update(
+                    &[event],
+                    cursor,
+                    &mut renderer,
+                    &mut iced::advanced::clipboard::Null,
+                    &mut Vec::new(),
+                );
+            }
+            let style = renderer::Style::default();
+            ui.draw(&mut renderer, &Theme::Dark, &style, cursor);
+            renderer.screenshot(Size::new(1000, 600), 1.0, Color::BLACK)
+        };
+        let away = mouse::Cursor::Unavailable;
+        let hovered = drawn(None, mouse::Cursor::Available(Point::new(20.0, 20.0)));
+        assert_eq!(drawn(Some(Named::ArrowRight), away), hovered);
+        assert_ne!(drawn(None, away), hovered);
+    }
+
+    #[test]
+    fn enter_opens_the_highlighted_photo() {
+        let enter = || iced_test::simulator::press_key(Named::Enter, None);
+        let down = || iced_test::simulator::press_key(Named::ArrowDown, None);
+        let told = |events: Vec<Event>, interactive| {
+            let mut ui = iced_test::simulator(gallery(contents(300, interactive)));
+            let _ = ui.simulate(events);
+            let told = ui.into_messages();
+            told.filter(|told| matches!(told, Told::Open(_)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(told(vec![redraw(), enter()], true), []);
+        assert_eq!(told(vec![redraw(), down(), enter()], true), [Told::Open(0)]);
+        assert_eq!(told(vec![redraw(), down(), enter()], false), []);
     }
 
     #[test]
@@ -1758,10 +2083,20 @@ mod tests {
             let end = content_height(state.layout.as_ref().unwrap()) - VIEW;
             state.scrolled_to((state.offset + by).clamp(0.0, end).round(), VIEW);
         }
-        let scrolls: [Scroll; 3] = [
+        let scrolls: [Scroll; 5] = [
             ("not scrolled", |_| ()),
             ("wheel down", |state| wheel(state, 140.0)),
             ("wheel up", |state| wheel(state, -77.0)),
+            ("highlight below", |state| {
+                for _ in 0..4 {
+                    state.press(Named::ArrowDown, state.open_at, VIEW);
+                }
+            }),
+            ("highlight above", |state| {
+                for _ in 0..4 {
+                    state.press(Named::ArrowUp, state.open_at, VIEW);
+                }
+            }),
         ];
         for open_at in [495, 700, 989] {
             for width in [1000.0, 1333.0] {
@@ -1802,7 +2137,7 @@ mod tests {
                 state.lay_out(&known(150), Shape::default(), 1000.0);
                 state.settle(VIEW);
             }
-            state.press(Named::PageDown, VIEW).unwrap();
+            state.press(Named::PageDown, 0, VIEW).unwrap();
             resize(&mut state, &known(300), 1000.0);
             assert_eq!(state.scroll, f64::from(VIEW));
             assert!(!state.motion.is_animating(state.now.unwrap()));

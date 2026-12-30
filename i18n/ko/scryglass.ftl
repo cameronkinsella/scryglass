@@ -148,6 +148,7 @@ help-zoom-100 = 100%로 보기
 help-pan = 확대한 상태에서 이동
 help-fullscreen = 전체 화면
 help-gallery = 갤러리
+help-gallery-keys = 갤러리: 사진 선택 및 열기
 help-info = 정보 패널
 help-toolbar = 도구 모음
 help-copy-image = 이미지 복사

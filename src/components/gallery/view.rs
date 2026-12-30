@@ -73,6 +73,7 @@ fn photos<'a>(
         sizes: gallery.sizes.clone(),
         shape: shape(&shared.config.advanced.gallery),
         open_at: gallery.open_at,
+        current: viewer.nav.cursor(),
         scale: gallery.scale,
         picture: Box::new(move |index| picture(viewer, gallery, shared, index)),
         loading: Box::new(move |index| gallery.is_loading(index, &viewer.source, &shared.gallery)),

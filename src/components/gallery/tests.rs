@@ -314,6 +314,7 @@ fn nothing_plays_under_a_menu() {
 #[tokio::test]
 async fn what_is_open_on_top_has_the_window_to_itself() {
     use crate::components::folder_panel;
+    use iced::keyboard::key::Named;
     use iced::mouse;
     let others = folder();
     let mut names = vec!["a.gif"];
@@ -335,6 +336,8 @@ async fn what_is_open_on_top_has_the_window_to_itself() {
         };
         let _ = ui.simulate([redraw(0), redraw(1)]);
         let _ = ui.simulate(iced_test::simulator::click());
+        let _ = ui.tap_key(Named::ArrowDown);
+        let _ = ui.tap_key(Named::Enter);
         let delta = mouse::ScrollDelta::Pixels { x: 0.0, y: -900.0 };
         let wheel = iced::Event::Mouse(mouse::Event::WheelScrolled { delta });
         let _ = ui.simulate([wheel, redraw(2)]);
@@ -355,7 +358,7 @@ async fn what_is_open_on_top_has_the_window_to_itself() {
         lower(app, whole);
         reactions
     };
-    let all = ["plays", "opens", "scrolls", "plays"];
+    let all = ["plays", "opens", "opens", "scrolls", "plays"];
     assert_eq!(reactions(&mut app), all);
     app.window.help_open = true;
     assert_eq!(reactions(&mut app), [""; 0], "under the help card");

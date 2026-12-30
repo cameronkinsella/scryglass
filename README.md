@@ -125,6 +125,7 @@ from File → Settings.
 | `Ctrl+1`                           | Zoom to 100%                                     |
 | Left-drag                          | Pan (when zoomed in)                             |
 | `G`                                | Gallery                                          |
+| Arrow keys, `Enter`                | Gallery: choose and open a photo                 |
 | `F` / `F11`                        | Fullscreen                                       |
 | `I`                                | Info panel                                       |
 | `R` / `Shift+R`                    | Rotate view                                      |

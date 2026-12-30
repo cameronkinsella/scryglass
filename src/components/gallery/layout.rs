@@ -211,6 +211,15 @@ impl Layout {
         (x, ratio(self.sizes[tile]) * height)
     }
 
+    /// The photo of `row` whose middle is nearest to `x`.
+    pub fn nearest(&self, row: isize, x: f32) -> Option<usize> {
+        let off = |tile: usize| {
+            let (left, width) = self.span(row, tile);
+            (left + width / 2.0 - x).abs()
+        };
+        self.tiles(row).min_by(|a, b| off(*a).total_cmp(&off(*b)))
+    }
+
     /// How far the left edge of `to` is from that of `from` in a strip this high.
     pub fn reach(&self, from: usize, to: usize, height: f32) -> f32 {
         let run = |tiles: Range<usize>| -> f32 {

@@ -148,6 +148,7 @@ help-zoom-100 = 100% で表示
 help-pan = 拡大中に表示位置を移動
 help-fullscreen = 全画面表示
 help-gallery = ギャラリー
+help-gallery-keys = ギャラリー: 写真を選んで開く
 help-info = 情報パネル
 help-toolbar = ツールバー
 help-copy-image = 画像をコピー

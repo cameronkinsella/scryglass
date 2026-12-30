@@ -148,6 +148,7 @@ help-zoom-100 = 缩放到 100%
 help-pan = 放大后平移
 help-fullscreen = 全屏
 help-gallery = 图库
+help-gallery-keys = 图库：选择并打开照片
 help-info = 信息面板
 help-toolbar = 工具栏
 help-copy-image = 复制图像

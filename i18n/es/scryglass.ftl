@@ -148,6 +148,7 @@ help-zoom-100 = Zoom al 100 %
 help-pan = Desplazar la imagen ampliada
 help-fullscreen = Pantalla completa
 help-gallery = Galería
+help-gallery-keys = Galería: elegir y abrir una foto
 help-info = Panel de información
 help-toolbar = Barra de herramientas
 help-copy-image = Copiar imagen

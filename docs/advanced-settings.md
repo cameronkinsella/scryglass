@@ -186,6 +186,8 @@ the OS reclaims idle memory on its own.
 
 `G` shows the folder as rows of images. Images come from three places, quickest
 first: copies in memory, smaller copies saved on disk, and the files themselves.
+The arrow keys highlight an image and `Enter` opens it. `Page Up`, `Page Down`,
+`Home` and `End` scroll.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

@@ -174,6 +174,7 @@ help-zoom-100 = Zoom to 100%
 help-pan = Pan when zoomed in
 help-fullscreen = Fullscreen
 help-gallery = Gallery
+help-gallery-keys = Gallery: choose and open a photo
 help-info = Info panel
 help-toolbar = Toolbar
 help-copy-image = Copy image
