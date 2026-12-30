@@ -9,6 +9,7 @@ pub mod animation;
 pub mod archive;
 pub mod cache;
 pub mod decoders;
+pub mod dimensions;
 #[cfg(feature = "disk-thumbs")]
 pub mod disk_store;
 #[cfg(feature = "disk-thumbs")]

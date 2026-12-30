@@ -1,7 +1,6 @@
 //! The menu's header, naming the file it acts on. For menus opened on a
 //! thumbnail, where nothing else on screen says which file that is.
 
-use std::io::Read;
 use std::path::PathBuf;
 
 use iced::widget::text::Wrapping;
@@ -9,7 +8,7 @@ use iced::widget::{column, container};
 use iced::{Element, Length, Theme};
 
 use crate::app::target::Target;
-use crate::media::thumbs::{PREFIX_LEN, dimensions_from_prefix};
+use crate::media::dimensions;
 use crate::ui::cut_name::CutName;
 use crate::ui::{self, text, theme};
 
@@ -42,12 +41,9 @@ impl Details {
 /// Read a file's details from disk, decoding no pixels.
 pub async fn read(path: PathBuf) -> Details {
     let read = tokio::task::spawn_blocking(move || {
-        let file = std::fs::File::open(&path).ok()?;
-        let size = file.metadata().ok()?.len();
-        let mut start = Vec::new();
-        let _ = file.take(PREFIX_LEN as u64).read_to_end(&mut start);
+        let size = std::fs::metadata(&path).ok()?.len();
         Some(Details {
-            dimensions: dimensions_from_prefix(&path, &start),
+            dimensions: dimensions::of_file(&path),
             size: Some(size),
             loading: false,
         })
@@ -126,20 +122,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_format_without_readable_dimensions_shows_only_its_size() {
+    async fn dimensions_show_for_every_format_that_gives_them() {
         let dir = tempfile::tempdir().unwrap();
-        let drawing = dir.path().join("drawing.svg");
-        std::fs::write(&drawing, "<svg width='4' height='3'/>").unwrap();
-        for file in [
-            drawing,
-            // The dimensions in a camera RAW are those of its preview.
-            #[cfg(feature = "raw")]
-            crate::app::test_support::write_png(&dir, "a.nef", 4, 3),
-        ] {
-            let size = std::fs::metadata(&file).unwrap().len();
-            let details = read(file).await;
-            assert_eq!(details.dimensions, None);
-            assert_eq!(details.size, Some(size));
+        let png = crate::app::test_support::write_png(&dir, "a.png", 4, 3);
+        assert_eq!(read(png).await.dimensions, Some((4, 3)));
+        #[cfg(feature = "svg")]
+        {
+            let drawing = dir.path().join("drawing.svg");
+            let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='3'/>";
+            std::fs::write(&drawing, svg).unwrap();
+            let (width, height) = read(drawing).await.dimensions.unwrap();
+            assert_eq!(width * 3, height * 4);
+        }
+        // Those in a camera RAW are its preview's.
+        #[cfg(feature = "raw")]
+        {
+            let raw = crate::app::test_support::write_png(&dir, "a.nef", 4, 3);
+            let size = std::fs::metadata(&raw).unwrap().len();
+            let details = read(raw).await;
+            assert_eq!((details.dimensions, details.size), (None, Some(size)));
             assert_eq!(details.label(), ui::format_file_size(size));
         }
     }

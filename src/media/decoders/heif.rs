@@ -6,7 +6,7 @@
 use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
 
 use super::finish;
-use crate::media::registry::{DecodeOpts, ImageFormat};
+use crate::media::registry::{DecodeOpts, ImageFormat, ReadSeek};
 use crate::media::{DecodedMedia, MediaError};
 
 pub struct Heif;
@@ -50,6 +50,14 @@ impl ImageFormat for Heif {
             image::DynamicImage::ImageRgba8(buffer),
             opts,
         )))
+    }
+
+    fn dimensions(&self, reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).ok()?;
+        let context = HeifContext::read_from_bytes(&bytes).ok()?;
+        let handle = context.primary_image_handle().ok()?;
+        Some((handle.width(), handle.height()))
     }
 }
 

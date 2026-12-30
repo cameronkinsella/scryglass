@@ -81,16 +81,19 @@ pub fn first_frame(path: &Path, max_dim: Option<u32>) -> Result<FirstFrame, Medi
     })
 }
 
+/// Open a file and give up on it once `stop` is set. FFmpeg asks before every
+/// read, so a file that never decodes doesn't have to be read to its end.
+fn open_until(path: &Path, stop: Arc<AtomicBool>) -> Option<ffmpeg::format::context::Input> {
+    init_ffmpeg().ok()?;
+    ffmpeg::format::input_with_interrupt(path, move || stop.load(Ordering::Relaxed)).ok()
+}
+
 fn decode_first_frame(
     path: &Path,
     max_dim: Option<u32>,
     stop: Arc<AtomicBool>,
 ) -> Option<FirstFrame> {
-    init_ffmpeg().ok()?;
-    // FFmpeg asks before every read, so a file that never decodes doesn't have
-    // to be read to its end.
-    let mut input =
-        ffmpeg::format::input_with_interrupt(path, move || stop.load(Ordering::Relaxed)).ok()?;
+    let mut input = open_until(path, stop)?;
     let stream = input.streams().best(ffmpeg::media::Type::Video)?;
     let index = stream.index();
     let turns = rotation::stream_rotation(&stream);
@@ -151,6 +154,28 @@ fn decode_first_frame(
         });
     }
     None
+}
+
+/// How long an open file is, if it says so.
+fn duration(input: &ffmpeg::format::context::Input) -> Option<Duration> {
+    let micros = u64::try_from(input.duration()).ok();
+    micros.filter(|it| *it > 0).map(Duration::from_micros)
+}
+
+/// A video's upright size and its duration, read without decoding. Blocking,
+/// run on a worker. Gives up when the file is about to be deleted or renamed.
+pub fn probe(path: &Path) -> Option<((u32, u32), Option<Duration>)> {
+    let open = open_files::OpenFile::thumbnail(path);
+    let input = open_until(path, open.stop().clone())?;
+    let stream = input.streams().best(ffmpeg::media::Type::Video)?;
+    let turns = rotation::stream_rotation(&stream);
+    let decoder = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+        .ok()?
+        .decoder()
+        .video()
+        .ok()?;
+    let size = turned_size((decoder.width(), decoder.height()), turns);
+    (size.0 > 0 && size.1 > 0).then_some((size, duration(&input)))
 }
 
 /// Decode the first frame, scaled to fit `max_dim`, for the filmstrip.

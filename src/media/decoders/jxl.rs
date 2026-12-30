@@ -5,7 +5,7 @@ use std::io::Cursor;
 use jxl_oxide::JxlImage;
 
 use super::finish;
-use crate::media::registry::{DecodeOpts, ImageFormat};
+use crate::media::registry::{DecodeOpts, ImageFormat, ReadSeek};
 use crate::media::{DecodedMedia, MediaError};
 
 pub struct Jxl;
@@ -52,6 +52,25 @@ impl ImageFormat for Jxl {
             image::DynamicImage::ImageRgba8(buffer),
             opts,
         )))
+    }
+
+    fn dimensions(&self, reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        use jxl_oxide::InitializeResult;
+        let mut image = JxlImage::builder().build_uninit();
+        let mut chunk = [0; 4096];
+        let mut unread = Vec::new();
+        loop {
+            let read = reader.read(&mut chunk).ok().filter(|read| *read > 0)?;
+            unread.extend_from_slice(&chunk[..read]);
+            let consumed = image.feed_bytes(&unread).ok()?;
+            unread.drain(..consumed);
+            match image.try_init().ok()? {
+                InitializeResult::NeedMoreData(more) => image = more,
+                InitializeResult::Initialized(image) => {
+                    return Some((image.width(), image.height()));
+                }
+            }
+        }
     }
 }
 

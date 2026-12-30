@@ -62,6 +62,11 @@ pub trait ImageFormat: Send + Sync {
     fn sniff(&self, magic: &[u8]) -> bool;
     /// Decode a full file into media.
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError>;
+    /// The image's size as [`Self::decode`] would report it, without decoding
+    /// the pixels. `None` when that isn't possible.
+    fn dimensions(&self, _reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        None
+    }
     /// Claim this format's extensions BEFORE magic sniffing. For container
     /// formats whose magic collides with another format (RAW files are
     /// TIFF-structured), the explicit extension is the stronger signal.
