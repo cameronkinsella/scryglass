@@ -492,7 +492,7 @@ pub fn thumb_current(theme: &Theme, status: button::Status) -> button::Style {
 pub fn thumb_current_dimmed(theme: &Theme, _status: button::Status) -> button::Style {
     let mut style = thumb_current(theme, button::Status::Active);
     style.background = None;
-    style.border.color = with_alpha(style.border.color, 0.35);
+    style.border.color = with_alpha(style.border.color, DIMMED);
     style
 }
 
@@ -500,6 +500,10 @@ pub fn thumb_current_dimmed(theme: &Theme, _status: button::Status) -> button::S
 pub fn thumb_still(theme: &Theme, _status: button::Status) -> button::Style {
     thumb(theme, button::Status::Active)
 }
+
+/// Opacity of the other thumbnails while one is marked: faint enough to stand
+/// back at a glance, and still recognizable.
+pub const DIMMED: f32 = 0.35;
 
 /// Laid over the marked thumbnail to brighten it.
 pub fn thumb_light(_theme: &Theme) -> container::Style {

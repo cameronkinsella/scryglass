@@ -42,10 +42,6 @@ fn usable_width(viewport_w: f32) -> f32 {
     (viewport_w - 2.0 * SIDE_INSET).max(0.0)
 }
 
-/// Opacity of the other thumbnails while one is marked: faint enough to stand
-/// back at a glance, and still recognizable.
-const DIMMED: f32 = 0.35;
-
 /// Room kept below the cells for the horizontal scrollbar, so it doesn't
 /// cover the cursor cell's bottom border. Also kept when everything fits, or the
 /// strip would change height from folder to folder.
@@ -186,7 +182,7 @@ pub fn filmstrip<'a>(
         let content: Element<'a, FilmstripMessage> = match thumb {
             Some(thumb) => image(thumb.handle.clone())
                 .content_fit(iced::ContentFit::Cover)
-                .opacity(if dimmed { DIMMED } else { 1.0 })
+                .opacity(if dimmed { theme::DIMMED } else { 1.0 })
                 .width(Length::Fixed(THUMB_SIZE))
                 .height(Length::Fixed(THUMB_SIZE))
                 .into(),
