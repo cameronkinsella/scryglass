@@ -11,7 +11,7 @@ use crate::media::MediaError;
 use crate::media::cache::ImageCache;
 use crate::media::pipeline::{Source, thumb_key};
 use crate::media::store::Lease;
-use crate::nav::Nav;
+use crate::nav::{Nav, at_distance};
 use crate::ui::geometry::turned_size;
 
 /// Room to leave for a thumbnail that isn't loaded yet: a full RGBA8 square.
@@ -307,21 +307,6 @@ pub enum ThumbJob {
     Prepare(PathBuf),
 }
 
-/// The indexes `d` steps from `center` within `range`, forward one first.
-fn fan_step(
-    center: usize,
-    d: usize,
-    range: &std::ops::Range<usize>,
-) -> impl Iterator<Item = usize> + use<> {
-    let range = range.clone();
-    let forward = center.checked_add(d);
-    let backward = (d > 0).then(|| center.checked_sub(d)).flatten();
-    [forward, backward]
-        .into_iter()
-        .flatten()
-        .filter(move |i| range.contains(i))
-}
-
 /// Frontier of one background thumbnail walk. Valid only for the focus it
 /// was computed for: any center, range, file list, or budget change resets it.
 struct ThumbScan {
@@ -565,7 +550,7 @@ impl Viewer {
         let files = self.nav.files();
         let mut bytes = 0;
         let mut cached = Vec::new();
-        for i in (0..range.len()).flat_map(|d| fan_step(center, d, range)) {
+        for i in (0..range.len()).flat_map(|d| at_distance(center, d, range)) {
             if bytes >= thumbs.budget() {
                 break;
             }
@@ -626,7 +611,7 @@ impl Viewer {
         // must be re-picked.
         for d in scan.next_d..scan.range.len() {
             let mut step_settled = true;
-            for path in fan_step(scan.center, d, &scan.range).map(|i| &files[i]) {
+            for path in at_distance(scan.center, d, &scan.range).map(|i| &files[i]) {
                 // Cheap set probes first; thumb_key allocates.
                 if self.never_thumbed(path) {
                     continue;
@@ -678,7 +663,7 @@ impl Viewer {
         let files = self.nav.files();
         for d in scan.prepare_d..scan.range.len() {
             let mut step_settled = true;
-            for path in fan_step(scan.center, d, &scan.range).map(|i| &files[i]) {
+            for path in at_distance(scan.center, d, &scan.range).map(|i| &files[i]) {
                 if self.prepared_thumbs.contains(path) || self.never_thumbed(path) {
                     continue;
                 }

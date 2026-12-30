@@ -1,5 +1,6 @@
 //! Directory scanning, sorted file list, and wrap-around cursor navigation.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::config::{AppConfig, SortKey};
@@ -15,6 +16,28 @@ pub enum NavError {
     StartFileNotFound,
     #[error("{}", fl!("error-scan", reason = .0.to_string()))]
     Io(#[from] std::io::Error),
+}
+
+/// Every index in `range`, nearest to `center` first.
+#[cfg(feature = "gallery")]
+pub fn outward(center: usize, range: Range<usize>) -> impl Iterator<Item = usize> {
+    let center = center.min(range.end.saturating_sub(1)).max(range.start);
+    (0..range.len()).flat_map(move |d| at_distance(center, d, &range))
+}
+
+/// The indexes `d` steps from `center` within `range`, forward one first.
+pub fn at_distance(
+    center: usize,
+    d: usize,
+    range: &Range<usize>,
+) -> impl Iterator<Item = usize> + use<> {
+    let range = range.clone();
+    let forward = center.checked_add(d);
+    let backward = (d > 0).then(|| center.checked_sub(d)).flatten();
+    [forward, backward]
+        .into_iter()
+        .flatten()
+        .filter(move |i| range.contains(i))
 }
 
 /// A navigable, circular file list with a cursor.
@@ -285,6 +308,17 @@ mod tests {
         for name in names {
             fs::write(dir.join(name), b"").unwrap();
         }
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn outward_visits_each_once_nearest_first() {
+        let order = |center, range| outward(center, range).collect::<Vec<_>>();
+        assert_eq!(order(2, 0..6), [2, 3, 1, 4, 0, 5]);
+        assert_eq!(order(0, 0..3), [0, 1, 2]);
+        assert_eq!(order(5, 2..6), [5, 4, 3, 2]);
+        assert_eq!(order(9, 2..4), [3, 2]);
+        assert!(order(0, 0..0).is_empty());
     }
 
     // --- Nav cursor tests ---
