@@ -188,6 +188,7 @@ pub struct Contents<'a, Message> {
     /// The pointer has rested on a photo for a while, or no longer does.
     pub on_rest: Box<dyn Fn(Option<usize>) -> Message + 'a>,
     pub on_open: Box<dyn Fn(usize) -> Message + 'a>,
+    pub on_open_beside: Box<dyn Fn(usize) -> Message + 'a>,
 }
 
 /// The photos a gallery of `area` would open with.
@@ -972,6 +973,11 @@ impl<Message> Widget<Message, Theme, Renderer> for Tiles<'_, Message> {
                     shell.publish((self.0.on_open)(tile));
                 }
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)) => {
+                if let Some(tile) = under {
+                    shell.publish((self.0.on_open_beside)(tile));
+                }
+            }
             Event::Touch(touch::Event::FingerPressed { position, .. }) => {
                 state.touched = under.map(|tile| (tile, *position));
             }
@@ -1753,6 +1759,7 @@ mod tests {
         View(Vec<Visible>, f32),
         Rest(Option<usize>),
         Open(usize),
+        OpenBeside(usize),
     }
 
     fn contents(count: usize, interactive: bool) -> Contents<'static, Told> {
@@ -1775,6 +1782,7 @@ mod tests {
             on_view: Box::new(Told::View),
             on_rest: Box::new(Told::Rest),
             on_open: Box::new(Told::Open),
+            on_open_beside: Box::new(Told::OpenBeside),
         }
     }
 
@@ -1812,6 +1820,51 @@ mod tests {
         let _ = ui.simulate([redraw(), mouse(PRESS), mouse(RELEASE)]);
         let told: Vec<Told> = ui.into_messages().collect();
         assert_eq!(told[1..], [Told::Open(0)]);
+    }
+
+    /// What the gallery says to each of `events` in turn, with the pointer at `at`.
+    fn told_at(at: Point, contents: Contents<'static, Told>, events: &[Event]) -> Vec<Told> {
+        let mut ui = iced_test::simulator(gallery(contents));
+        ui.point_at(at);
+        let _ = ui.simulate([redraw()]);
+        let _ = ui.simulate(events.iter().cloned());
+        let told = ui.into_messages();
+        told.filter(|told| !matches!(told, Told::View(..)))
+            .collect()
+    }
+
+    /// A press and release of `button`.
+    fn click(button: mouse::Button) -> [Event; 2] {
+        [
+            mouse(mouse::Event::ButtonPressed(button)),
+            mouse(mouse::Event::ButtonReleased(button)),
+        ]
+    }
+
+    /// The middle of the second photo, and points in the gaps beside and below it.
+    fn on_and_beside_a_photo() -> (Point, [Point; 2]) {
+        let layout = Layout::new(sizes(300), Shape::default(), 1024.0 - 2.0 * GAP);
+        let (left, width) = layout.span(0, 1);
+        let (left, height) = (left + GAP, layout.row_height(0));
+        let middle = Point::new(left + width / 2.0, GAP + height / 2.0);
+        let beside = Point::new(left - GAP / 2.0, middle.y);
+        let below = Point::new(middle.x, GAP + height + GAP / 2.0);
+        (middle, [beside, below])
+    }
+
+    #[test]
+    fn each_button_tells_what_to_do_with_the_photo_under_it() {
+        let (photo, gaps) = on_and_beside_a_photo();
+        for (button, told) in [
+            (mouse::Button::Left, Told::Open(1)),
+            (mouse::Button::Middle, Told::OpenBeside(1)),
+        ] {
+            let at = |at| told_at(at, contents(300, true), &click(button));
+            assert_eq!(at(photo), [told]);
+            for gap in gaps {
+                assert_eq!(at(gap), [], "{button:?} at {gap}");
+            }
+        }
     }
 
     #[test]

@@ -290,7 +290,7 @@ pub fn is_context_menu_message(msg: &Message) -> bool {
 }
 
 /// Whether the user did something with the image, more than move the pointer
-/// over it.
+/// over it. The gallery tells by itself, since a click can be on an older list.
 pub fn is_image_action(msg: &Message) -> bool {
     !is_passive_message(msg)
         && matches!(

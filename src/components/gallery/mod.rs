@@ -22,6 +22,7 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use crate::app::state::{Thumb, Viewer};
 use crate::app::update::{complete_navigation, fire_thumbnailer};
 use crate::app::{FOOTER_HEIGHT, Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
+use crate::components::filmstrip;
 use crate::media::copies::disk::{DiskCopies, size_on_disk};
 use crate::media::copies::make::{self, Subject};
 use crate::media::copies::sizes::{self, Facts};
@@ -83,6 +84,10 @@ pub enum Message {
         list: List,
         index: usize,
     },
+    OpenInNewWindow {
+        list: List,
+        index: usize,
+    },
     /// The pointer has rested on a photo for a while, or no longer does.
     Rested {
         list: List,
@@ -124,7 +129,10 @@ pub struct Change {
 impl Message {
     /// Whether this is the app talking to itself, not the user doing something.
     pub fn is_passive(&self) -> bool {
-        !matches!(self, Message::Toggle | Message::Open { .. })
+        !matches!(
+            self,
+            Message::Toggle | Message::Open { .. } | Message::OpenInNewWindow { .. }
+        )
     }
 
     /// Whether this can leave another window's gallery with something to do.
@@ -252,10 +260,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 None => Task::none(),
             }
         }
+        Message::OpenInNewWindow { list, index } => as_thumbnail(
+            win,
+            shared,
+            list,
+            index,
+            filmstrip::Message::OpenInNewWindow,
+        ),
+        Message::Open { list, index } if win.modifiers.command() => {
+            update(win, shared, Message::OpenInNewWindow { list, index })
+        }
         Message::Open { list, index } => {
             if showing(win, list).is_none() {
                 return Task::none();
             }
+            crate::components::favorites::keep_image(win);
             open_image(win, shared, index)
         }
         Message::Rested { list, index } => {
@@ -307,6 +326,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::batch([refresh(win, shared), read_sizes(win, shared)])
         }
     }
+}
+
+/// Do with a photo what the filmstrip does with the thumbnail of its file.
+fn as_thumbnail(
+    win: &mut Window,
+    shared: &mut Shared,
+    list: List,
+    index: usize,
+    message: fn(PathBuf) -> filmstrip::Message,
+) -> Task<AppMessage> {
+    let path = showing(win, list).and_then(|gallery| gallery.files.get(index).cloned());
+    path.map_or_else(Task::none, |path| {
+        crate::components::favorites::keep_image(win);
+        filmstrip::update(win, shared, message(path))
+    })
 }
 
 /// The window's open gallery, if it still shows `list`.
@@ -429,7 +463,7 @@ fn close(win: &mut Window, shared: &mut Shared) -> Task<AppMessage> {
     Task::batch([
         evict.map_or_else(Task::none, |delay| after(delay, hidden)),
         pump(win, shared),
-        crate::components::filmstrip::restore(win, shared),
+        filmstrip::restore(win, shared),
         crate::app::measure::image_area(win),
     ])
 }

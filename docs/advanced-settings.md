@@ -188,6 +188,7 @@ the OS reclaims idle memory on its own.
 first: copies in memory, smaller copies saved on disk, and the files themselves.
 The arrow keys highlight an image and `Enter` opens it. `Page Up`, `Page Down`,
 `Home` and `End` scroll.
+`Ctrl`-click (macOS: `Cmd`) and middle-click open an image in a new window.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

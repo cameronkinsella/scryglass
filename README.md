@@ -137,7 +137,7 @@ from File → Settings.
 | `?`                                | Shortcut help                                    |
 | `Ctrl+N`                           | Open the image in a new window                   |
 | Right-click                        | Context menu, also on thumbnails                 |
-| `Ctrl`-click, middle-click         | Open a thumbnail in a new window (macOS: `Cmd`)  |
+| `Ctrl`-click, middle-click         | Thumbnail or photo in new window (macOS: `Cmd`)  |
 | `Esc`                              | Close menus, dialogs, fullscreen, or the gallery |
 
 ## Build & Run

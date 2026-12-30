@@ -84,6 +84,17 @@ fn click(app: &mut TestApp, index: usize) {
     send(app, Message::Open { list, index });
 }
 
+/// The file `task` opens in a new window.
+async fn beside(task: Task<Envelope>) -> Vec<PathBuf> {
+    let opened = finish(task).await.into_iter();
+    opened
+        .filter_map(|envelope| match envelope {
+            Envelope::Win(_, AppMessage::Open(OpenMessage::NewWindow(target))) => Some(target.path),
+            _ => None,
+        })
+        .collect()
+}
+
 fn rest(app: &mut TestApp, index: Option<usize>) {
     let list = gallery(app).list();
     send(app, Message::Rested { list, index });
@@ -265,6 +276,7 @@ fn what_was_said_of_an_older_list_is_ignored() {
             },
             Message::Open { list, index: 2 },
             Message::Open { list, index: 0 },
+            Message::OpenInNewWindow { list, index: 0 },
             Message::Rested {
                 list,
                 index: Some(2),
@@ -922,6 +934,29 @@ fn what_acts_on_the_image_does_nothing() {
 
     send(&mut app, ToolbarMessage::ToggleFooter);
     assert!(app.shared.config != before);
+}
+
+#[tokio::test]
+async fn a_middle_or_command_click_opens_a_window_and_leaves_the_gallery() {
+    let mut app = showing(&["a.png", "b.png", "c.png"], 0);
+    let list = gallery(&mut app).list();
+    let middle = start(&mut app, Message::OpenInNewWindow { list, index: 2 });
+    assert_eq!(beside(middle).await, [PathBuf::from("c.png")]);
+    app.window.modifiers = iced::keyboard::Modifiers::COMMAND;
+    let click = start(&mut app, Message::Open { list, index: 1 });
+    assert_eq!(beside(click).await, [PathBuf::from("b.png")]);
+    assert!(app.window.gallery_open());
+    assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+
+    // A photo of an older list may be another file by now.
+    let files = vec![PathBuf::from("b.png"), PathBuf::from("c.png")];
+    app.viewer_mut().unwrap().nav.replace_files(files);
+    let late = update(
+        &mut app.window,
+        &mut app.shared,
+        Message::OpenInNewWindow { list, index: 1 },
+    );
+    assert_eq!(late.units(), 0);
 }
 
 #[test]

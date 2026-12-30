@@ -86,6 +86,9 @@ fn photos<'a>(
         }),
         on_rest: Box::new(move |index| AppMessage::Gallery(Message::Rested { list, index })),
         on_open: Box::new(move |index| AppMessage::Gallery(Message::Open { list, index })),
+        on_open_beside: Box::new(move |index| {
+            AppMessage::Gallery(Message::OpenInNewWindow { list, index })
+        }),
     });
     // Always a backdrop, so the photos keep their place in the tree and with it
     // their scroll position.
