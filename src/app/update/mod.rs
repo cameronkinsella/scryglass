@@ -33,7 +33,8 @@ pub(crate) use file_ops::{
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{
     fire_exif, fire_load, fire_prefetch, fire_thumbnailer, fire_tiles, run_jobs, run_jobs_at,
-    set_prefetch_scaler, settle_tiles, show_loaded, show_placeholder, try_start_shared_anim,
+    set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded, show_placeholder,
+    try_start_shared_anim,
 };
 pub(crate) use navigation::open_path;
 pub(crate) use navigation::{
@@ -72,6 +73,12 @@ pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     match envelope {
         Envelope::Win(id, message) => {
+            #[cfg(feature = "disk-thumbs")]
+            if let Message::Settings(crate::app::SettingsMessage::DiskThumbsCleared) = &message {
+                for viewer in app.windows.values_mut().filter_map(Window::viewer_mut) {
+                    viewer.forget_prepared_thumbs();
+                }
+            }
             let Some(win) = app.windows.get_mut(&id) else {
                 // The window closed mid-flight, but a store completion still
                 // owns shared state: dropping it would leave the entry's
@@ -232,6 +239,10 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             let scroll = crate::components::filmstrip::show_at_cursor(win);
             tasks.push(Envelope::wrap(*id, scroll));
         }
+    }
+    let thumbnail_budget = app.shared.config.advanced.resource.thumbnail_budget();
+    if thumbnail_budget != app.shared.thumbs.budget() {
+        tasks.extend(set_thumbnail_budget(app, thumbnail_budget));
     }
     Task::batch(tasks)
 }
@@ -981,6 +992,22 @@ mod tests {
         config.standard.chrome.footer = !config.standard.chrome.footer;
         let _ = route(&mut app, Envelope::ConfigReloaded(Box::new(config)));
         assert_eq!(strip_offsets(&app, [first, second]), [5000.0; 2]);
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn clearing_the_saved_thumbs_reaches_every_window() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        for win in app.windows.values_mut() {
+            let prepared = &mut win.viewer_mut().unwrap().prepared_thumbs;
+            prepared.insert("0000.png".into());
+        }
+        // The window that asked may be closed by now.
+        app.windows.remove(&first);
+        let cleared = crate::app::SettingsMessage::DiskThumbsCleared;
+        let _ = route(&mut app, Envelope::Win(first, Message::Settings(cleared)));
+        let viewer = app.windows[&second].viewer().unwrap();
+        assert!(viewer.prepared_thumbs.is_empty());
     }
 
     #[test]

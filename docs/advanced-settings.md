@@ -27,7 +27,7 @@ same values.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `prefetch_depth` | integer | `5` | How many images to decode ahead/behind the current one in each direction, so navigation is instant. `0` turns prefetch off. |
-| `disk_thumbs` | bool | `true` | Persist thumbnails to disk so the filmstrip is instant on re-open. |
+| `disk_thumbs` | bool | `true` | Save thumbnails to disk so the filmstrip is instant on re-open. When off, very large folders only show thumbnails near the current image (up to `thumbnail_memory_limit`). |
 
 ### Display (`[standard.display]`)
 
@@ -128,6 +128,7 @@ use the same controls, with different defaults.
 | `prefetch_scaler` | `"gpu"` \| `"cpu"` | `"gpu"` | Where a prefetched neighbor's view-res copy is produced. Both give identical pixels. `gpu` renders it through the display shader, briefly holding the neighbor's full decode in VRAM (up to ~268 MB per neighbor, two at once). `cpu` resamples at background priority with no extra VRAM but seconds of CPU per neighbor. |
 | `prefetch_parallelism` | `"auto"` or a count | `"auto"` | How many prefetch neighbors decode at once, nearest first. Bounds the CPU burst and the peak RAM held by in-flight decodes (each holds its full decoded pixels until cached). `auto` is half the logical cores, at least 2; lower it on memory-tight machines, raise it to warm deep navigation faster. |
 | `large_image_ram_budget` | percent or size | `"50%"` | Ceiling for a single image's decoded pixels in RAM. An image whose decode would exceed it opens downscaled to fit instead of failing (a 1-gigapixel image decodes to 4 GB). Accepts a share of the machine's RAM (`"50%"`) or an absolute size (`"2GB"`, `"500MB"`). Units `B`/`KB`/`MB`/`GB`/`TB` are powers of 1000, the `KiB` family powers of 1024. The budget only binds past the texture limit, so images within 8192 px per side (at most ~268 MB decoded) are never downscaled by it. |
+| `thumbnail_memory_limit` | size | `"128MiB"` | What the thumbnails of all windows together may take in RAM. The default holds at least 500. A lower limit saves memory, but thumbnails that were dropped to stay within it have to load again, which shows most in folders with more images than fit. Takes the same units as `large_image_ram_budget`. Anything below `"32MiB"` counts as `"32MiB"`. |
 
 #### `[advanced.resource.{unfocused,minimized}.{still,animated,video}]`
 

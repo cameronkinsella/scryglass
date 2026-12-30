@@ -44,7 +44,9 @@ pub(crate) fn empty_app() -> TestApp {
             pipeline: Pipeline::new(None),
             store: crate::media::store::Store::default(),
             anim_store: crate::media::store::Store::default(),
-            thumbs: crate::media::cache::ImageCache::new(crate::app::state::THUMB_BUDGET_BYTES),
+            thumbs: crate::media::cache::ImageCache::new(
+                AppConfig::default().advanced.resource.thumbnail_budget(),
+            ),
             disk_cache_size: None,
             associations_registered: false,
             #[cfg(feature = "update-check")]
