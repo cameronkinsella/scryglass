@@ -8,6 +8,7 @@ use iced::{Point, Size, Task, window};
 use crate::components::toasts::ToastKind;
 use crate::config::{AppConfig, ConfigLoad};
 use crate::i18n::fl;
+use crate::media::cache::ImageCache;
 use crate::media::disk_thumbs::DiskThumbs;
 use crate::media::pipeline::Pipeline;
 
@@ -45,12 +46,13 @@ pub fn boot(
     let pipeline = Pipeline::new(disk_thumbs);
     update::adopt_runtime_config(&pipeline, &config);
 
+    let thumbs = ImageCache::new(config.advanced.resource.thumbnail_budget());
     let mut shared = Shared {
         config,
         pipeline,
         store: crate::media::store::Store::default(),
         anim_store: crate::media::store::Store::default(),
-        thumbs: crate::media::cache::ImageCache::new(crate::app::state::THUMB_BUDGET_BYTES),
+        thumbs,
         disk_cache_size: None,
         associations_registered: crate::platform::file_associations_registered(),
         #[cfg(feature = "update-check")]

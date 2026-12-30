@@ -190,6 +190,7 @@ error-name-empty = 名前を入力してください
 error-name-invalid = 名前に使用できない文字が含まれています
 error-name-extension = 対応している画像の拡張子を付けてください
 error-name-taken = 同じ名前のファイルが既に存在します
+error-explorer-busy = 前の操作がまだエクスプローラーの応答を待っています
 error-no-such-path = { $path }: ファイルまたはフォルダーが見つかりません
 error-unsupported-type = 対応していないファイル形式です
 error-unsupported-extension = 対応していないファイル形式です（.{ $extension }）

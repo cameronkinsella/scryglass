@@ -190,6 +190,7 @@ error-name-empty = Имя не может быть пустым
 error-name-invalid = Имя содержит недопустимые символы
 error-name-extension = У имени должно остаться поддерживаемое расширение изображения
 error-name-taken = Файл с таким именем уже существует
+error-explorer-busy = предыдущий запрос всё ещё ожидает ответа Проводника
 error-no-such-path = { $path }: нет такого файла или папки
 error-unsupported-type = неподдерживаемый тип файла
 error-unsupported-extension = неподдерживаемый тип файла (.{ $extension })

@@ -211,6 +211,7 @@ error-name-empty = Name can't be empty
 error-name-invalid = Name contains invalid characters
 error-name-extension = Name must keep a supported image extension
 error-name-taken = a file with that name already exists
+error-explorer-busy = an earlier request is still waiting for File Explorer
 error-no-such-path = { $path }: no such file or folder
 error-unsupported-type = unsupported file type
 error-unsupported-extension = unsupported file type (.{ $extension })

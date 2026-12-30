@@ -190,6 +190,7 @@ error-name-empty = 이름을 입력하세요
 error-name-invalid = 이름에 사용할 수 없는 문자가 있습니다
 error-name-extension = 지원되는 이미지 확장명을 유지해야 합니다
 error-name-taken = 같은 이름의 파일이 이미 있습니다
+error-explorer-busy = 이전 요청이 아직 파일 탐색기의 응답을 기다리고 있습니다
 error-no-such-path = { $path }: 파일이나 폴더가 없습니다
 error-unsupported-type = 지원되지 않는 파일 형식입니다
 error-unsupported-extension = 지원되지 않는 파일 형식입니다(.{ $extension })

@@ -14,8 +14,8 @@ use crate::media::store::Lease;
 use crate::nav::Nav;
 use crate::ui::geometry::turned_size;
 
-/// Thumbnail cache budget, about 500 thumbs. Split across live windows.
-pub(crate) const THUMB_BUDGET_BYTES: usize = 128 * 1024 * 1024;
+/// Room to leave for a thumbnail that isn't loaded yet: a full RGBA8 square.
+const MAX_THUMB_BYTES: usize = (crate::media::THUMB_DIM * crate::media::THUMB_DIM * 4) as usize;
 
 /// Whether the app is idle or actively viewing a directory of images.
 pub enum Session {
@@ -196,6 +196,11 @@ pub struct Viewer {
     /// Paths whose background thumbnail attempt failed (corrupt or
     /// undecodable), never re-picked by the thumbnailer.
     pub failed_thumbs: HashSet<PathBuf>,
+    /// Files known to have a thumbnail on disk, so a folder past the memory
+    /// budget is only checked once.
+    pub prepared_thumbs: HashSet<PathBuf>,
+    /// The file list revision with nothing left to prepare.
+    prepared_revision: Option<u64>,
     /// Paths whose full decode failed, mapped to the error to show. Keeps a
     /// broken file navigable (it displays the message) instead of a dead end.
     pub failed_loads: HashMap<PathBuf, LoadFailure>,
@@ -288,16 +293,47 @@ pub struct Viewer {
     thumb_scan: Option<ThumbScan>,
 }
 
+/// A background thumbnail to make next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThumbJob {
+    /// Load it into memory.
+    Load(PathBuf),
+    /// Only make sure it's on disk, since memory is full of nearer ones.
+    Prepare(PathBuf),
+}
+
+/// The indexes `d` steps from `center` within `range`, forward one first.
+fn fan_step(
+    center: usize,
+    d: usize,
+    range: &std::ops::Range<usize>,
+) -> impl Iterator<Item = usize> + use<> {
+    let range = range.clone();
+    let forward = center.checked_add(d);
+    let backward = (d > 0).then(|| center.checked_sub(d)).flatten();
+    [forward, backward]
+        .into_iter()
+        .flatten()
+        .filter(move |i| range.contains(i))
+}
+
 /// Frontier of one background thumbnail walk. Valid only for the focus it
-/// was computed for: any center, range, or center-file change resets it.
+/// was computed for: any center, range, file list, or budget change resets it.
 struct ThumbScan {
     center: usize,
     range: std::ops::Range<usize>,
-    /// The file at `center` when the walk started, so a resort under an
-    /// unmoved cursor invalidates the frontier.
-    center_path: PathBuf,
+    /// The file list the walk started on.
+    revision: u64,
+    /// The cache budget the walk started with.
+    budget: usize,
     /// Fan steps below this hold nothing pickable until the focus moves.
     next_d: usize,
+    /// Bytes of the thumbnails cached below `next_d`.
+    kept_bytes: usize,
+    /// Whether the thumbnails nearest the focus fill the budget.
+    full: bool,
+    /// Steps below this need no preparing.
+    prepare_d: usize,
 }
 
 impl Viewer {
@@ -314,6 +350,8 @@ impl Viewer {
             in_flight: HashSet::new(),
             in_flight_thumbs: HashSet::new(),
             failed_thumbs: HashSet::new(),
+            prepared_thumbs: HashSet::new(),
+            prepared_revision: None,
             failed_loads: HashMap::new(),
             displayed_path: None,
             pending_since: Some(Instant::now()),
@@ -452,75 +490,170 @@ impl Viewer {
             || self.failed_loads.contains_key(path)
     }
 
-    /// The next file for the background thumbnailer to pick within `range`,
-    /// fanning outward from `center` (center, +1, -1, +2, -2, ...): one with
-    /// no thumbnail, none in flight, and no full load underway (a full load
-    /// produces a thumbnail anyway). Resumes from the walk's frontier, so a
+    /// The next job for the background thumbnailer within `range`, fanning
+    /// outward from `center` (center, +1, -1, +2, -2, ...). Files load into
+    /// memory until the nearest ones fill the budget. With `prepare`, the rest
+    /// are then put on disk once each. Resumes from the walk's frontier, so a
     /// settled span is never rescanned and a thumb evicted behind the
     /// frontier is not re-decoded until the focus moves.
-    pub fn next_unthumbed_in(
+    pub fn next_thumb_job(
         &mut self,
-        thumbs: &ImageCache<Thumb>,
+        thumbs: &mut ImageCache<Thumb>,
         center: usize,
         range: std::ops::Range<usize>,
-    ) -> Option<PathBuf> {
-        let files = self.nav.files();
-        let span = range.end.saturating_sub(range.start);
-        let center_path = files.get(center).cloned().unwrap_or_default();
-        let resume = match &self.thumb_scan {
+        prepare: bool,
+    ) -> Option<ThumbJob> {
+        let revision = self.nav.revision();
+        let budget = thumbs.budget();
+        let mut scan = match self.thumb_scan.take() {
             Some(scan)
                 if scan.center == center
                     && scan.range == range
-                    && scan.center_path == center_path =>
+                    && scan.revision == revision
+                    && scan.budget == budget =>
             {
-                scan.next_d
+                scan
             }
-            _ => 0,
+            _ => {
+                self.evict_farthest_first(thumbs, center, &range);
+                ThumbScan {
+                    center,
+                    range,
+                    revision,
+                    budget,
+                    next_d: 0,
+                    kept_bytes: 0,
+                    full: false,
+                    prepare_d: 0,
+                }
+            }
         };
+        let mut job = self.next_to_load(thumbs, &mut scan).map(ThumbJob::Load);
+        if job.is_none() && scan.full && prepare {
+            job = self.next_to_prepare(&mut scan).map(ThumbJob::Prepare);
+        }
+        self.thumb_scan = Some(scan);
+        job
+    }
 
+    /// Put the cached thumbs nearest `center` last in line for eviction, the
+    /// very nearest at the end.
+    pub(crate) fn evict_farthest_first(
+        &self,
+        thumbs: &mut ImageCache<Thumb>,
+        center: usize,
+        range: &std::ops::Range<usize>,
+    ) {
+        let files = self.nav.files();
+        let mut bytes = 0;
+        let mut cached = Vec::new();
+        for i in (0..range.len()).flat_map(|d| fan_step(center, d, range)) {
+            if bytes >= thumbs.budget() {
+                break;
+            }
+            let key = thumb_key(&self.source, &files[i]);
+            let cost = thumbs.cost(&key);
+            bytes += cost.unwrap_or(MAX_THUMB_BYTES);
+            if cost.is_some() {
+                cached.push(key);
+            }
+        }
+        for key in cached.iter().rev() {
+            thumbs.touch(key);
+        }
+    }
+
+    /// The saved thumbnails are gone, so none count as prepared any more.
+    #[cfg(feature = "disk-thumbs")]
+    pub fn forget_prepared_thumbs(&mut self) {
+        self.prepared_thumbs.clear();
+        self.prepared_revision = None;
+        self.thumb_scan = None;
+    }
+
+    /// Whether the background thumbnailer can't make one for `path`: it
+    /// failed before, or it's a video in an archive, which has no real file
+    /// for FFmpeg's first-frame grab.
+    fn never_thumbed(&self, path: &Path) -> bool {
+        self.failed_thumbs.contains(path)
+            || (crate::video::is_video(path) && !matches!(self.source, Source::Fs))
+    }
+
+    /// The nearest file without a thumbnail in memory, or `None` once the
+    /// range is done or the budget is full.
+    fn next_to_load(
+        &self,
+        thumbs: &mut ImageCache<Thumb>,
+        scan: &mut ThumbScan,
+    ) -> Option<PathBuf> {
+        let files = self.nav.files();
+        let mut bytes = scan.kept_bytes;
         // Steps whose candidates are all permanently settled (thumbed, failed,
         // or never thumbable) advance the frontier. In-flight candidates only
         // pause it: a navigation can clear the in-flight set, and those slots
         // must be re-picked.
-        let mut settled = resume;
-        let mut found = None;
-        'fan: for d in resume..span {
-            let forward = center.checked_add(d).filter(|i| range.contains(i));
-            let backward = (d > 0)
-                .then(|| center.checked_sub(d))
-                .flatten()
-                .filter(|i| range.contains(i));
+        for d in scan.next_d..scan.range.len() {
             let mut step_settled = true;
-            for path in [forward, backward].into_iter().flatten().map(|i| &files[i]) {
+            for path in fan_step(scan.center, d, &scan.range).map(|i| &files[i]) {
                 // Cheap set probes first; thumb_key allocates.
-                if self.failed_thumbs.contains(path)
-                    // Video thumbs need a real file (FFmpeg first-frame
-                    // grab), so skip them inside archives.
-                    || (crate::video::is_video(path) && !matches!(self.source, Source::Fs))
-                {
+                if self.never_thumbed(path) {
+                    continue;
+                }
+                if self.in_flight_thumbs.contains(path) {
+                    step_settled = false;
+                    bytes += MAX_THUMB_BYTES;
+                    continue;
+                }
+                if let Some(cost) = thumbs.cost(&thumb_key(&self.source, path)) {
+                    bytes += cost;
+                    continue;
+                }
+                if bytes + MAX_THUMB_BYTES > thumbs.budget() {
+                    if !scan.full {
+                        scan.full = true;
+                        // The walk loaded the farthest last.
+                        self.evict_farthest_first(thumbs, scan.center, &scan.range);
+                    }
+                    return None;
+                }
+                return Some(path.clone());
+            }
+            if step_settled && scan.next_d == d {
+                scan.next_d = d + 1;
+                scan.kept_bytes = bytes;
+            }
+        }
+        None
+    }
+
+    /// The nearest file whose thumbnail may not be on disk. Includes the ones
+    /// in memory, which were never saved if the store was off at the time.
+    fn next_to_prepare(&mut self, scan: &mut ThumbScan) -> Option<PathBuf> {
+        let revision = self.nav.revision();
+        if self.prepared_revision == Some(revision) {
+            return None;
+        }
+        let files = self.nav.files();
+        for d in scan.prepare_d..scan.range.len() {
+            let mut step_settled = true;
+            for path in fan_step(scan.center, d, &scan.range).map(|i| &files[i]) {
+                if self.prepared_thumbs.contains(path) || self.never_thumbed(path) {
                     continue;
                 }
                 if self.in_flight_thumbs.contains(path) {
                     step_settled = false;
                     continue;
                 }
-                if thumbs.contains(&thumb_key(&self.source, path)) {
-                    continue;
-                }
-                found = Some(path.clone());
-                break 'fan;
+                return Some(path.clone());
             }
-            if step_settled && settled == d {
-                settled = d + 1;
+            if step_settled && scan.prepare_d == d {
+                scan.prepare_d = d + 1;
             }
         }
-        self.thumb_scan = Some(ThumbScan {
-            center,
-            range,
-            center_path,
-            next_d: settled,
-        });
-        found
+        if scan.prepare_d == scan.range.len() {
+            self.prepared_revision = Some(revision);
+        }
+        None
     }
 
     /// The on-disk file behind the current image: the file itself, or the
@@ -588,18 +721,34 @@ mod tests {
         assert_ne!(viewer.blur_thumb(&thumb).handle.id(), turned.handle.id());
     }
 
+    /// The next file the walk wants in memory.
+    fn next_load(
+        viewer: &mut Viewer,
+        thumbs: &mut ImageCache<Thumb>,
+        center: usize,
+        range: std::ops::Range<usize>,
+    ) -> Option<PathBuf> {
+        match viewer.next_thumb_job(thumbs, center, range, false)? {
+            ThumbJob::Load(path) => Some(path),
+            ThumbJob::Prepare(path) => panic!("{path:?} should load into memory"),
+        }
+    }
+
     #[test]
     fn next_unthumbed_fans_outward_from_the_cursor() {
         let mut viewer = test_viewer(&["a.png", "b.png", "c.png", "d.png", "e.png"], 2);
         // Cursor first, then alternate outward: c, d, b, e, a.
         for expected in ["c.png", "d.png", "b.png", "e.png", "a.png"] {
             assert_eq!(
-                viewer.next_unthumbed_in(&ImageCache::new(0), 2, 0..5),
+                next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 2, 0..5),
                 Some(PathBuf::from(expected))
             );
             viewer.in_flight_thumbs.insert(PathBuf::from(expected));
         }
-        assert_eq!(viewer.next_unthumbed_in(&ImageCache::new(0), 2, 0..5), None);
+        assert_eq!(
+            next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 2, 0..5),
+            None
+        );
     }
 
     #[test]
@@ -608,12 +757,15 @@ mod tests {
         // Window 3..8 centered on 5: 5, 6, 4, 7, 3 and never 2 or 8.
         for expected in ["5", "6", "4", "7", "3"] {
             assert_eq!(
-                viewer.next_unthumbed_in(&ImageCache::new(0), 5, 3..8),
+                next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 5, 3..8),
                 Some(PathBuf::from(expected))
             );
             viewer.in_flight_thumbs.insert(PathBuf::from(expected));
         }
-        assert_eq!(viewer.next_unthumbed_in(&ImageCache::new(0), 5, 3..8), None);
+        assert_eq!(
+            next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 5, 3..8),
+            None
+        );
     }
 
     #[test]
@@ -622,12 +774,32 @@ mod tests {
         // Window 1..4 centered on 2: 2, 3, 1 and never the out-of-range 0 or 4.
         for expected in ["2", "3", "1"] {
             assert_eq!(
-                viewer.next_unthumbed_in(&ImageCache::new(0), 2, 1..4),
+                next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 2, 1..4),
                 Some(PathBuf::from(expected))
             );
             viewer.in_flight_thumbs.insert(PathBuf::from(expected));
         }
-        assert_eq!(viewer.next_unthumbed_in(&ImageCache::new(0), 2, 1..4), None);
+        assert_eq!(
+            next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 2, 1..4),
+            None
+        );
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn a_cleared_store_is_filled_again() {
+        let mut viewer = test_viewer(&["a.png", "b.png"], 0);
+        // No room in memory, so everything is only prepared.
+        let mut thumbs = ImageCache::new(0);
+        viewer
+            .prepared_thumbs
+            .extend(["a.png".into(), "b.png".into()]);
+        assert_eq!(viewer.next_thumb_job(&mut thumbs, 0, 0..2, true), None);
+        viewer.forget_prepared_thumbs();
+        assert_eq!(
+            viewer.next_thumb_job(&mut thumbs, 0, 0..2, true),
+            Some(ThumbJob::Prepare("a.png".into()))
+        );
     }
 
     #[test]
@@ -639,7 +811,7 @@ mod tests {
         // thumbnail loads from disk long before the decode lands.
         viewer.in_flight.insert("c.png".into());
         assert_eq!(
-            viewer.next_unthumbed_in(&ImageCache::new(0), 0, 0..4),
+            next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 0, 0..4),
             Some(PathBuf::from("c.png"))
         );
     }
@@ -648,7 +820,10 @@ mod tests {
     fn next_unthumbed_returns_none_when_exhausted() {
         let mut viewer = test_viewer(&["a.png"], 0);
         viewer.failed_thumbs.insert("a.png".into());
-        assert_eq!(viewer.next_unthumbed_in(&ImageCache::new(0), 0, 0..1), None);
+        assert_eq!(
+            next_load(&mut viewer, &mut ImageCache::new(usize::MAX), 0, 0..1),
+            None
+        );
     }
 
     fn test_thumb() -> Thumb {
@@ -679,21 +854,21 @@ mod tests {
         // Walk the whole range to completion: b, c, a.
         for name in ["b.png", "c.png", "a.png"] {
             assert_eq!(
-                viewer.next_unthumbed_in(&thumbs, 1, 0..3),
+                next_load(&mut viewer, &mut thumbs, 1, 0..3),
                 Some(PathBuf::from(name))
             );
             thumbs.insert(name.into(), test_thumb(), 1);
         }
-        assert_eq!(viewer.next_unthumbed_in(&thumbs, 1, 0..3), None);
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 1, 0..3), None);
 
         // An eviction behind the frontier is not re-picked at the same focus,
         // so budget eviction cannot start a decode-evict loop.
         thumbs.remove(Path::new("b.png"));
-        assert_eq!(viewer.next_unthumbed_in(&thumbs, 1, 0..3), None);
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 1, 0..3), None);
 
         // A focus move rescans and picks the hole up again.
         assert_eq!(
-            viewer.next_unthumbed_in(&thumbs, 0, 0..3),
+            next_load(&mut viewer, &mut thumbs, 0, 0..3),
             Some(PathBuf::from("b.png"))
         );
     }
@@ -701,11 +876,11 @@ mod tests {
     #[test]
     fn a_resort_under_the_cursor_resets_the_scan_frontier() {
         let mut viewer = test_viewer(&["a.png", "b.png", "c.png"], 0);
-        let thumbs = ImageCache::new(usize::MAX);
+        let mut thumbs = ImageCache::new(usize::MAX);
         for name in ["a.png", "b.png", "c.png"] {
             viewer.failed_thumbs.insert(name.into());
         }
-        assert_eq!(viewer.next_unthumbed_in(&thumbs, 0, 0..3), None);
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 0, 0..3), None);
 
         // A resort swaps in different files at the same indexes. The center
         // file changed, so the settled frontier must not carry over.
@@ -713,32 +888,49 @@ mod tests {
             .nav
             .replace_files(vec!["x.png".into(), "y.png".into(), "z.png".into()]);
         assert_eq!(
-            viewer.next_unthumbed_in(&thumbs, 0, 0..3),
+            next_load(&mut viewer, &mut thumbs, 0, 0..3),
             Some(PathBuf::from("x.png"))
+        );
+    }
+
+    #[test]
+    fn a_renamed_neighbor_gets_its_thumb_without_a_move() {
+        let mut viewer = test_viewer(&["a.png", "b.png", "c.png"], 0);
+        let mut thumbs = ImageCache::new(usize::MAX);
+        for name in ["a.png", "b.png", "c.png"] {
+            thumbs.insert(name.into(), test_thumb(), 1);
+        }
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 0, 0..3), None);
+        viewer
+            .nav
+            .replace_files(vec!["a.png".into(), "b2.png".into(), "c.png".into()]);
+        assert_eq!(
+            next_load(&mut viewer, &mut thumbs, 0, 0..3),
+            Some(PathBuf::from("b2.png"))
         );
     }
 
     #[test]
     fn cleared_in_flight_slots_are_repicked_at_the_same_focus() {
         let mut viewer = test_viewer(&["a.png", "b.png"], 0);
-        let thumbs = ImageCache::new(usize::MAX);
+        let mut thumbs = ImageCache::new(usize::MAX);
         assert_eq!(
-            viewer.next_unthumbed_in(&thumbs, 0, 0..2),
+            next_load(&mut viewer, &mut thumbs, 0, 0..2),
             Some(PathBuf::from("a.png"))
         );
         viewer.in_flight_thumbs.insert("a.png".into());
         assert_eq!(
-            viewer.next_unthumbed_in(&thumbs, 0, 0..2),
+            next_load(&mut viewer, &mut thumbs, 0, 0..2),
             Some(PathBuf::from("b.png"))
         );
         viewer.in_flight_thumbs.insert("b.png".into());
-        assert_eq!(viewer.next_unthumbed_in(&thumbs, 0, 0..2), None);
+        assert_eq!(next_load(&mut viewer, &mut thumbs, 0, 0..2), None);
 
         // A same-position navigation cancels and clears the in-flight set.
         // In-flight candidates only pause the frontier, so they come back.
         viewer.in_flight_thumbs.clear();
         assert_eq!(
-            viewer.next_unthumbed_in(&thumbs, 0, 0..2),
+            next_load(&mut viewer, &mut thumbs, 0, 0..2),
             Some(PathBuf::from("a.png"))
         );
     }

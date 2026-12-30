@@ -190,6 +190,7 @@ error-name-empty = El nombre no puede estar vacío
 error-name-invalid = El nombre contiene caracteres no válidos
 error-name-extension = El nombre debe conservar una extensión de imagen compatible
 error-name-taken = Ya existe un archivo con ese nombre
+error-explorer-busy = una solicitud anterior sigue esperando al Explorador de archivos
 error-no-such-path = { $path }: no existe ese archivo o carpeta
 error-unsupported-type = tipo de archivo no compatible
 error-unsupported-extension = tipo de archivo no compatible (.{ $extension })
