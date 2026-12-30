@@ -10,6 +10,8 @@ pub mod archive;
 pub mod cache;
 pub mod decoders;
 #[cfg(feature = "disk-thumbs")]
+pub mod disk_store;
+#[cfg(feature = "disk-thumbs")]
 pub mod disk_thumbs;
 #[cfg(not(feature = "disk-thumbs"))]
 #[path = "disk_thumbs_stub.rs"]
@@ -19,6 +21,7 @@ pub mod pipeline;
 pub mod regime;
 pub mod registry;
 pub mod resample;
+pub mod stamp;
 pub mod store;
 pub mod thumbs;
 pub mod tiles;

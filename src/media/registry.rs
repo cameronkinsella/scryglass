@@ -70,6 +70,11 @@ pub trait ImageFormat: Send + Sync {
     }
 }
 
+/// An opened file or archive entry.
+pub trait ReadSeek: std::io::Read + std::io::Seek {}
+
+impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
+
 /// The set of known formats.
 pub struct Registry {
     formats: Vec<Box<dyn ImageFormat>>,

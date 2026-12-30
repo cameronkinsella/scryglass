@@ -32,7 +32,7 @@ pub fn boot(
     // only. Source files (and sleeping drives) are never touched.
     let housekeeping = match disk_thumbs.clone() {
         Some(disk) => Task::future(async move {
-            let _ = tokio::task::spawn_blocking(move || disk.housekeep()).await;
+            let _ = tokio::task::spawn_blocking(move || disk.tidy()).await;
         })
         .discard(),
         None => Task::none(),

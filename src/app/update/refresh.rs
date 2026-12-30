@@ -879,7 +879,8 @@ mod tests {
         let pipeline = &app.shared.pipeline;
         let load = pipeline.load_thumb(Source::Fs, path.clone(), urgency, 0, false, false);
         load.await.unwrap();
-        let saved = || disk.load(dir.path(), path.file_name().unwrap()).is_some();
+        let stamp = Source::Fs.stamp(&path).unwrap();
+        let saved = || disk.refresh(dir.path(), path.file_name().unwrap(), stamp);
         assert!(saved());
         let message = MediaMessage::ThumbLoaded {
             source: Source::Fs,

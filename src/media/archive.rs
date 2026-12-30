@@ -20,6 +20,7 @@ use anyhow::{Result, anyhow};
 
 use crate::config::AppConfig;
 use crate::i18n::fl;
+use crate::media::stamp::Stamp;
 
 /// Archive container formats we can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +139,14 @@ impl ArchiveIndex {
             Kind::SevenZ => read_7z(&self.archive_path, name),
             #[cfg(feature = "rar")]
             Kind::Rar => read_rar(&self.archive_path, name),
+        }
+    }
+
+    /// Which version of an entry an archive with the stamp `archive` holds.
+    pub fn entry_stamp(&self, entry: &Path, archive: Stamp) -> Stamp {
+        Stamp {
+            bytes: self.entry_size(entry).unwrap_or(archive.bytes),
+            ..archive
         }
     }
 }
