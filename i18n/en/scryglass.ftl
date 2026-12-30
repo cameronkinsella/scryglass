@@ -36,12 +36,14 @@ sort-explorer = File Explorer sort order
 layout-filmstrip = Filmstrip
 layout-slider = Slider
 layout-footer = Footer
+layout-gallery-button = Gallery button
 layout-favorites-button = Favorites button
 layout-info-panel = Info panel
 layout-folder-button = Folder button
 # The pattern shown behind transparent images.
 layout-checkerboard = Checkerboard
 layout-light-theme = Light theme
+gallery-tip = Gallery (G)
 
 favorites-tip = Favorites (Shift+S)
 
@@ -170,6 +172,7 @@ help-reset-zoom = Reset zoom
 help-zoom-100 = Zoom to 100%
 help-pan = Pan when zoomed in
 help-fullscreen = Fullscreen
+help-gallery = Gallery
 help-info = Info panel
 help-toolbar = Toolbar
 help-copy-image = Copy image
@@ -186,7 +189,7 @@ help-folder-panel = Browse folders
 help-context-menu = Context menu
 help-new-window = Open thumbnail in a new window
 help-help = This help
-help-escape = Close help / leave fullscreen / dismiss menus
+help-escape = Close help / leave fullscreen / dismiss menus / close the gallery
 help-play-pause = Play / pause
 help-volume = Volume
 help-mute = Mute

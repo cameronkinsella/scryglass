@@ -192,6 +192,8 @@ pub(crate) fn share(app: &mut App, from: window::Id, change: Change) -> Task<Env
             tasks.push(Envelope::wrap(id, followed));
         }
         tasks.push(Envelope::wrap(id, browse::look_for_new(win, shared)));
+        let gallery = crate::components::gallery::settle(win, shared);
+        tasks.push(Envelope::wrap(id, gallery));
     }
     Task::batch(tasks)
 }

@@ -55,6 +55,8 @@ pub fn boot(
         anim_store: crate::media::store::Store::default(),
         thumbs,
         favorites,
+        #[cfg(feature = "gallery")]
+        gallery: crate::components::gallery::Store::default(),
         disk_cache_size: None,
         associations_registered: crate::platform::file_associations_registered(),
         #[cfg(feature = "update-check")]

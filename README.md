@@ -88,6 +88,7 @@ from File → Settings.
 - **Animation playback**: GIF, APNG, and animated WebP at native frame rate with correct frame compositing
 - **Video player** (`video` feature): in-process FFmpeg decode with audio-synced playback, seeking, volume, looping, and
   auto-hiding controls
+- **Gallery**: `G` shows the whole folder in rows of uncropped photos, with videos and GIFs playing on hover
 - **Flexible zoom**: six zoom modes, scroll-wheel zoom toward the cursor, drag-to-pan, and a crisp-pixels mode for pixel
   art
 - **EXIF aware**: orientation applied, embedded thumbnails for instant previews, and an info panel with camera metadata
@@ -123,6 +124,7 @@ from File → Settings.
 | `Ctrl+0`, double-click             | Reset zoom                                       |
 | `Ctrl+1`                           | Zoom to 100%                                     |
 | Left-drag                          | Pan (when zoomed in)                             |
+| `G`                                | Gallery                                          |
 | `F` / `F11`                        | Fullscreen                                       |
 | `I`                                | Info panel                                       |
 | `R` / `Shift+R`                    | Rotate view                                      |
@@ -135,7 +137,7 @@ from File → Settings.
 | `Ctrl+N`                           | Open the image in a new window                   |
 | Right-click                        | Context menu, also on thumbnails                 |
 | `Ctrl`-click, middle-click         | Open a thumbnail in a new window (macOS: `Cmd`)  |
-| `Esc`                              | Close dialogs / leave fullscreen / dismiss menus |
+| `Esc`                              | Close menus, dialogs, fullscreen, or the gallery |
 
 ## Build & Run
 

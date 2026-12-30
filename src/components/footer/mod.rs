@@ -1,6 +1,8 @@
 mod view;
 
 pub use view::above_zoom;
+#[cfg(feature = "gallery")]
+pub(crate) use view::count;
 
 use iced::Element;
 use iced::time::Instant;

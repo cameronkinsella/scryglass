@@ -105,7 +105,7 @@ pub fn text_button<'a, M: 'a>(
 }
 
 /// `content` with a tooltip that shows once the pointer rests on it.
-#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+#[cfg(any(feature = "favorites", feature = "folder-panel", feature = "gallery"))]
 pub fn with_tip<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     tip: String,
@@ -230,7 +230,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "favorites", feature = "folder-panel"))]
+    #[cfg(any(feature = "favorites", feature = "folder-panel", feature = "gallery"))]
     #[test]
     fn a_long_tooltip_wraps_and_stays_in_the_window() {
         use crate::app::test_support::tip_at;

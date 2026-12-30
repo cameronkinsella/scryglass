@@ -3,8 +3,8 @@ use iced::Task;
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
-    context_menu, favorites, filmstrip, folder_panel, modal, nav_slider, settings, toasts, toolbar,
-    video_controls, viewer,
+    context_menu, favorites, filmstrip, folder_panel, gallery, modal, nav_slider, settings, toasts,
+    toolbar, video_controls, viewer,
 };
 
 #[derive(Debug, Clone)]
@@ -17,6 +17,7 @@ pub enum Message {
     Filmstrip(filmstrip::Message),
     Favorites(favorites::Message),
     FolderPanel(folder_panel::Message),
+    Gallery(gallery::Message),
     Modal(modal::Message),
     Settings(settings::Message),
     ContextMenu(context_menu::Message),
@@ -93,6 +94,7 @@ impl_message_from! {
     filmstrip => Filmstrip,
     favorites => Favorites,
     folder_panel => FolderPanel,
+    gallery => Gallery,
     modal => Modal,
     settings => Settings,
     context_menu => ContextMenu,
@@ -133,7 +135,48 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
         ) | Message::Toolbar(toolbar::Message::ToggleToolbar)
             | Message::ContextMenu(context_menu::Message::OpenNewWindow)
             | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+            | Message::Gallery(gallery::Message::Toggle)
     )
+}
+
+/// Messages that act on the image being viewed or the chrome around it, neither
+/// of which is on screen while the gallery is.
+pub fn is_gallery_blocked(msg: &Message) -> bool {
+    match msg {
+        Message::Viewer(message) => !matches!(
+            message,
+            viewer::Message::NextReleased
+                | viewer::Message::PrevReleased
+                | viewer::Message::ToggleFullscreen
+                | viewer::Message::ToggleCheckerboard
+                | viewer::Message::ToggleHelp
+                | viewer::Message::Escape
+                | viewer::Message::DragMove(_)
+                | viewer::Message::CursorLeft
+                | viewer::Message::DragEnd
+                | viewer::Message::EdgeExit
+        ),
+        Message::Toolbar(message) => matches!(
+            message,
+            toolbar::Message::ToggleZoomMenu
+                | toolbar::Message::SetZoomMode(_)
+                | toolbar::Message::ToggleNearestNeighbor
+                | toolbar::Message::ToggleFilmstrip
+                | toolbar::Message::ToggleSlider
+        ),
+        Message::VideoControls(message) => !matches!(
+            message,
+            video_controls::Message::Tick | video_controls::Message::Extracted { .. }
+        ),
+        Message::ContextMenu(message) => !matches!(
+            message,
+            context_menu::Message::Dismiss | context_menu::Message::CopyImageFinished(_)
+        ),
+        Message::Favorites(message) => !message.is_passive(),
+        Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+        | Message::NavSlider(_) => true,
+        _ => false,
+    }
 }
 
 /// Window-system events and periodic polls (focus, minimize checks, resize,
@@ -149,6 +192,9 @@ pub fn is_background_message(msg: &Message) -> bool {
 /// [`is_menu_message`] and [`is_context_menu_message`], which add only the
 /// arms where the two menus genuinely differ.
 fn is_passive_message(msg: &Message) -> bool {
+    if let Message::Gallery(message) = msg {
+        return message.is_passive();
+    }
     if let Message::Favorites(message) = msg {
         return message.is_passive();
     }

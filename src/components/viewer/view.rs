@@ -12,6 +12,9 @@ use crate::ui;
 use super as viewer;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Message> {
+    if let Some(gallery) = crate::components::gallery::view(win, shared) {
+        return gallery;
+    }
     match &win.session {
         // Keep the drop prompt out of the way while an open is scanning.
         Session::Empty if win.opening_since.is_some() => ui::image_display::empty_viewport(),
@@ -394,6 +397,8 @@ pub(crate) fn spinner<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Me
     }
     let loading = win
         .viewer()
+        // It has its own.
+        .filter(|viewer| !viewer.gallery_open())
         .and_then(|viewer| Some((&viewer.displayed, viewer.pending_since?)));
     match loading {
         Some((DisplayedImage::None, since)) => center(ui::spinner::spinner(since)).into(),

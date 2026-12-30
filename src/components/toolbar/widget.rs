@@ -23,6 +23,11 @@ pub struct LayoutVisibility {
     pub show_favorites_button: Option<bool>,
     /// `None` leaves its toggle out.
     pub show_folder_button: Option<bool>,
+    /// `None` leaves its toggle out.
+    pub show_gallery_button: Option<bool>,
+    /// The gallery stands in for the image, so chrome that belongs to the image
+    /// can't be toggled.
+    pub gallery_open: bool,
 }
 
 /// Shared sort preferences and this folder's detected Explorer state.
@@ -98,13 +103,16 @@ impl OpenMenu {
 /// the room that everything else leaves free.
 pub fn menu_bar<'a>(
     open_menu: Option<OpenMenu>,
+    gallery_open: bool,
+    gallery_button: Option<Element<'a, Message>>,
     folder_button: Option<Element<'a, Message>>,
     favorites_button: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let tab = |menu: OpenMenu| {
+        let enabled = menu != OpenMenu::Zoom || !gallery_open;
         let label = text(menu.label()).size(LABEL_SIZE);
         button(container(label).center_y(Length::Fill))
-            .on_press(menu.toggle())
+            .on_press_maybe(enabled.then(|| menu.toggle()))
             .padding([0.0, TAB_PADDING])
             .height(Length::Fill)
             // The width the dropdowns are positioned by.
@@ -118,6 +126,7 @@ pub fn menu_bar<'a>(
     };
 
     let bar = row(OpenMenu::ALL.into_iter().map(tab))
+        .push(gallery_button)
         .push(
             container(folder_button)
                 .align_right(Length::Fill)
@@ -135,50 +144,56 @@ pub fn menu_bar<'a>(
 }
 
 /// The entries of the Layout menu: label, whether it is on, and what pressing it
-/// sends.
+/// sends, if it can be pressed.
 fn layout_toggles(
     layout_vis: &LayoutVisibility,
     light_theme: bool,
-) -> Vec<(String, bool, Message)> {
+) -> Vec<(String, bool, Option<Message>)> {
+    // What the gallery covers can't be toggled while it is open.
+    let free = !layout_vis.gallery_open;
     let mut toggles = vec![
         (
             fl!("layout-filmstrip"),
             layout_vis.show_filmstrip,
-            Message::Toolbar(ToolbarMessage::ToggleFilmstrip),
+            free.then_some(Message::Toolbar(ToolbarMessage::ToggleFilmstrip)),
         ),
         (
             fl!("layout-slider"),
             layout_vis.show_slider,
-            Message::Toolbar(ToolbarMessage::ToggleSlider),
+            free.then_some(Message::Toolbar(ToolbarMessage::ToggleSlider)),
         ),
         (
             fl!("layout-footer"),
             layout_vis.show_footer,
-            Message::Toolbar(ToolbarMessage::ToggleFooter),
+            Some(Message::Toolbar(ToolbarMessage::ToggleFooter)),
         ),
         (
             fl!("layout-info-panel"),
             layout_vis.show_info,
-            Message::Viewer(ViewerMessage::ToggleInfo),
+            free.then_some(Message::Viewer(ViewerMessage::ToggleInfo)),
         ),
         (
             fl!("layout-checkerboard"),
             layout_vis.show_checkerboard,
-            Message::Viewer(ViewerMessage::ToggleCheckerboard),
+            Some(Message::Viewer(ViewerMessage::ToggleCheckerboard)),
         ),
         (
             fl!("layout-light-theme"),
             light_theme,
-            Message::Toolbar(ToolbarMessage::ToggleTheme),
+            Some(Message::Toolbar(ToolbarMessage::ToggleTheme)),
         ),
     ];
     if let Some(shown) = layout_vis.show_folder_button {
         let message = Message::Toolbar(ToolbarMessage::ToggleFolderButton);
-        toggles.insert(3, (fl!("layout-folder-button"), shown, message));
+        toggles.insert(3, (fl!("layout-folder-button"), shown, Some(message)));
     }
     if let Some(shown) = layout_vis.show_favorites_button {
         let message = Message::Toolbar(ToolbarMessage::ToggleFavoritesButton);
-        toggles.insert(3, (fl!("layout-favorites-button"), shown, message));
+        toggles.insert(3, (fl!("layout-favorites-button"), shown, Some(message)));
+    }
+    if let Some(shown) = layout_vis.show_gallery_button {
+        let message = Message::Toolbar(ToolbarMessage::ToggleGalleryButton);
+        toggles.insert(3, (fl!("layout-gallery-button"), shown, Some(message)));
     }
     toggles
 }
@@ -351,7 +366,7 @@ pub fn dropdown<'a>(
             let toggles = toggles.into_iter().map(|(label, active, message)| {
                 toggler(active)
                     .label(label)
-                    .on_toggle(move |_| message.clone())
+                    .on_toggle_maybe(message.map(|message| move |_| message.clone()))
                     .size(16)
                     .text_size(13)
                     .font(font())
@@ -389,6 +404,8 @@ mod tests {
             show_checkerboard: false,
             show_favorites_button: Some(true),
             show_folder_button: Some(true),
+            show_gallery_button: Some(true),
+            gallery_open: false,
         }
     }
 
@@ -409,15 +426,59 @@ mod tests {
 
     #[test]
     fn menu_bar_shows_every_tab() {
-        let mut ui = simulator(menu_bar(None, None, None));
+        let mut ui = simulator(menu_bar(None, false, None, None, None));
         for tab in ["File", "Zoom", "Sort", "Layout"] {
             assert!(ui.find(tab).is_ok(), "missing tab: {tab}");
         }
     }
 
     #[test]
+    fn the_zoom_menu_stays_shut_over_a_gallery() {
+        for (gallery_open, presses) in [(false, 1), (true, 0)] {
+            let mut ui = simulator(menu_bar(None, gallery_open, None, None, None));
+            let _ = ui.click("Zoom");
+            assert_eq!(ui.into_messages().count(), presses);
+        }
+    }
+
+    #[test]
+    fn a_gallery_disables_the_toggles_of_what_it_covers() {
+        let pressable = |vis| -> Vec<String> {
+            let toggles = layout_toggles(&vis, false).into_iter();
+            let pressable = toggles.filter(|(.., message)| message.is_some());
+            pressable.map(|(label, ..)| label).collect()
+        };
+        assert_eq!(pressable(vis()).len(), 9);
+        let over = LayoutVisibility {
+            gallery_open: true,
+            ..vis()
+        };
+        assert_eq!(
+            pressable(over),
+            [
+                "Footer",
+                "Gallery button",
+                "Favorites button",
+                "Folder button",
+                "Checkerboard",
+                "Light theme"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_build_without_a_gallery_has_no_toggle_for_its_button() {
+        let vis = LayoutVisibility {
+            show_gallery_button: None,
+            ..vis()
+        };
+        let toggles = layout_toggles(&vis, false);
+        assert!(toggles.iter().all(|(label, ..)| label != "Gallery button"));
+    }
+
+    #[test]
     fn each_dropdown_starts_at_its_tab() {
-        let mut ui = simulator(menu_bar(None, None, None));
+        let mut ui = simulator(menu_bar(None, false, None, None, None));
         for menu in OpenMenu::ALL {
             let label = ui.find(menu.label().as_str()).unwrap();
             assert_eq!(label.bounds().x, menu.tab_x() + TAB_PADDING);
@@ -429,7 +490,7 @@ mod tests {
         for language in crate::i18n::LANGUAGES {
             crate::i18n::set(crate::config::LanguageChoice::Fixed(language));
             let one_line = 1.5 * LABEL_SIZE;
-            let mut bar = simulator(menu_bar(None, None, None));
+            let mut bar = simulator(menu_bar(None, false, None, None, None));
             for menu in OpenMenu::ALL {
                 let tab = bar.find(menu.label().as_str()).unwrap();
                 assert!(tab.bounds().height < one_line, "{}", menu.label());

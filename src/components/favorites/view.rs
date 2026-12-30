@@ -36,6 +36,7 @@ pub(crate) fn toolbar_button<'a>(win: &Window, shared: &Shared) -> Option<Elemen
     if !is_enabled(shared) || !shared.config.standard.chrome.favorites_button {
         return None;
     }
+    let toggle = AppMessage::Favorites(Message::ToggleList);
     // The star in the font's own bookmark is too small to recognize. This one is
     // in the toolbar's color, so it looks cut out.
     let star = icons::star_fill()
@@ -46,7 +47,7 @@ pub(crate) fn toolbar_button<'a>(win: &Window, shared: &Shared) -> Option<Elemen
         center(star).padding(padding::bottom(3)),
     ];
     let button = button(icon)
-        .on_press(AppMessage::Favorites(Message::ToggleList))
+        .on_press_maybe((!win.gallery_open()).then_some(toggle))
         .padding(0)
         .width(30)
         .height(Length::Fill)

@@ -50,6 +50,8 @@ icons!(star);
 icons!(bookmark_fill, star_fill);
 #[cfg(feature = "folder-panel")]
 icons!(chevron_down, file_zip, search);
+#[cfg(feature = "gallery")]
+icons!(grid_threexthree_gap_fill);
 
 #[cfg(test)]
 mod tests {

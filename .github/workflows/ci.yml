@@ -68,6 +68,8 @@ jobs:
         run: |
           cargo clippy --no-default-features --all-targets -- -D warnings
           cargo test --no-default-features
+      - name: Check and lint the gallery without saved thumbnails
+        run: cargo clippy --no-default-features --features gallery --all-targets -- -D warnings
       - name: Video build and test (links FFmpeg libraries)
         run: cargo test --features video
       - name: HEIF tests (links system libheif)

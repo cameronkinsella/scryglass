@@ -101,6 +101,26 @@ pub fn footer<'a>(
         .into()
 }
 
+/// The footer of the gallery: only how many images there are.
+#[cfg(feature = "gallery")]
+pub(crate) fn count<'a>(images: usize) -> Element<'a, Message> {
+    use crate::ui::icons;
+
+    let count = row![
+        icons::images().size(13),
+        text(format!(" {images}")).size(13),
+    ]
+    .align_y(Alignment::Center);
+    // As tall as the image footer, whose zoom button has padding of its own.
+    let bar = row![space::horizontal(), container(count).padding([2, 0])]
+        .align_y(Alignment::Center)
+        .padding([4, 12]);
+    container(bar)
+        .width(Length::Fill)
+        .style(theme::surface)
+        .into()
+}
+
 #[cfg(test)]
 mod tests {
     use super::footer;

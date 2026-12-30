@@ -737,6 +737,17 @@ impl<M: Medium> Store<M> {
         self.entries.get(key).and_then(|e| M::ram(&e.state))
     }
 
+    /// Like [`Self::ram`], but only once nothing newer is on its way.
+    #[cfg(feature = "gallery")]
+    pub fn settled_ram(&self, key: &ImageKey) -> Option<M::Ram> {
+        let entry = self.entries.get(key)?;
+        let is_newest = !entry.stale
+            && !entry.load_failed
+            && entry.pending.is_none()
+            && entry.replacement.is_none();
+        is_newest.then(|| M::ram(&entry.state)).flatten()
+    }
+
     /// The image's shared resident resource (its texture, or a tiled still's
     /// pyramid), if any tier currently holds one.
     pub fn shared(&self, key: &ImageKey) -> Option<Arc<M::Shared>> {
@@ -1017,6 +1028,24 @@ mod tests {
         assert!(out.jobs.is_empty());
         assert!(lease.texture().is_some()); // the held cell now carries the texture
         (store, lease)
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn an_old_version_is_not_settled() {
+        let (mut store, _lease) = resident_full();
+        assert!(store.settled_ram(&key()).is_some());
+        let _ = store.refresh(&key());
+        assert!(store.settled_ram(&key()).is_none(), "decoding");
+        let _ = store.on_decoded(key(), ram());
+        assert!(store.settled_ram(&key()).is_none(), "uploading");
+        let _ = store.on_minted(key(), Tier::Full, keep());
+        assert!(store.settled_ram(&key()).is_some());
+
+        let _ = store.refresh(&key());
+        let _ = store.on_decode_failed(&key(), false);
+        assert!(store.ram(&key()).is_some());
+        assert!(store.settled_ram(&key()).is_none(), "could not be read");
     }
 
     #[test]

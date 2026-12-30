@@ -8,8 +8,8 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use crate::app::{
-    ContextMenuMessage, Message, ModalMessage, OpenMessage, ToolbarMessage, VideoMessage,
-    ViewerMessage,
+    ContextMenuMessage, GalleryMessage, Message, ModalMessage, OpenMessage, ToolbarMessage,
+    VideoMessage, ViewerMessage,
 };
 
 /// Map a (non-repeat) key press to a message.
@@ -34,6 +34,7 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
 
         Key::Character(c) => match c.as_str() {
             "f" | "F" if !ctrl => Some(Message::Viewer(ViewerMessage::ToggleFullscreen)),
+            "g" | "G" if !ctrl => Some(Message::Gallery(GalleryMessage::Toggle)),
             "i" | "I" if !ctrl => Some(Message::Viewer(ViewerMessage::ToggleInfo)),
             "t" | "T" if !ctrl => Some(Message::Toolbar(ToolbarMessage::ToggleToolbar)),
             "r" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(1))),
@@ -122,6 +123,17 @@ mod tests {
             ));
             assert!(map_press(&ch(key), cmd()).is_none());
         }
+    }
+
+    #[test]
+    fn g_toggles_the_gallery() {
+        for key in ["g", "G"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::Gallery(GalleryMessage::Toggle))
+            ));
+        }
+        assert!(map_press(&ch("g"), cmd()).is_none());
     }
 
     #[test]

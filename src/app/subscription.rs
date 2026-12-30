@@ -131,8 +131,11 @@ fn window_subscriptions(
     }
 
     if let Some(viewer) = win.viewer() {
+        // It covers the image, so nothing behind it has to move.
+        let gallery = viewer.gallery.as_ref().filter(|gallery| gallery.open);
         if viewer.pending_since.is_none()
             && !win.minimized
+            && gallery.is_none()
             && viewer.anim_player.is_animating()
             && let Some(delay) = viewer.anim_player.current_delay()
         {

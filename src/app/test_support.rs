@@ -48,6 +48,8 @@ pub(crate) fn empty_app() -> TestApp {
                 AppConfig::default().advanced.resource.thumbnail_budget(),
             ),
             favorites: Default::default(),
+            #[cfg(feature = "gallery")]
+            gallery: crate::components::gallery::Store::default(),
             disk_cache_size: None,
             associations_registered: false,
             #[cfg(feature = "update-check")]
@@ -445,7 +447,7 @@ pub fn draw_at<Message>(
 
 /// Where the text of a tooltip is with the pointer at this point of a window of
 /// this `size`, or `None` if nothing there has a tooltip.
-#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+#[cfg(any(feature = "favorites", feature = "folder-panel", feature = "gallery"))]
 pub fn tip_at<Message>(
     mut element: iced::Element<'_, Message>,
     size: Size,

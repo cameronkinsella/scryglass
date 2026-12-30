@@ -189,6 +189,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Task::batch([
                 save_config(win, shared),
                 probe_disk_cache_size(&shared.pipeline),
+                crate::components::gallery::on_config_change(win, shared),
             ])
         }
 

@@ -27,6 +27,8 @@ fn shortcuts(shared: &Shared) -> Vec<(String, String)> {
         (fl!("key-double-click"), fl!("help-reset-zoom")),
         (fl!("key-drag"), fl!("help-pan")),
         (fl!("key-fullscreen"), fl!("help-fullscreen")),
+        #[cfg(feature = "gallery")]
+        ("G".into(), fl!("help-gallery")),
         ("I".into(), fl!("help-info")),
         ("T".into(), fl!("help-toolbar")),
         (ctrl("C"), fl!("help-copy-image")),

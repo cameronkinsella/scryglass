@@ -53,8 +53,8 @@ pub(crate) use navigation::{
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
 use super::message::{
-    is_background_message, is_context_menu_message, is_image_action, is_menu_message,
-    is_modal_blocked,
+    is_background_message, is_context_menu_message, is_gallery_blocked, is_image_action,
+    is_menu_message, is_modal_blocked,
 };
 use super::state::Direction;
 use super::{App, Envelope, Message, Shared, ViewerMessage, Window};
@@ -70,11 +70,23 @@ pub(crate) enum NavTarget {
 /// dropped lease lowered (navigation, decay, window close).
 pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     let change = crate::components::favorites::change_in(&envelope);
+    // Galleries share what they load and take turns loading it, so one window's
+    // progress can leave the others with something to do.
+    let shared_progress = match &envelope {
+        Envelope::Win(_, Message::Gallery(message)) => message.is_shared(),
+        Envelope::Closed(_) => true,
+        _ => false,
+    };
     let task = route(app, envelope);
     let store = pump_store(app);
     let favorites = change.map_or_else(Task::none, |(id, change)| {
         crate::components::favorites::share(app, id, change)
     });
+    let store = if shared_progress {
+        Task::batch([store, refresh_galleries(app)])
+    } else {
+        store
+    };
     // A focus/minimize change may have moved the whole app into (or out of) the
     // background, so re-evaluate the working-set trim.
     #[cfg(target_os = "windows")]
@@ -82,6 +94,16 @@ pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     #[cfg(not(target_os = "windows"))]
     let trim = Task::none();
     Task::batch([task, store, favorites, trim])
+}
+
+fn refresh_galleries(app: &mut App) -> Task<Envelope> {
+    let shared = &mut app.shared;
+    Task::batch(
+        app.windows
+            .iter_mut()
+            .filter(|(_, win)| win.gallery_open())
+            .map(|(id, win)| Envelope::wrap(*id, crate::components::gallery::refresh(win, shared))),
+    )
 }
 
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
@@ -266,6 +288,8 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
         }
         super::recalc_viewport(win, &app.shared);
         crate::components::folder_panel::on_config_change(win, &app.shared);
+        let gallery = crate::components::gallery::on_config_change(win, &mut app.shared);
+        tasks.push(Envelope::wrap(*id, gallery));
         // A chrome or zoom-mode change moves the placement, like a resize.
         tasks.push(Envelope::wrap(*id, settle_tiles(win)));
         if strip_shown {
@@ -336,6 +360,7 @@ fn pump_store(app: &mut App) -> Task<Envelope> {
     // holder let go. This pump only ever frees (demand falls on a drop, never rises),
     // so it yields no jobs to run. Draining it is enough.
     let _ = app.shared.anim_store.pump();
+    crate::components::gallery::collect(&mut app.shared);
     let outcome = app.shared.store.pump();
     run_shared_jobs(app, outcome)
 }
@@ -611,6 +636,12 @@ fn open_from_system(app: &mut App, paths: Vec<PathBuf>) -> Task<Envelope> {
 /// Handle a message for one window: auto-dismiss transient UI, then dispatch
 /// to the component that owns it.
 fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
+    let task = dispatch_one(win, shared, message);
+    let gallery = crate::components::gallery::settle(win, shared);
+    Task::batch([task, gallery])
+}
+
+fn dispatch_one(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
     // Before the menus, so a shortcut that is turned off doesn't close one.
     let is_off = match message {
         Message::Favorites(_) => !crate::components::favorites::is_enabled(shared),
@@ -621,6 +652,7 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         return Task::none();
     }
 
+    let menu_was_open = win.open_menu.is_some() || win.context_menu_pos.is_some();
     // Auto-dismiss any open dropdown when the user interacts outside the menu,
     // but never on a background event like the minimize poll.
     if win.open_menu.is_some() && !is_menu_message(&message) && !is_background_message(&message) {
@@ -655,6 +687,12 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
             win.help_open = false;
             return Task::none();
         }
+        if win.gallery_open() && menu_was_open {
+            return Task::none();
+        }
+        if let Some(closed) = crate::components::gallery::escape(win, shared) {
+            return closed;
+        }
     }
 
     win.folder_panel.make_way_for(&message);
@@ -664,6 +702,10 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
     // So does the folder panel.
     let keyboard_taken = win.modal.is_some() || win.folder_panel.holds_back(&message);
     if keyboard_taken && is_modal_blocked(&message) {
+        return Task::none();
+    }
+
+    if win.gallery_open() && is_gallery_blocked(&message) {
         return Task::none();
     }
 
@@ -682,6 +724,7 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         Message::FolderPanel(message) => {
             crate::components::folder_panel::update(win, shared, message)
         }
+        Message::Gallery(message) => crate::components::gallery::update(win, shared, message),
         Message::Modal(message) => crate::components::modal::update(win, shared, message),
         Message::Settings(message) => crate::components::settings::update(win, shared, message),
         Message::ContextMenu(message) => {

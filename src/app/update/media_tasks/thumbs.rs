@@ -212,6 +212,14 @@ pub(crate) fn fire_thumbnailer(
 ) -> Vec<Task<Message>> {
     let has_disk = pipeline.disk().is_some();
     let mut tasks = Vec::new();
+    // A gallery that is loading what is in view needs the lane more.
+    if viewer
+        .gallery
+        .as_ref()
+        .is_some_and(|gallery| gallery.loading)
+    {
+        return tasks;
+    }
     for _ in 0..chains {
         let (center, range) = thumb_focus(viewer, viewport_w, filmstrip_shown);
         let Some(job) = viewer.next_thumb_job(thumbs, center, range, has_disk) else {

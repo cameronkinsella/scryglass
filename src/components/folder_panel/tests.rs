@@ -141,6 +141,21 @@ async fn enter_opens_the_selected_folder() {
     assert!(!app.window.folder_panel.is_open());
 }
 
+#[cfg(feature = "gallery")]
+#[tokio::test]
+async fn opening_a_folder_over_the_gallery_shows_its_image() {
+    use crate::components::gallery;
+    let trips = Trips::new();
+    let mut app = trips.viewing("alps/1.png");
+    let _ = gallery::update(&mut app.window, &mut app.shared, gallery::Message::Toggle);
+    send(&mut app, Message::Show).await;
+    keys(&mut app, &[Key::GoUp, Key::Down]).await;
+    assert!(app.window.gallery_open());
+    keys(&mut app, &[Key::Down, Key::Open]).await;
+    assert_eq!(current(&app), trips.path("iceland/1.png"));
+    assert!(!app.window.gallery_open());
+}
+
 #[tokio::test]
 async fn an_archive_leads_back_to_the_image_it_was_opened_from() {
     let trips = Trips::new();
@@ -1275,7 +1290,7 @@ mod over_favorites {
             let mut app = enabled(viewing_app(&[&format!("/{folder}/a.png")], 0));
             app.shared.config.advanced.favorites.enabled = true;
             app.shared.config.standard.chrome.favorites_button = true;
-            for width in [340.0, 500.0, 1024.0] {
+            for width in [480.0, 600.0, 1024.0] {
                 let ui = || {
                     let bar = crate::components::toolbar::view(&app.window, &app.shared);
                     Simulator::with_size(Default::default(), (width, 100.0), bar)

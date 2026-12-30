@@ -32,6 +32,7 @@ pub(crate) mod viewer_math;
 
 pub use crate::components::context_menu::Message as ContextMenuMessage;
 pub use crate::components::filmstrip::Message as FilmstripMessage;
+pub use crate::components::gallery::Message as GalleryMessage;
 pub use crate::components::modal::Message as ModalMessage;
 pub use crate::components::nav_slider::Message as SliderMessage;
 pub use crate::components::settings::Message as SettingsMessage;
@@ -83,6 +84,8 @@ pub(crate) const ZOOM_MAX: f32 = 50.0;
 
 /// Height of the toolbar in logical pixels.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 30.0;
+/// Height of the footer in logical pixels.
+pub(crate) const FOOTER_HEIGHT: f32 = 25.0;
 
 /// How long the video controls stay up after the last mouse movement.
 pub(crate) const VIDEO_CONTROLS_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -131,6 +134,9 @@ pub struct Shared {
     pub(crate) thumbs: crate::media::cache::ImageCache<crate::app::state::Thumb>,
     /// The favorites list.
     pub(crate) favorites: crate::components::favorites::Favorites,
+    /// Every window's gallery images. Empty until a gallery is opened.
+    #[cfg(feature = "gallery")]
+    pub(crate) gallery: crate::components::gallery::Store,
     /// Probed size of the disk thumbnail store (settings display).
     pub(crate) disk_cache_size: Option<u64>,
     /// Whether the app is in the OS Open with menu (settings display,
@@ -271,6 +277,11 @@ impl Window {
         self.context_menu_pos.and(self.context_menu_file.as_ref())
     }
 
+    /// Whether the window shows its gallery instead of an image.
+    pub(crate) fn gallery_open(&self) -> bool {
+        self.viewer().is_some_and(Viewer::gallery_open)
+    }
+
     /// The width the filmstrip is laid out to. Fullscreen hides the strip, so
     /// there it is the width the strip returns to, not the screen's.
     pub(crate) fn strip_width(&self) -> f32 {
@@ -361,7 +372,7 @@ pub(crate) fn recalc_viewport(win: &mut Window, shared: &Shared) {
         chrome_height += 28.0; // slider + padding
     }
     if shared.config.standard.chrome.footer {
-        chrome_height += 25.0; // footer
+        chrome_height += FOOTER_HEIGHT;
     }
     // Subtract the learned pad so the estimate matches iced's real layout, which the
     // config heights alone miss by a few pixels of spacing.

@@ -292,6 +292,8 @@ pub struct Viewer {
     pub explorer_sort_active: bool,
     /// Set while this shows the favorites, whose files can be in many folders.
     pub favorites: Option<Box<crate::components::favorites::Browsing>>,
+    /// The gallery, once it was opened and until it has been closed for a while.
+    pub gallery: Option<Box<crate::components::gallery::Gallery>>,
     /// Resume point for the background thumbnail scan, so each completion
     /// continues where the walk left off instead of rescanning from the
     /// center (quadratic over the directory).
@@ -327,6 +329,10 @@ struct ThumbScan {
 }
 
 impl Viewer {
+    pub fn gallery_open(&self) -> bool {
+        self.gallery.as_ref().is_some_and(|gallery| gallery.open)
+    }
+
     /// Fresh viewer for a newly scanned directory or archive, with the
     /// first load and metadata probe pending.
     pub fn new(nav: Nav, source: Source, anim_player: AnimPlayer) -> Self {
@@ -377,6 +383,7 @@ impl Viewer {
             scan_needed: std::cell::Cell::new(false),
             explorer_sort_active: false,
             favorites: None,
+            gallery: None,
             thumb_scan: None,
         }
     }

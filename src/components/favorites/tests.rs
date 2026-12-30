@@ -1039,3 +1039,29 @@ fn a_rename_that_only_changes_the_case_is_followed() {
     }
     assert_eq!(viewer(&app, id).rotation, 1, "it shows the file already");
 }
+
+#[cfg(feature = "gallery")]
+#[test]
+fn the_gallery_keeps_to_the_list() {
+    use crate::app::GalleryMessage;
+    let dir = tempfile::tempdir().unwrap();
+    let a = image(dir.path(), "one/a.png");
+    let b = image(dir.path(), "two/b.png");
+    let (mut app, id) = window_at(dir.path(), &a, &[a.clone(), b.clone()]);
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, id, GalleryMessage::Toggle);
+
+    send(&mut app, id, Message::Toggle);
+    send(&mut app, id, Message::ToggleList);
+    send(&mut app, id, ModalMessage::Submit);
+    assert!(app.windows[&id].gallery_open());
+    assert!(viewer(&app, id).favorites.is_some());
+    assert!(app.shared.favorites.contains(&a));
+
+    // Deleted in another window.
+    let other = second_window(&mut app, &a);
+    let deleted = ModalMessage::DeleteFinished(a, Ok(()), None);
+    send(&mut app, other, deleted);
+    let gallery = viewer(&app, id).gallery.as_ref().unwrap();
+    assert_eq!(*gallery.files, [b]);
+}

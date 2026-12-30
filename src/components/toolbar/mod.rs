@@ -15,6 +15,7 @@ pub enum Message {
     ToggleFilmstrip,
     ToggleSlider,
     ToggleFooter,
+    ToggleGalleryButton,
     ToggleFavoritesButton,
     ToggleFolderButton,
     ToggleToolbar,
@@ -28,14 +29,21 @@ use iced::{Element, Length, Task};
 
 use crate::app::update::{fire_resort, save_config};
 use crate::app::{Message as AppMessage, Shared, Window, recalc_viewport};
-use crate::components::{empty, favorites, folder_panel};
+use crate::components::{empty, favorites, folder_panel, gallery};
 use crate::config::ThemeChoice;
 use widget::LayoutVisibility;
 
 pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
+    let gallery_button = gallery::toolbar_button(win, shared);
     let favorites_button = favorites::toolbar_button(win, shared);
     let folder_button = folder_panel::toolbar_button(win, shared);
-    widget::menu_bar(win.open_menu, folder_button, favorites_button)
+    widget::menu_bar(
+        win.open_menu,
+        win.gallery_open(),
+        gallery_button,
+        folder_button,
+        favorites_button,
+    )
 }
 
 pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -45,6 +53,9 @@ pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, A
         show_footer: shared.config.standard.chrome.footer,
         show_info: shared.config.standard.chrome.info,
         show_checkerboard: shared.config.standard.display.checkerboard,
+        show_gallery_button: gallery::is_enabled(shared)
+            .then_some(shared.config.standard.chrome.gallery_button),
+        gallery_open: win.gallery_open(),
         show_favorites_button: favorites::is_enabled(shared)
             .then_some(shared.config.standard.chrome.favorites_button),
         show_folder_button: folder_panel::is_enabled(shared)
@@ -176,6 +187,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             recalc_viewport(win, shared);
             save_config(win, shared)
         }
+        Message::ToggleGalleryButton => {
+            let shown = &mut shared.config.standard.chrome.gallery_button;
+            *shown = !*shown;
+            save_config(win, shared)
+        }
         Message::ToggleFavoritesButton => {
             let shown = &mut shared.config.standard.chrome.favorites_button;
             *shown = !*shown;
@@ -267,6 +283,12 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleFilmstrip);
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleSlider);
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleFooter);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleGalleryButton,
+        );
+        assert!(!app.shared.config.standard.chrome.gallery_button);
         let _ = update(
             &mut app.window,
             &mut app.shared,

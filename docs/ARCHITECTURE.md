@@ -25,10 +25,15 @@ file only says what lives where.
       media/            decode, caches, and the shared texture store
         decoders/       one file per format family behind the ImageFormat trait
         store/          typestate texture lifecycle, shared across windows
-      ui/               rendering: theme, geometry math, the two GPU surfaces
+        disk_store.rs   pictures saved on disk with the date and size of their
+                        file, for thumbnails (disk_thumbs.rs) and copies/
+        copies/         gallery images scaled to their tiles, in memory and on
+                        disk, plus the sizes its layout needs
+      ui/               rendering: theme, geometry math, the GPU surfaces
         image_surface/  still and animation surface: resident textures, tiles,
                         the upload thread, and the committed image.spv
         video_surface/  video surface: YUV planes and the committed yuv.spv
+        gallery_surface.rs  many photos in one draw, with the image shader
       video/            playback sessions: demux, decode threads, audio clock
       video_stub.rs     no-op stand-ins when the video feature is off
     i18n/               interface text, one Fluent file per language

@@ -426,7 +426,11 @@ pub fn menu_tab(theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background,
-        text_color: t.text_primary,
+        text_color: if status == button::Status::Disabled {
+            with_alpha(t.text_primary, 0.35)
+        } else {
+            t.text_primary
+        },
         border: Border {
             radius: 4.0.into(),
             ..Border::default()

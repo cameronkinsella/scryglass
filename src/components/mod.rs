@@ -13,6 +13,9 @@ pub mod folder_panel;
 pub mod footer;
 #[cfg(feature = "gallery")]
 pub mod gallery;
+#[cfg(not(feature = "gallery"))]
+#[path = "gallery_stub.rs"]
+pub mod gallery;
 pub mod help;
 pub mod info_panel;
 pub mod modal;
