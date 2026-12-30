@@ -230,7 +230,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Ok(()) => {
                 let purge = Task::batch([
                     purge_disk_thumbs(&shared.pipeline, vec![old.clone()]),
-                    crate::components::gallery::purge(shared, old.clone()),
+                    crate::components::gallery::renamed(win, shared, &old, &new),
                 ]);
                 if let Some(thumb) = shared.thumbs.remove(&thumb_key(&Source::Fs, &old)) {
                     let cost = thumb.byte_cost();

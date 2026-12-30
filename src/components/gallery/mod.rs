@@ -909,7 +909,22 @@ pub(crate) fn files_changed(
     delete_saved(shared, paths.iter().cloned().collect()).chain(changed)
 }
 
-/// Forget a file that was deleted or renamed, in memory and on disk.
+/// Keep what is in memory of a file under its new name. What is saved goes by the
+/// old one, so that is deleted.
+pub(crate) fn renamed(
+    win: &mut Window,
+    shared: &mut Shared,
+    old: &Path,
+    new: &Path,
+) -> Task<AppMessage> {
+    shared.gallery.copies.rename(old, new.to_path_buf());
+    if let Some(gallery) = win.viewer_mut().and_then(|viewer| viewer.gallery.as_mut()) {
+        gallery.rename(old, new);
+    }
+    delete_saved(shared, vec![old.to_path_buf()])
+}
+
+/// Forget a file that was deleted, in memory and on disk.
 pub(crate) fn purge(shared: &mut Shared, path: PathBuf) -> Task<AppMessage> {
     shared.gallery.copies.remove(&path);
     delete_saved(shared, vec![path])

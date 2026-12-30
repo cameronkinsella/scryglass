@@ -362,7 +362,16 @@ impl Copies {
         }
     }
 
-    /// Forget an image whose file was deleted or renamed.
+    /// Keep the copy of a renamed file. One of another file that had the new name
+    /// before goes.
+    pub fn rename(&mut self, old: &Path, new: PathBuf) {
+        self.held.remove(&new);
+        if let Some(held) = self.held.remove(old) {
+            self.held.insert(new, held);
+        }
+    }
+
+    /// Forget an image whose file was deleted.
     pub fn remove(&mut self, key: &Path) {
         self.held.remove(key);
     }

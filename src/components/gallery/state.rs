@@ -286,6 +286,15 @@ impl Gallery {
         self.playing = None;
     }
 
+    /// Keep what is known of a file under its new name.
+    pub fn rename(&mut self, old: &Path, new: &Path) {
+        let files = self.files.iter();
+        let named = files.map(|path| if path == old { new } else { path }.to_path_buf());
+        self.files = named.collect();
+        // Another file may have had that name before.
+        self.failed.remove(new);
+    }
+
     pub fn facts(&self, index: usize) -> Facts {
         self.known.get(index).copied().unwrap_or_default().facts
     }

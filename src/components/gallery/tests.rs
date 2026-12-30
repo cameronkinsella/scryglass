@@ -1,11 +1,13 @@
 use std::path::Path;
 
 use super::*;
+use crate::app::target::Target;
 use crate::app::test_support::{
     TestApp, cache_thumb, changed, draw_at, finish, into_app, settled, viewing_app,
 };
 use crate::app::{
-    App, ContextMenuMessage, Envelope, ModalMessage, OpenMessage, ToolbarMessage, ViewerMessage,
+    App, ContextMenuMessage, Envelope, Modal, ModalMessage, OpenMessage, ToolbarMessage,
+    ViewerMessage,
 };
 use crate::ui::image_surface::test_keepalive;
 use crate::ui::spinner::SPINNER_DELAY;
@@ -1387,6 +1389,121 @@ async fn a_deleted_file_takes_its_copy_along() {
     send(&mut app, deleted);
     assert_eq!(app.shared.gallery.copies.bytes(), 0);
     assert_eq!(*gallery(&mut app).files, [PathBuf::from("b.png")]);
+}
+
+#[tokio::test]
+async fn a_renamed_photo_keeps_its_place_size_and_picture() {
+    for renamed in [0, 1] {
+        let mut app = showing(&["a.png", "b.png", "c.png"], 0);
+        let old = gallery(&mut app).files[renamed].clone();
+        let sharp = picture(Quality::Sharp, 300);
+        made(&mut app, old.to_str().unwrap(), Ok(Some(sharp)));
+        let new = PathBuf::from("new.png");
+        let finished = ModalMessage::RenameFinished(old.clone(), new.clone(), Ok(()), None);
+        send(&mut app, finished);
+        assert!(app.window.gallery_open());
+        let copies = &app.shared.gallery.copies;
+        assert!(copies.picture(&old).is_none());
+        assert_eq!(copies.picture(&new).unwrap().quality, Quality::Sharp);
+        let gallery = gallery(&mut app);
+        assert_eq!(gallery.files[renamed], new);
+        assert!(gallery.sizes.iter().all(Option::is_some));
+        assert_eq!(gallery.unread(0..3), [0; 0]);
+    }
+}
+
+/// Rename `old` through the dialog. Returns where it is now and the message that
+/// says it's done.
+async fn rename(app: &mut TestApp, old: &Path, name: &str) -> (PathBuf, AppMessage) {
+    app.window.modal = Some(Modal::Rename {
+        target: Target::thumbnail(Source::Fs, old.into()),
+        input: name.into(),
+        format: None,
+    });
+    let task = start(app, ModalMessage::CommitRename);
+    let done = finish(task).await.into_iter().find_map(|told| match told {
+        Envelope::Win(_, done @ AppMessage::Modal(ModalMessage::RenameFinished(..))) => Some(done),
+        _ => None,
+    });
+    let new = old.with_file_name(name);
+    assert!(new.exists() && !old.exists());
+    (new, done.unwrap())
+}
+
+/// What a folder reports of `files`: at once, and when it has gone quiet.
+fn reports(files: [&Path; 2]) -> [AppMessage; 2] {
+    let files = files.map(|file| file.to_str().unwrap());
+    [changed(&files).into(), settled(&files, false).into()]
+}
+
+#[tokio::test]
+async fn a_renamed_photo_never_goes_blank() {
+    for edited in [false, true] {
+        // How many of the folder's reports come before the app hears it's done.
+        for early in 0..=2 {
+            let case = format!("edited: {edited}, {early} early");
+            let (_dir, mut app, old) = on_disk().await;
+            // The viewer has no image loaded that could be used.
+            let (new, done) = rename(&mut app, &old, "a new name.png").await;
+            if edited {
+                paint(&new, SIZE, NEW, 1);
+            }
+            let mut steps = reports([&old, &new]).to_vec();
+            steps.insert(early, done);
+            let mut tasks = Vec::new();
+            for step in steps {
+                let task = start(&mut app, step);
+                let file = gallery(&mut app).files[0].clone();
+                assert_eq!(seen(&app, &file), Some(OLD), "{case}");
+                for change in changes(task).await {
+                    tasks.push(start(&mut app, change));
+                    assert_eq!(seen(&app, &file), Some(OLD), "{case}");
+                }
+            }
+            assert_eq!(gallery(&mut app).files[0], new, "{case}");
+            assert_eq!(gallery(&mut app).sizes[0], Some(SIZE), "{case}");
+            let is_shown = |app: &TestApp| assert!(seen(app, &new).is_some(), "{case}");
+            run(&mut app, tasks, is_shown).await;
+            view_and_run(&mut app, is_shown).await;
+            let expected = if edited { NEW } else { OLD };
+            assert_eq!(seen(&app, &new), Some(expected), "{case}");
+            assert!(app.shared.gallery.copies.current(&new).is_some());
+            assert_eq!(to_load(&app), [&new; 0], "{case}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_photo_that_takes_another_ones_name_shows_no_picture_of_that() {
+    for early in 0..=2 {
+        let (_dir, mut app, taken) = on_disk().await;
+        // Another program deleted this one, which can't be loaded any more.
+        std::fs::remove_file(&taken).unwrap();
+        let other = gallery(&mut app).files[1].clone();
+        let left = vec![other.clone()];
+        app.viewer_mut().unwrap().nav.replace_files(left);
+        let _ = settle(&mut app.window, &mut app.shared);
+        gallery(&mut app).failed.insert(taken.clone());
+        app.shared.gallery.copies.remove(&other);
+        assert_eq!(seen(&app, &taken), Some(OLD));
+
+        paint(&other, SIZE, NEW, 1);
+        let (new, done) = rename(&mut app, &other, "photo.png").await;
+        assert_eq!(new, taken);
+        let mut steps = reports([&other, &new]).to_vec();
+        steps.insert(early, done);
+        let mut tasks = Vec::new();
+        for (step, message) in steps.into_iter().enumerate() {
+            let task = start(&mut app, message);
+            assert!(step < early || seen(&app, &new).is_none(), "{early} early");
+            for change in changes(task).await {
+                tasks.push(start(&mut app, change));
+            }
+        }
+        run(&mut app, tasks, |_| {}).await;
+        view_and_run(&mut app, |_| {}).await;
+        assert_eq!(seen(&app, &new), Some(NEW), "{early} early");
+    }
 }
 
 #[test]

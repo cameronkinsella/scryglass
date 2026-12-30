@@ -82,6 +82,10 @@ pub(crate) fn files_changed(_: &mut Shared, _: &HashSet<PathBuf>, _: bool) -> Ta
     Task::none()
 }
 
+pub(crate) fn renamed(_: &mut Window, _: &mut Shared, _: &Path, _: &Path) -> Task<AppMessage> {
+    Task::none()
+}
+
 pub(crate) fn purge(_: &mut Shared, _: PathBuf) -> Task<AppMessage> {
     Task::none()
 }
