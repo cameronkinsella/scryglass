@@ -124,7 +124,8 @@ settings-mouse-nav = Mouse edge navigation
 settings-prefetch-depth = Prefetch depth
 settings-disk-thumbs = Persistent thumbnails
 # $size is a formatted size, such as "2.0 KB".
-settings-thumb-store = Thumbnail store: { $size }
+settings-thumb-store = Thumbnail cache: { $size }
+settings-thumb-gallery-store = Thumbnail and gallery cache: { $size }
 settings-thumb-store-clear = Clear
 settings-hardware-decode = Hardware video decode
 # "Open with" is the Windows menu of that name.
@@ -235,7 +236,8 @@ copied-path = Path copied
 copied-filename = Filename copied
 still-loading = Image is still loading
 moved-to-bin = Moved to Recycle Bin
-thumb-store-cleared = Thumbnail store cleared
+thumb-store-cleared = Thumbnail cache cleared
+thumb-gallery-store-cleared = Thumbnail and gallery cache cleared
 associations-added = Done. To make scryglass the default, pick it under Windows Settings > Default apps.
 associations-removed = scryglass no longer appears in the "Open with" menu.
 archive-read-only = Archive entries can't be modified

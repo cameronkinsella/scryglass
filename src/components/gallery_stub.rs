@@ -1,6 +1,7 @@
 //! Stands in for the gallery in builds without it.
 
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use iced::{Element, Task};
 
@@ -68,6 +69,19 @@ pub(crate) fn on_config_change(_: &mut Window, _: &mut Shared) -> Task<AppMessag
 
 pub(crate) fn copy_of(_: &Shared, _: &Path) -> Option<Thumb> {
     None
+}
+
+pub(crate) fn purge(_: &mut Shared, _: PathBuf) -> Task<AppMessage> {
+    Task::none()
+}
+
+pub(crate) fn reconcile<'a>(_: &Path, _: impl IntoIterator<Item = &'a OsStr>) {}
+
+#[cfg(feature = "disk-thumbs")]
+pub(crate) fn clear_saved() {}
+
+pub(crate) fn saved_bytes() -> u64 {
+    0
 }
 
 /// Nothing holds copies to collect.

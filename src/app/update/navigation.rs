@@ -470,6 +470,10 @@ fn open_path_task(
                                     &cleanup_index.archive_path,
                                     cleanup_index.image_names().map(Path::as_os_str),
                                 );
+                                crate::components::gallery::reconcile(
+                                    &cleanup_index.archive_path,
+                                    cleanup_index.image_names().map(Path::as_os_str),
+                                );
                             });
                         }
                         Ok::<_, anyhow::Error>(index)
@@ -561,7 +565,9 @@ fn reconcile_listing(
         })
         .collect();
     tokio::task::spawn_blocking(move || {
-        disk.reconcile(&container, live.iter().map(|name| name.as_os_str()))
+        let live = || live.iter().map(|name| name.as_os_str());
+        disk.reconcile(&container, live());
+        crate::components::gallery::reconcile(&container, live());
     });
 }
 

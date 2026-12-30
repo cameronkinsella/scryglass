@@ -43,3 +43,7 @@ impl DiskCopies {
         match *self {}
     }
 }
+
+pub fn size_on_disk() -> u64 {
+    0
+}

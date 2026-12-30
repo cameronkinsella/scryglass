@@ -14,9 +14,12 @@ pub(crate) fn probe_disk_cache_size(pipeline: &Pipeline) -> Task<Message> {
     let disk = pipeline.disk();
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || match &disk {
-                Some(d) => d.total_size(),
-                None => crate::media::disk_thumbs::store_size_on_disk(),
+            tokio::task::spawn_blocking(move || {
+                let thumbs = match &disk {
+                    Some(d) => d.total_size(),
+                    None => crate::media::disk_thumbs::store_size_on_disk(),
+                };
+                thumbs + crate::components::gallery::saved_bytes()
             })
             .await
             .unwrap_or(0)

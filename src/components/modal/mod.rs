@@ -113,7 +113,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumbs(&shared.pipeline, vec![path.clone()]);
+                let purge = Task::batch([
+                    purge_disk_thumbs(&shared.pipeline, vec![path.clone()]),
+                    crate::components::gallery::purge(shared, path.clone()),
+                ]);
                 shared.thumbs.remove(&thumb_key(&Source::Fs, &path));
                 let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
                 let done = Task::batch([purge, toast]);
@@ -225,7 +228,10 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumbs(&shared.pipeline, vec![old.clone()]);
+                let purge = Task::batch([
+                    purge_disk_thumbs(&shared.pipeline, vec![old.clone()]),
+                    crate::components::gallery::purge(shared, old.clone()),
+                ]);
                 if let Some(thumb) = shared.thumbs.remove(&thumb_key(&Source::Fs, &old)) {
                     let cost = thumb.byte_cost();
                     let key = thumb_key(&Source::Fs, &new);

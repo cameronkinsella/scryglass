@@ -79,6 +79,11 @@ fn root() -> Option<PathBuf> {
     Some(disk_thumbs::store_root()?.with_file_name("gallery"))
 }
 
+/// What the saved copies take on disk, whether or not the gallery is on.
+pub fn size_on_disk() -> u64 {
+    root().map_or(0, |root| disk_store::size_of(&root))
+}
+
 fn encode(picture: &Picture) -> Option<Vec<u8>> {
     let Handle::Rgba { pixels, .. } = &picture.handle else {
         return None;

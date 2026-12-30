@@ -22,11 +22,11 @@ use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use crate::app::state::{Thumb, Viewer};
 use crate::app::update::{complete_navigation, fire_thumbnailer};
 use crate::app::{FOOTER_HEIGHT, Message as AppMessage, Shared, TOOLBAR_HEIGHT, Window};
-use crate::media::copies::disk::DiskCopies;
+use crate::media::copies::disk::{DiskCopies, size_on_disk};
 use crate::media::copies::make::{self, Subject};
 use crate::media::copies::sizes::{self, Facts};
 use crate::media::copies::{Fit, Kind, Picture, Quality, Saved, play};
-use crate::media::pipeline::{Source, thumb_key};
+use crate::media::pipeline::{Source, cache_key, thumb_key};
 use crate::media::store::ImageKey;
 use crate::ui::image_surface::{self, Keepalive};
 use state::{Frame, Playing, Step, shape, target};
@@ -820,6 +820,54 @@ pub(crate) fn copy_of(shared: &Shared, key: &std::path::Path) -> Option<Thumb> {
         size: copy.size,
         original_size: copy.original,
     })
+}
+
+/// Forget a file that was deleted or renamed, in memory and on disk.
+pub(crate) fn purge(shared: &mut Shared, path: PathBuf) -> Task<AppMessage> {
+    shared.gallery.copies.remove(&path);
+    delete_saved(shared, vec![path])
+}
+
+fn delete_saved(shared: &Shared, paths: Vec<PathBuf>) -> Task<AppMessage> {
+    if shared.pipeline.disk().is_none() {
+        return Task::none();
+    }
+    let delete = move || {
+        let Some(disk) = DiskCopies::new(0) else {
+            return;
+        };
+        for path in paths {
+            let (container, name) = cache_key(&Source::Fs, &path);
+            disk.remove(&container, &name);
+        }
+    };
+    Task::future(async move {
+        let _ = tokio::task::spawn_blocking(delete).await;
+    })
+    .discard()
+}
+
+/// Delete the saved copies of files no longer in a folder. Blocking.
+pub(crate) fn reconcile<'a>(
+    container: &std::path::Path,
+    live: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+) {
+    if let Some(disk) = DiskCopies::new(0) {
+        disk.reconcile(container, live);
+    }
+}
+
+/// Delete every saved copy. Blocking.
+#[cfg(feature = "disk-thumbs")]
+pub(crate) fn clear_saved() {
+    if let Some(disk) = DiskCopies::new(0) {
+        disk.clear();
+    }
+}
+
+/// What the saved copies take on disk. Blocking.
+pub(crate) fn saved_bytes() -> u64 {
+    size_on_disk()
 }
 
 /// Free what belonged to galleries that are gone.

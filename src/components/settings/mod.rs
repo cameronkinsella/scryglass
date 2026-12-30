@@ -130,10 +130,15 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 return Task::none();
             };
             shared.disk_cache_size = None;
+            let note = widget::cache_cleared(widget::has_gallery(&shared.config));
             let pipeline = shared.pipeline.clone();
             Task::batch([
                 Task::future(async move {
-                    let _ = tokio::task::spawn_blocking(move || disk.clear()).await;
+                    let _ = tokio::task::spawn_blocking(move || {
+                        disk.clear();
+                        crate::components::gallery::clear_saved();
+                    })
+                    .await;
                 })
                 .then(move |_| {
                     Task::batch([
@@ -141,7 +146,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                         probe_disk_cache_size(&pipeline),
                     ])
                 }),
-                push_toast(win, shared, ToastKind::Info, fl!("thumb-store-cleared")),
+                push_toast(win, shared, ToastKind::Info, note),
             ])
         }
 

@@ -885,6 +885,16 @@ fn another_window_gets_its_turn_when_a_job_ends() {
     assert!(slots(&app) > 0);
 }
 
+#[tokio::test]
+async fn a_deleted_file_takes_its_copy_along() {
+    let mut app = showing(&["a.png", "b.png"], 0);
+    made(&mut app, "a.png", Ok(Some(picture(Quality::Sharp, 300))));
+    let deleted = ModalMessage::DeleteFinished("a.png".into(), Ok(()), None);
+    send(&mut app, deleted);
+    assert_eq!(app.shared.gallery.copies.bytes(), 0);
+    assert_eq!(*gallery(&mut app).files, [PathBuf::from("b.png")]);
+}
+
 #[test]
 fn the_footer_only_counts() {
     let mut app = showing(&["a.png", "b.png", "c.png"], 0);
