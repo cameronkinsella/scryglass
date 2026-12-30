@@ -54,7 +54,7 @@ gif = "0.14"
 rfd = "0.18.0"
 open = "5"
 arboard = "3"
-iced_fonts = { version = "0.3", features = ["bootstrap"] }
+iced_fonts = { version = "0.3", features = ["advanced_text", "bootstrap"] }
 serde = { version = "1.0.228", features = ["derive"] }
 toml = "1.1.2"
 dirs = "7.0.0"

@@ -82,6 +82,8 @@ pub(crate) fn ease_toward(current: f32, target: f32, step: f32) -> f32 {
 }
 
 mod widget;
+#[cfg(feature = "gallery")]
+pub(crate) use widget::clock_label;
 
 #[cfg(test)]
 mod tests {
