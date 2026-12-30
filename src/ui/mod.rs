@@ -2,6 +2,8 @@
 
 pub mod checkerboard;
 pub mod cut_name;
+#[cfg(feature = "gallery")]
+pub mod gallery_surface;
 pub mod geometry;
 pub mod icons;
 pub mod image_display;
