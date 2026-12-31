@@ -5,8 +5,8 @@ use iced::{Element, Task};
 use crate::app::target::{Origin, Target};
 use crate::app::update::{copy_image, fire_thumb, push_toast, write, write_text};
 use crate::app::{Message as AppMessage, OpenMessage, Shared, TOOLBAR_HEIGHT, Window};
-use crate::components::empty;
 use crate::components::toasts::ToastKind;
+use crate::components::{empty, toolbar};
 use crate::i18n::fl;
 use crate::media::pipeline::{Source, ThumbUrgency};
 
@@ -21,6 +21,8 @@ pub enum Message {
     /// The header's details for the file with this [`Target::key`].
     DetailsRead(PathBuf, Details),
     Dismiss,
+    /// The switch in the menu, which leaves it open.
+    ToggleToolbar,
     /// A menu item. It carries its file, so nothing that happens between
     /// drawing the menu and the click can redirect it.
     Run(Action, Target),
@@ -90,6 +92,7 @@ fn known(win: &Window, shared: &Shared, file: &MenuFile) -> Details {
 fn show(win: &mut Window, target: Target, details: Details) {
     win.context_menu_pos = Some(win.last_cursor_pos);
     win.context_menu_file = Some(MenuFile { target, details });
+    win.context_menu_switch_held = false;
 }
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
@@ -174,6 +177,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         Message::Dismiss => {
             win.context_menu_pos = None;
             Task::none()
+        }
+
+        Message::ToggleToolbar => {
+            win.context_menu_switch_held = true;
+            toolbar::update(win, shared, toolbar::Message::ToggleToolbar)
         }
 
         Message::CopyImage => run_shortcut(win, shared, Action::CopyImage),

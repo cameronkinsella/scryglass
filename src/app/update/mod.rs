@@ -533,7 +533,11 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         win.open_menu = None;
     }
 
+    // The toolbar switch acts when it is pressed, and the menu stays open for it.
+    let switch_released = matches!(message, Message::Viewer(ViewerMessage::DragEnd))
+        && std::mem::take(&mut win.context_menu_switch_held);
     if win.context_menu_pos.is_some()
+        && !switch_released
         && !is_context_menu_message(&message)
         && !is_background_message(&message)
     {

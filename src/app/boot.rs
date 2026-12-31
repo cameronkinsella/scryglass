@@ -186,6 +186,7 @@ pub(crate) fn new_window(id: window::Id, config: &AppConfig) -> Window {
         restored_pos: window_pos,
         context_menu_pos: None,
         context_menu_file: None,
+        context_menu_switch_held: false,
         modifiers: iced::keyboard::Modifiers::default(),
         zoom_slider_open: false,
         fullscreen: config.managed.window.fullscreen,

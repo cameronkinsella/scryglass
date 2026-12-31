@@ -599,6 +599,51 @@ mod tests {
         assert!(matches!(up, Some(Message::Viewer(ViewerMessage::DragEnd))));
     }
 
+    /// Click at this point of the window, sending on all that comes of it.
+    fn click_at(app: &mut crate::app::App, id: window::Id, at: iced::Point) {
+        for event in iced_test::simulator::click() {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.point_at(at);
+            let _ = ui.simulate([event.clone()]);
+            let of_widgets: Vec<_> = ui.into_messages().collect();
+            let after = handle(event).map(|message| Envelope::Win(id, message));
+            for message in of_widgets.into_iter().chain(after) {
+                let _ = crate::app::update(app, message);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_toolbar_switch_keeps_the_context_menu_open() {
+        use crate::app::test_support::{into_app, open_menu_on, viewing_app};
+        let mut app = viewing_app(&["/pics/a.png"], 0);
+        app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+        open_menu_on(&mut app, "/pics/a.png");
+        let (mut app, id) = into_app(app);
+        let first_item = |app: &crate::app::App| {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.find("Copy image").unwrap().bounds()
+        };
+
+        for _ in 0..2 {
+            let shown = app.shared.config.standard.chrome.toolbar;
+            let item = first_item(&app);
+            // The switch is in the row above, with a line in between.
+            click_at(&mut app, id, item.center() - iced::Vector::new(0.0, 29.0));
+            assert_ne!(app.shared.config.standard.chrome.toolbar, shown);
+            assert!(app.windows[&id].context_menu_pos.is_some());
+        }
+
+        let item = first_item(&app);
+        let line = iced::Point::new(item.center_x(), item.center_y() - 14.5);
+        click_at(&mut app, id, line);
+        assert!(app.windows[&id].context_menu_pos.is_none());
+    }
+
     #[test]
     fn bare_moves_are_floored_and_pans_pass_at_full_rate() {
         let gate = AtomicU64::new(0);

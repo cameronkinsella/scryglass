@@ -11,7 +11,7 @@ use iced::{Element, Length, Padding, Point, Size};
 use super::Action;
 use super::header::{self, Details};
 use crate::app::target::Target;
-use crate::app::{ContextMenuMessage, Message, ModalMessage, ToolbarMessage};
+use crate::app::{ContextMenuMessage, Message, ModalMessage};
 use crate::i18n::{fl, font};
 use crate::ui::{fit_labels, text, theme};
 
@@ -123,7 +123,7 @@ pub fn context_menu<'a>(
 
     let toolbar_toggle: Element<'a, Message> = toggler(show_toolbar)
         .label(fl!("context-toolbar"))
-        .on_toggle(|_| Message::Toolbar(ToolbarMessage::ToggleToolbar))
+        .on_toggle(|_| Message::ContextMenu(ContextMenuMessage::ToggleToolbar))
         .size(14)
         .text_size(13)
         .font(font())

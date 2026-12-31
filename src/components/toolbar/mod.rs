@@ -170,7 +170,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
         Message::ToggleToolbar => {
             shared.config.standard.chrome.toolbar = !shared.config.standard.chrome.toolbar;
-            win.context_menu_pos = None;
             recalc_viewport(win, shared);
             save_config(win, shared)
         }
@@ -196,7 +195,8 @@ pub(crate) use widget::OpenMenu;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{empty_app, viewing_app};
+    use crate::app::App;
+    use crate::app::test_support::{empty_app, into_app, open_menu_on, viewing_app};
 
     #[test]
     fn file_menu_toggles_open_and_closed() {
@@ -255,13 +255,26 @@ mod tests {
     }
 
     #[test]
-    fn toggle_toolbar_flips_and_dismisses_the_context_menu() {
-        let mut app = empty_app();
-        app.window.context_menu_pos = Some(iced::Point::ORIGIN);
+    fn toggling_the_toolbar_keeps_the_context_menu_in_place() {
+        let mut app = viewing_app(&["/pics/a.png"], 0);
+        app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+        open_menu_on(&mut app, "/pics/a.png");
         let before = app.shared.config.standard.chrome.toolbar;
-        let _ = update(&mut app.window, &mut app.shared, Message::ToggleToolbar);
-        assert_eq!(app.shared.config.standard.chrome.toolbar, !before);
-        assert!(app.window.context_menu_pos.is_none());
+        let size = app.window.window_size;
+        let (mut app, id) = into_app(app);
+
+        let copy_path = |app: &App| {
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.find("Copy file path").unwrap().bounds()
+        };
+        let place = copy_path(&app);
+        for shown in [!before, before] {
+            let win = app.windows.get_mut(&id).unwrap();
+            let _ = update(win, &mut app.shared, Message::ToggleToolbar);
+            assert_eq!(app.shared.config.standard.chrome.toolbar, shown);
+            assert_eq!(copy_path(&app), place);
+        }
     }
 
     #[test]
