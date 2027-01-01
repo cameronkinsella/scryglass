@@ -47,7 +47,8 @@ fn usable_width(viewport_w: f32) -> f32 {
 const DIMMED: f32 = 0.35;
 
 /// Room kept below the cells for the horizontal scrollbar, so it doesn't
-/// cover the cursor cell's bottom border.
+/// cover the cursor cell's bottom border. Also kept when everything fits, or the
+/// strip would change height from folder to folder.
 const SCROLLBAR_CLEARANCE: f32 = 6.0;
 
 /// Index range of filmstrip items worth materializing for the given
@@ -241,15 +242,8 @@ pub fn filmstrip<'a>(
         );
     }
 
-    // Reserve room below the cells for the scrollbar when it shows, so it
-    // doesn't clip the cursor cell's bottom border.
-    let bottom = if content_w > inner_w {
-        SCROLLBAR_CLEARANCE
-    } else {
-        0.0
-    };
     let strip = container(row(cells)).padding(Padding {
-        bottom,
+        bottom: SCROLLBAR_CLEARANCE,
         ..Padding::ZERO
     });
 
@@ -328,6 +322,19 @@ mod tests {
                 [FilmstripMessage::OpenInNewWindow(path)] if path == Path::new("3.png")
             ));
         }
+    }
+
+    #[test]
+    fn the_strip_has_one_height_with_and_without_a_scrollbar() {
+        let height = |count: usize| {
+            let files: Vec<PathBuf> = (0..count).map(|i| format!("{i}.png").into()).collect();
+            let thumbs = ImageCache::new(1);
+            let window = iced::window::Id::unique();
+            let strip = filmstrip(window, &files, 0, &Source::Fs, &thumbs, 0.0, 800.0, None);
+            let page = iced::widget::column![strip, iced::widget::text("below")];
+            simulator(page).find("below").unwrap().bounds().y
+        };
+        assert_eq!(height(2), height(50));
     }
 
     #[test]
