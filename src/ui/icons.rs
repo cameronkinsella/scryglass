@@ -40,9 +40,12 @@ icons!(
     trash,
     volume_mute,
     volume_up,
+    window_plus,
     x_lg,
     zoom_in,
 );
+#[cfg(feature = "favorites")]
+icons!(bookmark_fill, star, star_fill);
 
 #[cfg(test)]
 mod tests {
@@ -69,6 +72,7 @@ mod tests {
             super::trash(),
             super::volume_mute(),
             super::volume_up(),
+            super::window_plus(),
             super::x_lg(),
             super::zoom_in(),
         ] {

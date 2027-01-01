@@ -8,10 +8,15 @@ use crate::i18n::fl;
 use crate::ui::{fit_labels, text, theme};
 
 /// Every shortcut as its keys and what they do.
-fn shortcuts() -> Vec<(String, String)> {
+fn shortcuts(favorites: bool) -> Vec<(String, String)> {
     let ctrl = |key: &str| format!("{}+{key}", fl!("key-ctrl"));
+    // Named exactly, since a Ctrl-click is a right-click on macOS.
+    let command = |key: &str| match cfg!(target_os = "macos") {
+        true => format!("Cmd+{key}"),
+        false => ctrl(key),
+    };
     let shift = |key: &str| format!("{}+{key}", fl!("key-shift"));
-    vec![
+    let mut shortcuts = vec![
         (fl!("key-arrows"), fl!("help-navigate")),
         (fl!("key-home-end"), fl!("help-first-last")),
         (fl!("key-scroll"), fl!("help-zoom")),
@@ -25,13 +30,30 @@ fn shortcuts() -> Vec<(String, String)> {
         (ctrl("C"), fl!("help-copy-image")),
         (ctrl(&shift("C")), fl!("help-copy-path")),
         (ctrl("O"), fl!("help-open")),
+        (ctrl("N"), fl!("help-open-new-window")),
         (format!("R / {}", shift("R")), fl!("help-rotate")),
         (fl!("key-delete"), fl!("help-delete")),
         ("F2".into(), fl!("help-rename")),
         (fl!("key-right-click"), fl!("help-context-menu")),
+        (
+            format!(
+                "{} / {}",
+                command(&fl!("key-click")),
+                fl!("key-middle-click")
+            ),
+            fl!("help-new-window"),
+        ),
         ("?".into(), fl!("help-help")),
         (fl!("key-esc"), fl!("help-escape")),
-    ]
+    ];
+    if favorites {
+        shortcuts.extend([
+            ("S".into(), fl!("help-favorite")),
+            (shift("S"), fl!("help-favorites")),
+            (fl!("key-enter"), fl!("help-favorite-folder")),
+        ]);
+    }
+    shortcuts
 }
 
 #[cfg(feature = "video")]
@@ -46,14 +68,14 @@ fn video_shortcuts() -> Vec<(String, String)> {
 }
 
 /// Render the centered help card.
-pub fn help_overlay<'a>() -> Element<'a, Message> {
+pub fn help_overlay<'a>(favorites: bool) -> Element<'a, Message> {
     let mut rows = column![text(fl!("help-title")).size(16)]
         .spacing(8)
         .padding(18)
         .width(Length::Fixed(480.0));
     rows = rows.push(text(fl!("help-general")).size(14).style(theme::accent_text));
 
-    let general = shortcuts();
+    let general = shortcuts(favorites);
     #[cfg(feature = "video")]
     let video = video_shortcuts();
     let keys = general.iter().map(|(keys, _)| keys);
@@ -94,16 +116,27 @@ mod tests {
 
     #[test]
     fn renders_the_shortcut_list() {
-        let mut ui = simulator(help_overlay());
+        let mut ui = simulator(help_overlay(false));
         assert!(ui.find("Keyboard shortcuts").is_ok());
         assert!(ui.find("General").is_ok());
         assert!(ui.find("First / last image").is_ok());
+        assert!(ui.find("Open in new window").is_ok());
+    }
+
+    #[test]
+    fn favorites_shortcuts_are_listed_only_when_they_work() {
+        for favorites in [false, true] {
+            let mut ui = simulator(help_overlay(favorites));
+            for shortcut in ["S", "Shift+S", "Enter"] {
+                assert_eq!(ui.find(shortcut).is_ok(), favorites, "{shortcut}");
+            }
+        }
     }
 
     #[cfg(feature = "video")]
     #[test]
     fn shows_the_video_section() {
-        let mut ui = simulator(help_overlay());
+        let mut ui = simulator(help_overlay(false));
         assert!(ui.find("Video").is_ok());
         assert!(ui.find("Play / pause").is_ok());
     }

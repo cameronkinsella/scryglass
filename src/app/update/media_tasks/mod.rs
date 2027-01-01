@@ -4,6 +4,7 @@
 
 mod load;
 mod meta;
+mod pixels;
 mod thumbs;
 mod tiles;
 
@@ -11,7 +12,11 @@ pub(crate) use load::{
     fire_load, fire_prefetch, run_jobs, run_jobs_at, set_prefetch_scaler, try_start_shared_anim,
 };
 pub(crate) use meta::{fire_exif, probe_size};
-pub(crate) use thumbs::{fire_archive_video_thumb, fire_thumb, fire_thumbnailer};
+pub(crate) use pixels::load_pixels;
+pub(crate) use thumbs::{
+    fire_archive_video_thumb, fire_thumb, fire_thumbnailer, pin_thumbs, refresh_thumbs,
+    set_thumbnail_budget,
+};
 pub(crate) use tiles::{fire_tiles, settle_tiles};
 
 use iced::Size;

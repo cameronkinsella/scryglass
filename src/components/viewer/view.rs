@@ -151,6 +151,7 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, Messa
                         &zoom,
                         &viewer.nav.position_label(),
                         loading,
+                        crate::components::favorites::footer_star(win, shared),
                     );
                     col = col.push(footer);
                 }

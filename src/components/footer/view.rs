@@ -8,6 +8,29 @@ use iced::{Alignment, Element, Length};
 use crate::app::{Message, ViewerMessage};
 use crate::ui::{fit_labels, text, theme};
 
+// The right end of the bar. The items have fixed widths, so the bar doesn't
+// shift as their values change.
+const ZOOM_WIDTH: f32 = 74.0;
+const STAR_WIDTH: f32 = 33.0;
+const POSITION_WIDTH: f32 = 70.0;
+const SIDE_PADDING: f32 = 12.0;
+
+/// Places `panel` so that it starts where the zoom button does.
+pub fn above_zoom<'a>(
+    panel: impl Into<Element<'a, Message>>,
+    has_star: bool,
+) -> Element<'a, Message> {
+    let star = has_star.then(|| space::horizontal().width(STAR_WIDTH));
+    row![
+        space::horizontal(),
+        container(panel).width(ZOOM_WIDTH),
+        star,
+        space::horizontal().width(POSITION_WIDTH),
+    ]
+    .padding([0.0, SIDE_PADDING])
+    .into()
+}
+
 /// Render the footer bar. Items have minimum widths so positions stay
 /// stable as values change.
 pub fn footer<'a>(
@@ -16,6 +39,7 @@ pub fn footer<'a>(
     zoom: &str,
     position: &str,
     loading: Option<Duration>,
+    star: Option<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     use crate::ui::icons;
 
@@ -34,7 +58,6 @@ pub fn footer<'a>(
         .align_y(Alignment::Center)
         .width(Length::Fixed(file_size_width));
 
-    // Fixed-width container so the footer doesn't shift as the % changes.
     let zoom_item = container(
         button(
             row![icons::zoom_in().size(13), text(zoom.to_string()).size(13)]
@@ -45,14 +68,14 @@ pub fn footer<'a>(
         .padding([2, 6])
         .style(theme::menu_item),
     )
-    .width(Length::Fixed(74.0));
+    .width(ZOOM_WIDTH);
 
     let position_item = row![
         icons::images().size(13),
         text(format!(" {position}")).size(13),
     ]
     .align_y(Alignment::Center)
-    .width(Length::Fixed(70.0));
+    .width(POSITION_WIDTH);
 
     // Loading indicator lives down here so it never covers the image.
     let loading_item: Element<'a, Message> = match loading {
@@ -67,10 +90,11 @@ pub fn footer<'a>(
         loading_item,
         space::horizontal().width(Length::Fixed(14.0)),
         zoom_item,
+        star.map(|star| container(star).width(STAR_WIDTH)),
         position_item,
     ]
     .align_y(Alignment::Center)
-    .padding([4, 12]);
+    .padding([4.0, SIDE_PADDING]);
 
     container(bar)
         .width(Length::Fill)
@@ -86,7 +110,14 @@ mod tests {
 
     #[test]
     fn shows_the_zoom_readout() {
-        let mut ui = simulator(footer("256 × 512 pixels", "1.2 MB", "100%", "3 / 10", None));
+        let mut ui = simulator(footer(
+            "256 × 512 pixels",
+            "1.2 MB",
+            "100%",
+            "3 / 10",
+            None,
+            None,
+        ));
         assert!(ui.find("100%").is_ok());
     }
 
@@ -98,6 +129,7 @@ mod tests {
             "50%",
             "1 / 1",
             Some(Duration::from_millis(500)),
+            None,
         ));
         assert!(ui.find("50%").is_ok());
     }

@@ -3,7 +3,8 @@ use iced::Task;
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
-    context_menu, filmstrip, modal, nav_slider, settings, toasts, toolbar, video_controls, viewer,
+    context_menu, favorites, filmstrip, modal, nav_slider, settings, toasts, toolbar,
+    video_controls, viewer,
 };
 
 #[derive(Debug, Clone)]
@@ -14,6 +15,7 @@ pub enum Message {
     Toolbar(toolbar::Message),
     NavSlider(nav_slider::Message),
     Filmstrip(filmstrip::Message),
+    Favorites(favorites::Message),
     Modal(modal::Message),
     Settings(settings::Message),
     ContextMenu(context_menu::Message),
@@ -33,6 +35,11 @@ pub enum Envelope {
     Win(iced::window::Id, Message),
     /// A window the app requested has finished opening.
     Opened(iced::window::Id),
+    /// A window opened from another one, which keeps the focus.
+    OpenedBeside {
+        id: iced::window::Id,
+        from: iced::window::Id,
+    },
     /// A window closed. Its state is dropped, and the process exits once the
     /// last one is gone.
     Closed(iced::window::Id),
@@ -83,6 +90,7 @@ impl_message_from! {
     toolbar => Toolbar,
     nav_slider => NavSlider,
     filmstrip => Filmstrip,
+    favorites => Favorites,
     modal => Modal,
     settings => Settings,
     context_menu => ContextMenu,
@@ -95,6 +103,9 @@ impl_message_from! {
 /// the viewer, video, and toolbar hotkey actions (but not the passive video
 /// tick, nor the input's own RenameInput/Submit, which must still flow).
 pub fn is_modal_blocked(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg {
+        return !message.is_passive();
+    }
     matches!(
         msg,
         Message::Viewer(
@@ -118,6 +129,7 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
                 | video_controls::Message::SeekBy(_)
                 | video_controls::Message::StepFrame(_)
         ) | Message::Toolbar(toolbar::Message::ToggleToolbar)
+            | Message::ContextMenu(context_menu::Message::OpenNewWindow)
             | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
     )
 }
@@ -135,6 +147,9 @@ pub fn is_background_message(msg: &Message) -> bool {
 /// [`is_menu_message`] and [`is_context_menu_message`], which add only the
 /// arms where the two menus genuinely differ.
 fn is_passive_message(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg {
+        return message.is_passive();
+    }
     matches!(
         msg,
         Message::Open(
@@ -144,6 +159,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | open::Message::DirectoryChanged(_)
                 | open::Message::DirectoryRescanned(_, _)
                 | open::Message::ArchiveScanned(_, _)
+                | open::Message::ArchiveEntry(_, _)
                 | open::Message::FileDialogResult(_)
         ) | Message::Media(
             media::Message::Decoded { .. }
@@ -155,6 +171,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::DecodeFailed { .. }
                 | media::Message::AnimDecoded { .. }
                 | media::Message::ThumbLoaded { .. }
+                | media::Message::ThumbPrepared { .. }
                 | media::Message::FileSizeProbed(_, _)
                 | media::Message::Resorted(_)
                 | media::Message::SortCompleted { .. }
@@ -162,7 +179,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::PromoteCurrent(_)
                 | media::Message::SpinnerTick
         ) | Message::Toast(toasts::Message::Dismiss(_))
-            | Message::Filmstrip(filmstrip::Message::Scrolled(_))
+            | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(
                 video_controls::Message::Tick | video_controls::Message::Extracted { .. }
             )
@@ -202,12 +219,42 @@ pub fn is_menu_message(msg: &Message) -> bool {
 }
 
 pub fn is_context_menu_message(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg
+        && message.uses_menu_file()
+    {
+        return true;
+    }
     is_passive_message(msg)
         || matches!(
             msg,
             Message::ContextMenu(_)
                 | Message::Toolbar(toolbar::Message::ToggleToolbar)
-                | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+                | Message::Modal(
+                    modal::Message::RequestDelete
+                        | modal::Message::RequestRename
+                        | modal::Message::Submit
+                )
+        )
+}
+
+/// Whether the user did something with the image, more than move the pointer
+/// over it.
+pub fn is_image_action(msg: &Message) -> bool {
+    !is_passive_message(msg)
+        && matches!(
+            msg,
+            Message::Viewer(_)
+                | Message::Toolbar(_)
+                | Message::NavSlider(_)
+                | Message::Filmstrip(_)
+                | Message::Favorites(_)
+                | Message::Modal(_)
+                | Message::ContextMenu(_)
+                | Message::VideoControls(_)
+        )
+        && !matches!(
+            msg,
+            Message::Viewer(viewer::Message::EdgeEnter(_) | viewer::Message::EdgeExit)
         )
 }
 
@@ -224,6 +271,9 @@ mod tests {
         ));
         assert!(is_modal_blocked(&toolbar::Message::ToggleToolbar.into()));
         assert!(is_modal_blocked(&modal::Message::RequestRename.into()));
+        assert!(is_modal_blocked(
+            &context_menu::Message::OpenNewWindow.into()
+        ));
         // Typing into the field and the passive video tick still flow.
         assert!(!is_modal_blocked(
             &modal::Message::RenameInput("photo.png".to_string()).into()
@@ -284,6 +334,7 @@ mod tests {
             Message::from(toasts::Message::Dismiss(1)),
             Message::from(video_controls::Message::Tick),
             Message::from(viewer::Message::CursorLeft),
+            Message::from(filmstrip::Message::SettleCheck),
             Message::from(open::Message::FileDialogResult(None)),
         ] {
             assert!(is_passive_message(&msg));
@@ -317,10 +368,10 @@ mod tests {
     #[test]
     fn context_menu_keeps_its_own_flow_and_passive_updates() {
         assert!(is_context_menu_message(
-            &context_menu::Message::CopyFilename.into()
+            &context_menu::Message::CopyFilePath.into()
         ));
         assert!(is_context_menu_message(
-            &context_menu::Message::OpenImageLocation.into()
+            &context_menu::Message::CopyImage.into()
         ));
         assert!(is_context_menu_message(&media::Message::SpinnerTick.into()));
         // Window-system events are background, not context-menu messages, but

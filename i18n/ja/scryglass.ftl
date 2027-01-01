@@ -29,9 +29,12 @@ sort-explorer = エクスプローラーの並べ替え順
 layout-filmstrip = フィルムストリップ
 layout-slider = スライダー
 layout-footer = フッター
+layout-favorites-button = お気に入りボタン
 layout-info-panel = 情報パネル
 layout-checkerboard = 市松模様の背景
 layout-light-theme = ライトテーマ
+
+favorites-tip = お気に入り (Shift+S)
 
 ## Right-click menu
 
@@ -40,6 +43,8 @@ context-copy-image = 画像をコピー
 context-copy-file = ファイルをコピー
 context-copy-path = ファイルのパスをコピー
 context-copy-filename = ファイル名をコピー
+context-new-window = 新しいウィンドウで開く
+context-open-folder = フォルダーを開く
 context-open-location = 画像の場所を開く
 context-properties = 画像のプロパティ
 context-rename = 名前の変更
@@ -99,7 +104,10 @@ key-drag = ドラッグ
 key-fullscreen = F または F11
 key-delete = Delete
 key-right-click = 右クリック
+key-click = クリック
+key-middle-click = 中クリック
 key-esc = Esc
+key-enter = Enter
 key-space = スペース
 key-up-down = ↑ / ↓
 
@@ -115,10 +123,15 @@ help-toolbar = ツールバー
 help-copy-image = 画像をコピー
 help-copy-path = ファイルのパスをコピー
 help-open = ファイルを開く
+help-open-new-window = 新しいウィンドウで開く
 help-rotate = 表示を回転
 help-delete = ごみ箱に移動
 help-rename = 名前の変更
+help-favorite = お気に入りに追加 / 削除
+help-favorites = お気に入りを開く / 閉じる
+help-favorite-folder = お気に入りの画像のフォルダーを開く
 help-context-menu = 右クリックメニュー
+help-new-window = サムネイルを新しいウィンドウで開く
 help-help = このヘルプ
 help-escape = ヘルプを閉じる / 全画面表示を終了 / メニューを閉じる
 help-play-pause = 再生 / 一時停止
@@ -153,6 +166,9 @@ exif-focal-length = 焦点距離
 exif-taken = 撮影日時
 exif-location = 撮影場所
 
+favorite-add = お気に入りに追加 (S)
+favorite-remove = お気に入りから削除 (S)
+
 ## Notifications
 
 copied-image = 画像をコピーしました
@@ -165,6 +181,11 @@ thumb-store-cleared = 保存されたサムネイルを消去しました
 associations-added = 完了しました。scryglass を既定のアプリにするには、Windows の設定 > 既定のアプリで選択してください。
 associations-removed = scryglass は「プログラムから開く」メニューに表示されなくなりました。
 archive-read-only = アーカイブ内のファイルは変更できません
+favorite-archive = アーカイブ内の画像はお気に入りに追加できません
+favorite-added = お気に入りに追加しました
+favorite-removed = お気に入りから削除しました
+favorites-empty = お気に入りはまだありません。S キーで表示中の画像を追加できます。
+favorites-missing = お気に入りの画像が見つかりませんでした
 read-only-on = 読み取り専用モードが有効です
 too-large-to-rotate = この画像は大きすぎるため回転できません。
 animation-too-large = アニメーションが大きすぎるため表示できません（{ $width }x{ $height }）
@@ -183,6 +204,8 @@ failed-open = 開けませんでした: { $reason }
 failed-open-archive = アーカイブを開けませんでした: { $reason }
 failed-play = 動画を再生できませんでした: { $reason }
 failed-update = 更新できませんでした: { $reason }
+favorites-unreadable = お気に入りを読み込めませんでした: { $reason }
+favorites-unsaved = お気に入りを保存できませんでした: { $reason }
 
 error-no-pixels = ピクセルデータがありません
 error-pixel-size = ピクセルデータがサイズと一致しません
@@ -190,6 +213,7 @@ error-name-empty = 名前を入力してください
 error-name-invalid = 名前に使用できない文字が含まれています
 error-name-extension = 対応している画像の拡張子を付けてください
 error-name-taken = 同じ名前のファイルが既に存在します
+error-explorer-busy = 前の操作がまだエクスプローラーの応答を待っています
 error-no-such-path = { $path }: ファイルまたはフォルダーが見つかりません
 error-unsupported-type = 対応していないファイル形式です
 error-unsupported-extension = 対応していないファイル形式です（.{ $extension }）

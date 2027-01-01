@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use iced::Task;
@@ -35,14 +35,18 @@ pub(crate) fn start_video(
     viewer.video.controls_until = Some(Instant::now() + VIDEO_CONTROLS_TIMEOUT);
     match &viewer.source {
         Source::Fs => {
-            viewer.video.session = Some(crate::video::VideoSession::open(
+            let mut session = crate::video::VideoSession::open(
                 current,
                 std::time::Duration::ZERO,
                 volume,
                 muted,
                 loop_video,
                 hardware,
-            ));
+            );
+            if std::mem::take(&mut viewer.video.starts_paused) {
+                session.pause();
+            }
+            viewer.video.session = Some(session);
             Task::none()
         }
         Source::Archive(index) => {
@@ -61,24 +65,27 @@ pub(crate) fn fire_video_extract(index: Arc<ArchiveIndex>, entry: PathBuf) -> Ta
     Task::perform(
         async move {
             let e = entry.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let bytes = index.read(&e).map_err(|err| err.to_string())?;
-                let dir = crate::video::extraction_dir();
-                std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-                let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let name = e.file_name().unwrap_or_default().to_string_lossy();
-                let file = dir.join(format!("{}-{unique}-{name}", std::process::id()));
-                std::fs::write(&file, bytes).map_err(|err| err.to_string())?;
-                Ok(file)
-            })
-            .await
-            .map_err(|err| err.to_string())
-            .and_then(|r| r);
+            let result = tokio::task::spawn_blocking(move || extract_entry(&index, &e))
+                .await
+                .map_err(|err| err.to_string())
+                .and_then(|r| r);
             (entry, result)
         },
         |(entry, result)| Message::VideoControls(VideoMessage::Extracted { entry, result }),
     )
+}
+
+/// Write an archive entry to a uniquely-named temp file. Blocking.
+pub(crate) fn extract_entry(index: &ArchiveIndex, entry: &Path) -> Result<PathBuf, String> {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let bytes = index.read(entry).map_err(|err| err.to_string())?;
+    let dir = crate::video::extraction_dir();
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    let unique = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = entry.file_name().unwrap_or_default().to_string_lossy();
+    let file = dir.join(format!("{}-{unique}-{name}", std::process::id()));
+    std::fs::write(&file, bytes).map_err(|err| err.to_string())?;
+    Ok(file)
 }
 
 /// Whether the app-level shared pacing tick drives this window: a playing,
@@ -243,8 +250,9 @@ pub(crate) fn extracted(
             // Extraction can outlast a minimize. The minimize pause ran while
             // no session existed, so apply it to the fresh session here, the
             // way the `Minimized` handler would have.
-            let pause_now = minimized && pause_minimized;
-            if pause_now {
+            let starts_paused = std::mem::take(&mut viewer.video.starts_paused);
+            let pause_now = minimized && pause_minimized && !starts_paused;
+            if pause_now || starts_paused {
                 session.pause();
             }
             viewer.video.session = Some(session);
@@ -596,6 +604,23 @@ mod tests {
         assert!(v.pending_since.is_none());
         assert!(matches!(v.displayed, DisplayedImage::Error(_)));
         assert!(v.failed_loads.contains_key(missing.as_path()));
+    }
+
+    #[cfg(feature = "video")]
+    #[test]
+    fn an_extracted_video_that_starts_paused_stays_paused_after_a_minimize() {
+        for (starts_paused, minimized) in [(true, false), (true, true), (false, false)] {
+            let mut app = viewing_app(&["clip.mp4"], 0);
+            app.window.minimized = minimized;
+            app.shared.config.advanced.resource.minimized.video.pause = true;
+            app.viewer_mut().unwrap().video.starts_paused = starts_paused;
+            let missing = tempfile::tempdir().unwrap().path().join("clip.mp4");
+            let (win, shared) = (&mut app.window, &mut app.shared);
+            let _ = extracted(win, shared, "clip.mp4".into(), Ok(missing));
+            let session = app.viewer().unwrap().video.session.as_ref().unwrap();
+            assert_eq!(session.playing, !starts_paused);
+            assert!(!app.window.video_resumes_on_restore);
+        }
     }
 
     #[test]

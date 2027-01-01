@@ -15,6 +15,7 @@ pub enum Message {
     ToggleFilmstrip,
     ToggleSlider,
     ToggleFooter,
+    ToggleFavoritesButton,
     ToggleToolbar,
     ToggleTheme,
     ToggleNearestNeighbor,
@@ -26,12 +27,13 @@ use iced::{Element, Length, Task};
 
 use crate::app::update::{fire_resort, save_config};
 use crate::app::{Message as AppMessage, Shared, Window, recalc_viewport};
-use crate::components::empty;
+use crate::components::{empty, favorites};
 use crate::config::ThemeChoice;
 use widget::LayoutVisibility;
 
-pub(crate) fn view<'a>(win: &'a Window, _shared: &'a Shared) -> Element<'a, AppMessage> {
-    widget::menu_bar(win.open_menu)
+pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
+    let favorites_button = favorites::toolbar_button(win, shared);
+    widget::menu_bar(win.open_menu, favorites_button)
 }
 
 pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMessage> {
@@ -41,6 +43,8 @@ pub(crate) fn dropdown<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, A
         show_footer: shared.config.standard.chrome.footer,
         show_info: shared.config.standard.chrome.info,
         show_checkerboard: shared.config.standard.display.checkerboard,
+        show_favorites_button: favorites::is_enabled(shared)
+            .then_some(shared.config.standard.chrome.favorites_button),
     };
 
     if let Some(dropdown) = widget::dropdown(
@@ -168,9 +172,13 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             recalc_viewport(win, shared);
             save_config(win, shared)
         }
+        Message::ToggleFavoritesButton => {
+            let shown = &mut shared.config.standard.chrome.favorites_button;
+            *shown = !*shown;
+            save_config(win, shared)
+        }
         Message::ToggleToolbar => {
             shared.config.standard.chrome.toolbar = !shared.config.standard.chrome.toolbar;
-            win.context_menu_pos = None;
             recalc_viewport(win, shared);
             save_config(win, shared)
         }
@@ -196,7 +204,8 @@ pub(crate) use widget::OpenMenu;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::{empty_app, viewing_app};
+    use crate::app::App;
+    use crate::app::test_support::{empty_app, into_app, open_menu_on, viewing_app};
 
     #[test]
     fn file_menu_toggles_open_and_closed() {
@@ -249,19 +258,38 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleFilmstrip);
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleSlider);
         let _ = update(&mut app.window, &mut app.shared, Message::ToggleFooter);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::ToggleFavoritesButton,
+        );
+        assert!(app.shared.config.standard.chrome.favorites_button);
         assert_eq!(app.shared.config.standard.chrome.filmstrip, !filmstrip);
         assert_eq!(app.shared.config.standard.chrome.slider, !slider);
         assert_eq!(app.shared.config.standard.chrome.footer, !footer);
     }
 
     #[test]
-    fn toggle_toolbar_flips_and_dismisses_the_context_menu() {
-        let mut app = empty_app();
-        app.window.context_menu_pos = Some(iced::Point::ORIGIN);
+    fn toggling_the_toolbar_keeps_the_context_menu_in_place() {
+        let mut app = viewing_app(&["/pics/a.png"], 0);
+        app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+        open_menu_on(&mut app, "/pics/a.png");
         let before = app.shared.config.standard.chrome.toolbar;
-        let _ = update(&mut app.window, &mut app.shared, Message::ToggleToolbar);
-        assert_eq!(app.shared.config.standard.chrome.toolbar, !before);
-        assert!(app.window.context_menu_pos.is_none());
+        let size = app.window.window_size;
+        let (mut app, id) = into_app(app);
+
+        let copy_path = |app: &App| {
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.find("Copy file path").unwrap().bounds()
+        };
+        let place = copy_path(&app);
+        for shown in [!before, before] {
+            let win = app.windows.get_mut(&id).unwrap();
+            let _ = update(win, &mut app.shared, Message::ToggleToolbar);
+            assert_eq!(app.shared.config.standard.chrome.toolbar, shown);
+            assert_eq!(copy_path(&app), place);
+        }
     }
 
     #[test]

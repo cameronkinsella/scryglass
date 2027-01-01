@@ -83,6 +83,23 @@ pub fn text_width(content: &str, size: f32) -> f32 {
     paragraph.min_width().ceil() + 1.0
 }
 
+/// `content` with its middle cut to "…" where it is wider than `width`. A file
+/// name keeps its extension that way.
+pub fn shorten_middle(content: &str, size: f32, width: f32) -> String {
+    if text_width(content, size) <= width {
+        return content.to_string();
+    }
+    let chars: Vec<char> = content.chars().collect();
+    let shortened = |kept: usize| -> String {
+        let (start, end) = (kept.div_ceil(2), chars.len() - kept / 2);
+        let start = chars[..start].iter();
+        start.chain(&['…']).chain(&chars[end..]).collect()
+    };
+    let lengths: Vec<usize> = (1..chars.len()).collect();
+    let fitting = lengths.partition_point(|&kept| text_width(&shortened(kept), size) <= width);
+    shortened(fitting)
+}
+
 /// The width that shows every label on one line, and never less than `min`.
 /// `extra` is what surrounds a label in its row: padding, icons, switches.
 pub fn fit_labels<S: AsRef<str>>(
@@ -134,6 +151,18 @@ pub fn file_size_label(size: Option<u64>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_text_loses_its_middle() {
+        assert_eq!(shorten_middle("a.png", 13.0, 200.0), "a.png");
+        let long = format!("start{}end.png", "x".repeat(200));
+        let short = shorten_middle(&long, 13.0, 200.0);
+        assert!(text_width(&short, 13.0) <= 200.0);
+        assert!(short.starts_with("start") && short.ends_with("end.png"));
+        // As much as fits is kept.
+        assert!(text_width(&short, 13.0) > 180.0);
+        assert_eq!(shorten_middle(&long, 13.0, 0.0), "…");
+    }
 
     #[test]
     fn labels_widen_a_menu_only_past_its_minimum() {

@@ -29,9 +29,12 @@ sort-explorer = Порядок сортировки из Проводника
 layout-filmstrip = Лента миниатюр
 layout-slider = Ползунок
 layout-footer = Строка состояния
+layout-favorites-button = Кнопка избранного
 layout-info-panel = Панель сведений
 layout-checkerboard = Шахматный фон
 layout-light-theme = Светлая тема
+
+favorites-tip = Избранное (Shift+S)
 
 ## Right-click menu
 
@@ -40,6 +43,8 @@ context-copy-image = Копировать изображение
 context-copy-file = Копировать файл
 context-copy-path = Копировать путь к файлу
 context-copy-filename = Копировать имя файла
+context-new-window = Открыть в новом окне
+context-open-folder = Открыть папку
 context-open-location = Открыть расположение изображения
 context-properties = Свойства изображения
 context-rename = Переименовать
@@ -99,7 +104,10 @@ key-drag = Перетаскивание
 key-fullscreen = F или F11
 key-delete = Delete
 key-right-click = Правый щелчок
+key-click = Щелчок
+key-middle-click = Средний щелчок
 key-esc = Esc
+key-enter = Enter
 key-space = Пробел
 key-up-down = ↑ / ↓
 
@@ -115,10 +123,15 @@ help-toolbar = Панель инструментов
 help-copy-image = Копировать изображение
 help-copy-path = Копировать путь к файлу
 help-open = Открыть файл
+help-open-new-window = Открыть в новом окне
 help-rotate = Повернуть изображение на экране
 help-delete = Переместить в Корзину
 help-rename = Переименовать
+help-favorite = Добавить в избранное / убрать
+help-favorites = Открыть / закрыть избранное
+help-favorite-folder = Открыть папку избранного изображения
 help-context-menu = Контекстное меню
+help-new-window = Открыть миниатюру в новом окне
 help-help = Эта справка
 help-escape = Закрыть справку / выйти из полного экрана / закрыть меню
 help-play-pause = Воспроизведение / пауза
@@ -153,6 +166,9 @@ exif-focal-length = Фокусное расстояние
 exif-taken = Дата съёмки
 exif-location = Место съёмки
 
+favorite-add = Добавить в избранное (S)
+favorite-remove = Убрать из избранного (S)
+
 ## Notifications
 
 copied-image = Изображение скопировано
@@ -165,6 +181,11 @@ thumb-store-cleared = Сохранённые миниатюры удалены
 associations-added = Готово. Чтобы использовать scryglass по умолчанию, выберите его в разделе Параметры Windows > Приложения по умолчанию.
 associations-removed = scryglass больше не отображается в меню «Открыть с помощью».
 archive-read-only = Файлы внутри архивов нельзя изменять
+favorite-archive = Изображения из архивов нельзя добавить в избранное
+favorite-added = Добавлено в избранное
+favorite-removed = Убрано из избранного
+favorites-empty = В избранном пока ничего нет. Нажмите S, чтобы добавить изображение.
+favorites-missing = Не удалось найти ни одного избранного изображения
 read-only-on = Включён режим только для чтения
 too-large-to-rotate = Это изображение слишком велико для поворота.
 animation-too-large = Анимация слишком велика для показа ({ $width }x{ $height })
@@ -183,6 +204,8 @@ failed-open = Не удалось открыть: { $reason }
 failed-open-archive = Не удалось открыть архив: { $reason }
 failed-play = Не удалось воспроизвести видео: { $reason }
 failed-update = Не удалось обновить: { $reason }
+favorites-unreadable = Не удалось прочитать избранное: { $reason }
+favorites-unsaved = Не удалось сохранить избранное: { $reason }
 
 error-no-pixels = нет данных пикселей
 error-pixel-size = данные пикселей не соответствуют размеру
@@ -190,6 +213,7 @@ error-name-empty = Имя не может быть пустым
 error-name-invalid = Имя содержит недопустимые символы
 error-name-extension = У имени должно остаться поддерживаемое расширение изображения
 error-name-taken = Файл с таким именем уже существует
+error-explorer-busy = предыдущий запрос всё ещё ожидает ответа Проводника
 error-no-such-path = { $path }: нет такого файла или папки
 error-unsupported-type = неподдерживаемый тип файла
 error-unsupported-extension = неподдерживаемый тип файла (.{ $extension })

@@ -96,12 +96,7 @@ impl ArchiveIndex {
 
         let entries = listing
             .into_iter()
-            .filter(|e| {
-                Path::new(&e.name)
-                    .extension()
-                    .and_then(|x| x.to_str())
-                    .is_some_and(AppConfig::is_supported_extension)
-            })
+            .filter(|e| AppConfig::is_supported(Path::new(&e.name)))
             .map(|e| (PathBuf::from(&e.name), e))
             .collect();
 

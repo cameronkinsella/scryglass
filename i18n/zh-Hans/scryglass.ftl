@@ -29,9 +29,12 @@ sort-explorer = 使用文件资源管理器的排序
 layout-filmstrip = 缩略图栏
 layout-slider = 滑块
 layout-footer = 状态栏
+layout-favorites-button = 收藏按钮
 layout-info-panel = 信息面板
 layout-checkerboard = 棋盘格背景
 layout-light-theme = 浅色主题
+
+favorites-tip = 收藏 (Shift+S)
 
 ## Right-click menu
 
@@ -40,6 +43,8 @@ context-copy-image = 复制图像
 context-copy-file = 复制文件
 context-copy-path = 复制文件路径
 context-copy-filename = 复制文件名
+context-new-window = 在新窗口中打开
+context-open-folder = 打开文件夹
 context-open-location = 打开图像所在位置
 context-properties = 图像属性
 context-rename = 重命名
@@ -99,7 +104,10 @@ key-drag = 拖动
 key-fullscreen = F 或 F11
 key-delete = Delete
 key-right-click = 右键单击
+key-click = 单击
+key-middle-click = 中键单击
 key-esc = Esc
+key-enter = Enter
 key-space = 空格
 key-up-down = ↑ / ↓
 
@@ -115,10 +123,15 @@ help-toolbar = 工具栏
 help-copy-image = 复制图像
 help-copy-path = 复制文件路径
 help-open = 打开文件
+help-open-new-window = 在新窗口中打开
 help-rotate = 旋转视图
 help-delete = 移到回收站
 help-rename = 重命名
+help-favorite = 添加到收藏 / 取消收藏
+help-favorites = 打开 / 退出收藏
+help-favorite-folder = 打开收藏图像所在的文件夹
 help-context-menu = 右键菜单
+help-new-window = 在新窗口中打开缩略图
 help-help = 显示此帮助
 help-escape = 关闭帮助 / 退出全屏 / 关闭菜单
 help-play-pause = 播放 / 暂停
@@ -153,6 +166,9 @@ exif-focal-length = 焦距
 exif-taken = 拍摄时间
 exif-location = 拍摄地点
 
+favorite-add = 添加到收藏 (S)
+favorite-remove = 取消收藏 (S)
+
 ## Notifications
 
 copied-image = 已复制图像
@@ -165,6 +181,11 @@ thumb-store-cleared = 已清除缩略图缓存
 associations-added = 完成。要将 scryglass 设为默认应用，请在 Windows 设置 > 默认应用中选择它。
 associations-removed = scryglass 不再出现在“打开方式”菜单中。
 archive-read-only = 无法修改压缩文件中的内容
+favorite-archive = 无法收藏压缩文件中的图像
+favorite-added = 已添加到收藏
+favorite-removed = 已取消收藏
+favorites-empty = 还没有收藏。按 S 可收藏当前图像。
+favorites-missing = 找不到任何收藏的图像
 read-only-on = 只读模式已开启
 too-large-to-rotate = 此图像太大，无法旋转。
 animation-too-large = 动画太大，无法显示（{ $width }x{ $height }）
@@ -183,6 +204,8 @@ failed-open = 无法打开：{ $reason }
 failed-open-archive = 无法打开压缩文件：{ $reason }
 failed-play = 无法播放视频：{ $reason }
 failed-update = 无法更新：{ $reason }
+favorites-unreadable = 无法读取收藏：{ $reason }
+favorites-unsaved = 无法保存收藏：{ $reason }
 
 error-no-pixels = 没有可用的像素数据
 error-pixel-size = 像素数据与其尺寸不符
@@ -190,6 +213,7 @@ error-name-empty = 名称不能为空
 error-name-invalid = 名称包含无效字符
 error-name-extension = 名称必须保留受支持的图像扩展名
 error-name-taken = 已存在同名文件
+error-explorer-busy = 之前的请求仍在等待文件资源管理器响应
 error-no-such-path = { $path }：没有这个文件或文件夹
 error-unsupported-type = 不支持的文件类型
 error-unsupported-extension = 不支持的文件类型（.{ $extension }）

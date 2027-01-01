@@ -175,6 +175,14 @@ pub fn accent_text(theme: &Theme) -> text::Style {
     }
 }
 
+/// The gold of a favorite's star.
+#[cfg(feature = "favorites")]
+pub fn star(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.palette().warning),
+    }
+}
+
 /// Green text for a positive status (e.g. "up to date").
 #[cfg(feature = "update-check")]
 pub fn success_text(theme: &Theme) -> text::Style {
@@ -381,6 +389,27 @@ pub fn thumb_current(theme: &Theme, status: button::Status) -> button::Style {
             radius: 4.0.into(),
         },
         ..button::Style::default()
+    }
+}
+
+/// [`thumb_current`] while another thumbnail is marked.
+pub fn thumb_current_dimmed(theme: &Theme, _status: button::Status) -> button::Style {
+    let mut style = thumb_current(theme, button::Status::Active);
+    style.background = None;
+    style.border.color = with_alpha(style.border.color, 0.35);
+    style
+}
+
+/// [`thumb`] without its hover border, while a thumbnail is marked.
+pub fn thumb_still(theme: &Theme, _status: button::Status) -> button::Style {
+    thumb(theme, button::Status::Active)
+}
+
+/// Laid over the marked thumbnail to brighten it.
+pub fn thumb_light(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(with_alpha(Color::WHITE, 0.25))),
+        ..container::Style::default()
     }
 }
 

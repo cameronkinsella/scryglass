@@ -9,6 +9,7 @@ file only says what lives where.
       ipc.rs            single-instance socket, forwards opens to the primary
       nav.rs            directory listing, sort, wrap-around cursor
       nav/metadata.rs   watcher-invalidated date/size cache for filesystem sorts
+      paths.rs          comparing paths by their text, without the disk
       anim.rs           per-window animation playback over shared frames
       config/           persisted settings: ui, resource decay tree, startup
       platform/         OS glue: shell integration, present-mode probe
@@ -16,6 +17,8 @@ file only says what lives where.
         update/         message handlers: navigation, media, windows, decay
           media_tasks/  async task spawners: loads, tiles, thumbs, metadata
       components/       widgets, one directory each: mod.rs state + view/widget
+        favorites/      the favorites list: its shared file, browsing it, its
+                        buttons. favorites_stub.rs replaces it when it is off
       media/            decode, caches, and the shared texture store
         decoders/       one file per format family behind the ImageFormat trait
         store/          typestate texture lifecycle, shared across windows
