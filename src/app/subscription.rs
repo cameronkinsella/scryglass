@@ -1,6 +1,6 @@
 //! Subscriptions: translate runtime events (keyboard, mouse, file drops,
-//! window) into messages, and drive the timers for spinners, animation,
-//! and video frame pacing.
+//! window) into messages, and drive the timers for animation and video frame
+//! pacing.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use super::shortcuts;
 use super::{
-    App, Envelope, MediaMessage, Message, OpenMessage, VideoMessage, ViewerMessage, Window,
-    WindowMessage,
+    App, Envelope, Message, OpenMessage, VideoMessage, ViewerMessage, Window, WindowMessage,
 };
 
 /// Daemon subscription: per-window input events and timers, plus window
@@ -130,22 +129,7 @@ fn window_subscriptions(
         );
     }
 
-    // The opening spinner runs before any viewer exists.
-    if win.opening_since.is_some() {
-        subs.push(
-            iced::time::every(Duration::from_millis(33))
-                .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-        );
-    }
-
     if let Some(viewer) = win.viewer() {
-        if viewer.pending_since.is_some() && win.opening_since.is_none() {
-            subs.push(
-                iced::time::every(Duration::from_millis(33))
-                    .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-            );
-        }
-
         if viewer.pending_since.is_none()
             && !win.minimized
             && viewer.anim_player.is_animating()
@@ -325,7 +309,13 @@ fn is_backward_key(key: &Key) -> bool {
 /// Whether a focused widget captured this keyboard event, so the global
 /// shortcut table should leave it alone (the rename input owns its keys).
 fn shortcut_suppressed(event: &Event, status: event::Status) -> bool {
-    status == event::Status::Captured && matches!(event, Event::Keyboard(_))
+    status == event::Status::Captured
+        && matches!(
+            event,
+            Event::Keyboard(
+                keyboard::Event::KeyPressed { .. } | keyboard::Event::KeyReleased { .. }
+            )
+        )
 }
 
 /// Floor between bare cursor-move messages: every message redraws every
@@ -356,6 +346,10 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
         return None;
     }
     match &event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Window(WindowMessage::ModifiersChanged(*modifiers)))
+        }
+
         // --- Keyboard: initial press ---
         Event::Keyboard(keyboard::Event::KeyPressed {
             key, repeat: false, ..
@@ -589,6 +583,51 @@ mod tests {
         assert!(matches!(up, Some(Message::Viewer(ViewerMessage::DragEnd))));
     }
 
+    /// Click at this point of the window, sending on all that comes of it.
+    fn click_at(app: &mut crate::app::App, id: window::Id, at: iced::Point) {
+        for event in iced_test::simulator::click() {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.point_at(at);
+            let _ = ui.simulate([event.clone()]);
+            let of_widgets: Vec<_> = ui.into_messages().collect();
+            let after = handle(event).map(|message| Envelope::Win(id, message));
+            for message in of_widgets.into_iter().chain(after) {
+                let _ = crate::app::update(app, message);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_toolbar_switch_keeps_the_context_menu_open() {
+        use crate::app::test_support::{into_app, open_menu_on, viewing_app};
+        let mut app = viewing_app(&["/pics/a.png"], 0);
+        app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+        open_menu_on(&mut app, "/pics/a.png");
+        let (mut app, id) = into_app(app);
+        let first_item = |app: &crate::app::App| {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.find("Copy image").unwrap().bounds()
+        };
+
+        for _ in 0..2 {
+            let shown = app.shared.config.standard.chrome.toolbar;
+            let item = first_item(&app);
+            // The switch is in the row above, with a line in between.
+            click_at(&mut app, id, item.center() - iced::Vector::new(0.0, 29.0));
+            assert_ne!(app.shared.config.standard.chrome.toolbar, shown);
+            assert!(app.windows[&id].context_menu_pos.is_some());
+        }
+
+        let item = first_item(&app);
+        let line = iced::Point::new(item.center_x(), item.center_y() - 14.5);
+        click_at(&mut app, id, line);
+        assert!(app.windows[&id].context_menu_pos.is_none());
+    }
+
     #[test]
     fn bare_moves_are_floored_and_pans_pass_at_full_rate() {
         let gate = AtomicU64::new(0);
@@ -654,11 +693,19 @@ mod tests {
 
     #[test]
     fn captured_keyboard_events_are_suppressed() {
-        let key = Event::Keyboard(keyboard::Event::ModifiersChanged(
-            keyboard::Modifiers::default(),
-        ));
+        let key = Event::Keyboard(keyboard::Event::KeyReleased {
+            key: Key::Named(Named::Control),
+            modified_key: Key::Named(Named::Control),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::ControlLeft),
+            location: keyboard::Location::Left,
+            modifiers: keyboard::Modifiers::default(),
+        });
         assert!(shortcut_suppressed(&key, event::Status::Captured));
         assert!(!shortcut_suppressed(&key, event::Status::Ignored));
+        // A text field in use must not hide which modifiers are down.
+        let modifiers = keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL);
+        let modifiers = Event::Keyboard(modifiers);
+        assert!(!shortcut_suppressed(&modifiers, event::Status::Captured));
         // Mouse events pass through even when captured.
         let mouse = Event::Mouse(mouse::Event::CursorLeft);
         assert!(!shortcut_suppressed(&mouse, event::Status::Captured));

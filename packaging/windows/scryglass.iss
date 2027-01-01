@@ -82,7 +82,7 @@ begin
   RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\scryglass');
 end;
 
-// The app writes settings to %AppData%\scryglass and a thumbnail cache to
+// The app writes settings and favorites to %AppData%\scryglass and a thumbnail cache to
 // %LocalAppData%\scryglass. Offer to remove them, since Inno only tracks the
 // installed program files.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -91,7 +91,7 @@ begin
     RemoveFileAssociations;
   if CurUninstallStep = usPostUninstall then
   begin
-    if MsgBox('Also remove your scryglass settings and cached thumbnails?' + #13#10 +
+    if MsgBox('Also remove your scryglass settings, favorites and cached thumbnails?' + #13#10 +
         'Choose No to keep them for a future reinstall.',
         mbConfirmation, MB_YESNO) = IDYES then
     begin

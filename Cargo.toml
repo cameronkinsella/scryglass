@@ -113,10 +113,12 @@ rust-embed = "8.14.0"
 # Matches the system language to the ones available.
 unic-langid = { version = "0.9.6", features = ["likelysubtags"] }
 sys-locale = "0.3.2"
+# Cuts names between what looks like whole letters.
+unicode-segmentation = "1.14.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.101.0", features = ["Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_System_Com_StructuredStorage", "Win32_System_SystemServices", "Win32_UI_Shell", "Win32_UI_Shell_Common"] }
-windows-sys = { version = "0.101.0", features = ["Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
+windows-sys = { version = "0.101.0", features = ["Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_NetworkManagement_NetManagement", "Win32_NetworkManagement_WNet", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_LibraryLoader", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_ProcessStatus", "Win32_System_Threading"] }
 winreg = "0.56"
 
 [target.'cfg(not(windows))'.dependencies]
@@ -141,7 +143,7 @@ zune-core = "0.5.1"
 zune-jpegxl = "0.5.2"
 
 [features]
-default = ["rar", "disk-thumbs", "jxl", "svg", "raw", "update-check"]
+default = ["rar", "disk-thumbs", "favorites", "folder-panel", "jxl", "svg", "raw", "update-check"]
 rar = ["dep:unrar"]
 # Manual "check for updates" button in settings
 # (queries the GitHub releases API).
@@ -150,6 +152,12 @@ update-check = ["dep:ureq", "dep:serde_json", "dep:semver"]
 # Persistent thumbnail cache on disk.
 # Also gated at runtime by the `disk_thumbs` config setting.
 disk-thumbs = []
+# A list of favorite images.
+# Also gated at runtime by `enabled` in `[advanced.favorites]`.
+favorites = []
+# Panel for switching to another folder or archive.
+# Also gated at runtime by the `folder_panel` config setting.
+folder-panel = []
 # Pure-Rust format decoders, on by default.
 jxl = ["dep:jxl-oxide"]
 svg = ["dep:resvg"]

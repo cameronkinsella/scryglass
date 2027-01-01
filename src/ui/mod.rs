@@ -1,6 +1,7 @@
 //! Shared visual primitives and formatting helpers.
 
 pub mod checkerboard;
+pub mod cut_name;
 pub mod geometry;
 pub mod icons;
 pub mod image_display;
@@ -62,6 +63,67 @@ pub fn overlay_card<'a, M: Clone + 'a>(
 /// A text label in the current language's font.
 pub fn text<'a>(content: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
     iced::widget::text(content).font(font())
+}
+
+/// What a [`text_button`] is for, which decides its size and colors.
+#[derive(Debug, Clone, Copy)]
+pub enum ButtonKind {
+    /// Does something right away, like a button in the settings.
+    Action,
+    /// One of the pair around a number.
+    Step,
+    /// The three in dialogs.
+    Confirm,
+    Delete,
+    Cancel,
+}
+
+/// At each side of the label on a [`ButtonKind::Action`] button.
+pub const ACTION_PADDING: f32 = 12.0;
+
+/// The button for a plain text label.
+pub fn text_button<'a, M: 'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    kind: ButtonKind,
+) -> iced::widget::Button<'a, M> {
+    use iced::widget::button;
+
+    let style = match kind {
+        ButtonKind::Action | ButtonKind::Step => theme::tinted_button,
+        ButtonKind::Confirm => button::primary,
+        ButtonKind::Delete => button::danger,
+        ButtonKind::Cancel => button::secondary,
+    };
+    let padding = match kind {
+        ButtonKind::Action => [3.0, ACTION_PADDING],
+        ButtonKind::Step => [1.0, 8.0],
+        ButtonKind::Confirm | ButtonKind::Delete | ButtonKind::Cancel => [5.0, 14.0],
+    };
+    button(text(label).size(13)).padding(padding).style(style)
+}
+
+/// `content` with a tooltip that shows once the pointer rests on it.
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+pub fn with_tip<'a, M: 'a>(
+    content: impl Into<Element<'a, M>>,
+    tip: String,
+    position: iced::widget::tooltip::Position,
+) -> Element<'a, M> {
+    use iced::widget::{container, text::Wrapping, tooltip};
+    use std::time::Duration;
+
+    /// Tests show it at once instead of waiting.
+    const DELAY: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
+    const MAX_WIDTH: f32 = 400.0;
+
+    // Names can be long and without a space to wrap at.
+    let tip = text(tip).size(13).wrapping(Wrapping::WordOrGlyph);
+    tooltip(content, container(tip).max_width(MAX_WIDTH), position)
+        .delay(DELAY)
+        .gap(4)
+        .padding(6)
+        .style(theme::panel)
+        .into()
 }
 
 /// The width `content` takes on one line at `size`.
@@ -133,7 +195,60 @@ pub fn file_size_label(size: Option<u64>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use iced::widget::button;
+
     use super::*;
+    use crate::app::test_support::draw_at;
+
+    fn pixels(button: iced::widget::Button<'_, ()>) -> Vec<u8> {
+        draw_at(button.on_press(()).into(), iced::time::Instant::now()).1
+    }
+
+    #[test]
+    fn dialog_buttons_have_the_colors_of_their_role() {
+        type Style = fn(&iced::Theme, button::Status) -> button::Style;
+        let roles: [(ButtonKind, Style); 3] = [
+            (ButtonKind::Confirm, button::primary),
+            (ButtonKind::Delete, button::danger),
+            (ButtonKind::Cancel, button::secondary),
+        ];
+        for (kind, style) in roles {
+            let plain = button(text("Rename").size(13));
+            let plain = plain.padding([5, 14]).style(style);
+            assert!(pixels(text_button("Rename", kind)) == pixels(plain));
+        }
+    }
+
+    #[test]
+    fn buttons_in_the_settings_keep_their_size() {
+        for (kind, padding) in [(ButtonKind::Action, [3, 12]), (ButtonKind::Step, [1, 8])] {
+            let plain = button(text("Clear").size(13)).padding(padding);
+            let button = text_button("Clear", kind).style(button::secondary);
+            assert!(pixels(button) == pixels(plain.style(button::secondary)));
+        }
+    }
+
+    #[cfg(any(feature = "favorites", feature = "folder-panel"))]
+    #[test]
+    fn a_long_tooltip_wraps_and_stays_in_the_window() {
+        use crate::app::test_support::tip_at;
+        use iced::{Point, Size, widget::tooltip::Position};
+
+        let bounds = |tip: &str, window| {
+            let label = with_tip::<()>(text("name"), tip.to_owned(), Position::Bottom);
+            tip_at(label, window, Point::new(5.0, 5.0)).unwrap()
+        };
+        let line = bounds("short", Size::new(800.0, 600.0)).height;
+        for long in ["word ".repeat(40), "x".repeat(200)] {
+            for width in [160.0, 800.0] {
+                let tip = bounds(&long, Size::new(width, 600.0));
+                assert!(tip.height > 2.5 * line, "{width}: {tip:?}");
+                // With its padding around it.
+                assert!(tip.x >= 6.0, "{width}: {tip:?}");
+                assert!(tip.x + tip.width <= width - 6.0, "{width}: {tip:?}");
+            }
+        }
+    }
 
     #[test]
     fn labels_widen_a_menu_only_past_its_minimum() {

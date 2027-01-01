@@ -59,19 +59,19 @@ How you remove scryglass depends on how it was installed:
 
 - **Windows installer**: run *Uninstall scryglass* from the Start menu or
   Settings > Apps. It removes the file type registration and offers to also
-  delete your settings and thumbnail cache. Choose No to keep them for a
-  reinstall.
+  delete your settings, favorites, and thumbnail cache. Choose No to keep them
+  for a reinstall.
 - **macOS**: drag `scryglass.app` to the Trash.
 - **Linux AppImage**: delete the file.
-- **Portable archive**: delete the folder. Your settings and thumbnails are in
-  its `data` folder, so they go with it.
+- **Portable archive**: delete the folder. Your settings, favorites, and
+  thumbnails are in its `data` folder, so they go with it.
 
 Otherwise, apart from the Windows installer's prompt, removal leaves your data
 in the standard per-user locations, all safe to delete by hand:
 
 | Data                      | Windows                    | Linux                 | macOS                                    |
 |---------------------------|----------------------------|-----------------------|------------------------------------------|
-| Settings (`config.toml`)  | `%APPDATA%\scryglass`      | `~/.config/scryglass` | `~/Library/Application Support/scryglass` |
+| Settings and favorites    | `%APPDATA%\scryglass`      | `~/.config/scryglass` | `~/Library/Application Support/scryglass` |
 | Thumbnail cache           | `%LOCALAPPDATA%\scryglass` | `~/.cache/scryglass`  | `~/Library/Caches/scryglass`             |
 
 The thumbnail cache is the larger of the two and can also be cleared anytime
@@ -92,6 +92,10 @@ from File → Settings.
   art
 - **EXIF aware**: orientation applied, embedded thumbnails for instant previews, and an info panel with camera metadata
 - **File management**: recycle-bin delete and in-place rename, with an optional read-only mode
+- **Favorites** (off by default): star images from any folder with `S` and browse them as one list with `Shift+S`. Turn
+  it on in the [advanced settings](docs/advanced-settings.md)
+- **Folder panel** (off by default): switch to another folder or archive with `B`, without leaving the window. Turn it on
+  in the [advanced settings](docs/advanced-settings.md)
 - **Native sorting**: files order exactly like your file manager, with date and size options
 - **Nine languages**: follows the system language or your choice in Settings. [Help translate](docs/translating.md)
 - **Comfortable**: dark and light themes, a virtualized filmstrip, position slider, context menu, persistent settings,
@@ -123,9 +127,14 @@ from File → Settings.
 | `I`                                | Info panel                                       |
 | `R` / `Shift+R`                    | Rotate view                                      |
 | `Delete`, `F2`                     | Recycle / rename                                 |
+| `S`, `Shift+S`                     | Favorites: add / remove the image, open the list |
+| `Enter`                            | Favorites: open the image's own folder           |
+| `B`                                | Folder panel (when enabled)                      |
 | `Space`, `J` / `L`, `M`, `↑` / `↓` | Video: play/pause, seek, mute, volume            |
 | `?`                                | Shortcut help                                    |
-| Right-click                        | Context menu                                     |
+| `Ctrl+N`                           | Open the image in a new window                   |
+| Right-click                        | Context menu, also on thumbnails                 |
+| `Ctrl`-click, middle-click         | Open a thumbnail in a new window (macOS: `Cmd`)  |
 | `Esc`                              | Close dialogs / leave fullscreen / dismiss menus |
 
 ## Build & Run

@@ -583,6 +583,8 @@ impl<M: Medium> Store<M> {
     pub fn rename(&mut self, lease: &mut Lease<M>, new_key: ImageKey, new_path: PathBuf) {
         if let Some(mut entry) = self.entries.remove(&lease.key) {
             entry.path = new_path;
+            // A job in flight reports under the old key, which nothing hears.
+            entry.pending = None;
             self.entries.insert(new_key.clone(), entry);
         }
         lease.key = new_key;
@@ -1005,6 +1007,22 @@ mod tests {
             [Job::Decode { path, .. }] => assert_eq!(path, Path::new("b.png")),
             _ => panic!("expected one decode of the new path"),
         }
+    }
+
+    #[test]
+    fn an_image_renamed_while_loading_loads_under_its_new_name() {
+        let mut store: Store = Store::default();
+        let (mut lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
+        let new_key = ImageKey::new(&Source::Fs, Path::new("b.png"));
+        store.rename(&mut lease, new_key.clone(), "b.png".into());
+
+        // The decode that was running reports under the old name.
+        assert!(store.on_decoded(key(), ram()).jobs.is_empty());
+        let out = store.renew(&lease, Tier::Full);
+        assert!(matches!(
+            out.jobs.as_slice(),
+            [Job::Decode { key, path, .. }] if *key == new_key && path == Path::new("b.png")
+        ));
     }
 
     #[test]

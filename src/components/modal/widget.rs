@@ -2,12 +2,12 @@
 //! card over a scrim. Keyboard viewer interactions are gated off in
 //! `update()` while one is open.
 
-use iced::widget::{button, center, column, container, row, text_input};
+use iced::widget::{center, column, container, row, text_input};
 use iced::{Element, Length};
 
 use crate::app::ModalMessage;
 use crate::i18n::{fl, font};
-use crate::ui::{text, theme};
+use crate::ui::{ButtonKind, text, text_button, theme};
 
 /// Per-window ID so the rename input can be focused when the dialog opens,
 /// without focusing other windows' rename fields.
@@ -23,14 +23,9 @@ pub fn confirm_delete<'a>(file_name: &str) -> Element<'a, ModalMessage> {
             .size(13)
             .style(theme::secondary_text),
         row![
-            button(text(fl!("delete-confirm")).size(13))
-                .on_press(ModalMessage::ConfirmDeleteNow)
-                .padding([5, 14])
-                .style(button::danger),
-            button(text(fl!("dialog-cancel")).size(13))
-                .on_press(ModalMessage::Cancel)
-                .padding([5, 14])
-                .style(button::secondary),
+            text_button(fl!("delete-confirm"), ButtonKind::Delete)
+                .on_press(ModalMessage::ConfirmDeleteNow),
+            text_button(fl!("dialog-cancel"), ButtonKind::Cancel).on_press(ModalMessage::Cancel),
         ]
         .spacing(8),
     ]
@@ -56,14 +51,9 @@ pub fn rename_dialog<'a>(
         .width(Length::Fixed(280.0));
 
     let buttons = row![
-        button(text(fl!("rename-confirm")).size(13))
-            .on_press(ModalMessage::CommitRename)
-            .padding([5, 14])
-            .style(button::primary),
-        button(text(fl!("dialog-cancel")).size(13))
-            .on_press(ModalMessage::Cancel)
-            .padding([5, 14])
-            .style(button::secondary),
+        text_button(fl!("rename-confirm"), ButtonKind::Confirm)
+            .on_press(ModalMessage::CommitRename),
+        text_button(fl!("dialog-cancel"), ButtonKind::Cancel).on_press(ModalMessage::Cancel),
     ]
     .spacing(8);
 
