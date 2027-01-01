@@ -6,10 +6,11 @@ use iced::widget::image::Handle;
 use iced::{Size, Task, window};
 
 use crate::app::state::{Thumb, Viewer};
-use crate::app::{MediaMessage, Message};
+use crate::app::{MediaMessage, Message, Shared};
 use crate::config::PrefetchVram;
 use crate::media::DecodedMedia;
 use crate::media::pipeline::{Lane, Pipeline};
+use crate::media::registry::DecodeOpts;
 use crate::media::store::{Anim, ImageKey, Job, RamImage, Store, Tier};
 
 use super::{fit_zoom, lane_for, prefetch_want, submit_and_wait, view_target};
@@ -70,7 +71,7 @@ pub(crate) fn fire_load(
         if store.tracks(lease) {
             // Keep the higher demand, and reconcile even when it is unchanged:
             // the touch heals an entry whose completion message was lost, and
-            // renewal unparks one whose uploads kept failing.
+            // renewal unparks one whose upload failed.
             let outcome = store.renew(lease, want.max(lease.want()));
             return run_jobs(window, outcome.jobs, pipeline, lane, view);
         }
@@ -108,6 +109,19 @@ pub(crate) fn try_start_shared_anim(
     viewer: &mut Viewer,
     path: &Path,
 ) -> Option<Task<crate::anim::AnimMessage>> {
+    if !share_anim(anim_store, viewer, path) {
+        return None;
+    }
+    // A dormant (or running) playback for this GIF resumes from where it is on its
+    // own once the frames are pinned. Do not restart it from the first frame.
+    if viewer.anim_player.is_active_on(path) {
+        return Some(Task::none());
+    }
+    viewer.anim_player.try_start_from_cache(path)
+}
+
+/// Lease `path`'s decoded frames into this window if any window has them.
+fn share_anim(anim_store: &mut Store<Anim>, viewer: &mut Viewer, path: &Path) -> bool {
     if viewer.anim_player.has_cached(path) {
         // Frames resident (this window's lease, or shared from another window):
         // re-assert full demand so a restore after decay re-pins them.
@@ -116,21 +130,17 @@ pub(crate) fn try_start_shared_anim(
         }
     } else {
         // No resident lease here, or a stale one whose frames were evicted: drop it,
-        // then reuse another window's resident frames if there are any, else give up
-        // so the caller decodes through the still path.
+        // then reuse another window's resident frames if there are any.
         viewer.anim_player.remove(path);
         let key = ImageKey::new(&viewer.source, path);
-        anim_store.ram(&key)?;
+        if anim_store.ram(&key).is_none() {
+            return false;
+        }
         let (lease, _) =
             anim_store.request(key, path.to_path_buf(), viewer.source.clone(), Tier::InRam);
         viewer.anim_player.insert(path.to_path_buf(), lease);
     }
-    // A dormant (or running) playback for this GIF resumes from where it is on its
-    // own once the frames are pinned. Do not restart it from the first frame.
-    if viewer.anim_player.is_active_on(path) {
-        return Some(Task::none());
-    }
-    viewer.anim_player.try_start_from_cache(path)
+    true
 }
 
 /// Turn the store's pending [`Job`]s into async tasks. A decode reads and decodes
@@ -172,13 +182,21 @@ fn run_job(
     zoom_override: Option<f32>,
 ) -> Task<Message> {
     match job {
-        Job::Decode { key, path, source } => {
+        Job::Decode {
+            key,
+            path,
+            source,
+            replaces,
+        } => {
             let generation = pipeline.generation_for(window);
             let load = pipeline.load_for(
                 window,
                 source,
                 path.clone(),
-                pipeline.decode_opts(),
+                DecodeOpts {
+                    refuse_partial: replaces,
+                    ..pipeline.decode_opts()
+                },
                 lane,
                 generation,
             );
@@ -356,11 +374,11 @@ pub(crate) fn set_prefetch_scaler(scaler: crate::config::PrefetchScaler) {
 }
 
 /// Warm the prefetch window around the cursor, each neighbor leased at the tier
-/// the `prefetch_vram` setting asks for (full-res, view-res, or RAM only).
+/// the `prefetch_vram` setting asks for (full-res, view-res, or RAM only). An
+/// animation another window has decoded is shared.
 pub(crate) fn fire_prefetch(
     window: window::Id,
-    store: &mut Store,
-    pipeline: &Pipeline,
+    shared: &mut Shared,
     viewer: &mut Viewer,
     depth: usize,
     view: Size,
@@ -371,7 +389,13 @@ pub(crate) fn fire_prefetch(
         .nav
         .peek_around(depth)
         .into_iter()
-        .map(|p| fire_load(window, store, pipeline, viewer, p, want, view))
+        .map(|p| {
+            if share_anim(&mut shared.anim_store, viewer, &p) {
+                return Task::none();
+            }
+            let (store, pipeline) = (&mut shared.store, &shared.pipeline);
+            fire_load(window, store, pipeline, viewer, p, want, view)
+        })
         .collect()
 }
 

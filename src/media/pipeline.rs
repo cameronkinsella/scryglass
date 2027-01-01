@@ -13,7 +13,9 @@
 //! a stampede of prefetch requests can never starve the current image.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -23,7 +25,8 @@ use tokio::sync::Semaphore;
 
 use super::archive::ArchiveIndex;
 use super::disk_thumbs::DiskThumbs;
-use super::registry::{self, DecodeIntent, DecodeOpts};
+use super::registry::{self, DecodeIntent, DecodeOpts, ReadSeek};
+use super::stamp::Stamp;
 use super::{DecodedMedia, MediaError, ThumbData, thumbs};
 
 /// Which queue a load belongs to.
@@ -45,25 +48,75 @@ pub enum Source {
 }
 
 impl Source {
-    /// Read a whole file/entry.
-    async fn read_all(&self, path: &PathBuf) -> Result<Vec<u8>, MediaError> {
+    /// Whether `other` is the same opened archive, or both are plain files.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Source::Fs, Source::Fs) => true,
+            (Source::Archive(a), Source::Archive(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// Which version of a file or entry there is now. An archive's entries
+    /// change only when the archive does. Blocking.
+    pub fn stamp(&self, path: &Path) -> Option<Stamp> {
         match self {
-            Source::Fs => tokio::fs::read(path)
-                .await
-                .map_err(|e| MediaError::Read(e.to_string())),
+            Source::Fs => Stamp::of(path),
             Source::Archive(index) => {
-                let index = index.clone();
-                let entry = path.clone();
-                tokio::task::spawn_blocking(move || index.read(&entry))
-                    .await
-                    .map_err(|e| MediaError::Read(e.to_string()))?
-                    .map_err(|e| MediaError::Read(e.to_string()))
+                Some(index.entry_stamp(path, Stamp::of(&index.archive_path)?))
             }
         }
     }
 
+    /// Open a file or entry for reading, with its size in bytes. Blocking.
+    pub fn open(&self, path: &Path) -> std::io::Result<(Box<dyn ReadSeek>, u64)> {
+        match self {
+            Source::Fs => {
+                let file = std::fs::File::open(path)?;
+                let bytes = file.metadata()?.len();
+                Ok((Box::new(file), bytes))
+            }
+            Source::Archive(index) => {
+                let entry = index.read(path).map_err(std::io::Error::other)?;
+                let bytes = entry.len() as u64;
+                Ok((Box::new(std::io::Cursor::new(entry)), bytes))
+            }
+        }
+    }
+
+    /// Read a whole file or entry, with the version that was read. A file
+    /// written to meanwhile has moved on from it. Blocking.
+    ///
+    /// # Errors
+    ///
+    /// [`MediaError::Read`] if any of it can't be read.
+    pub fn read(&self, path: &Path) -> Result<(Vec<u8>, Option<Stamp>), MediaError> {
+        let failed = |e: &dyn std::fmt::Display| MediaError::Read(e.to_string());
+        match self {
+            Source::Fs => {
+                let mut file = std::fs::File::open(path).map_err(|e| failed(&e))?;
+                let stamp = file.metadata().ok().map(|meta| Stamp::from_metadata(&meta));
+                let mut bytes = Vec::new();
+                file.read_to_end(&mut bytes).map_err(|e| failed(&e))?;
+                Ok((bytes, stamp))
+            }
+            Source::Archive(index) => {
+                let stamp = self.stamp(path);
+                Ok((index.read(path).map_err(|e| failed(&e))?, stamp))
+            }
+        }
+    }
+
+    /// [`Self::read`] on a worker.
+    async fn read_all(&self, path: &Path) -> Result<(Vec<u8>, Option<Stamp>), MediaError> {
+        let (source, path) = (self.clone(), path.to_path_buf());
+        tokio::task::spawn_blocking(move || source.read(&path))
+            .await
+            .map_err(|e| MediaError::Read(e.to_string()))?
+    }
+
     /// Read up to `n` bytes from the start of a file/entry.
-    async fn read_start(&self, path: &PathBuf, n: usize) -> Result<Vec<u8>, MediaError> {
+    async fn read_start(&self, path: &Path, n: usize) -> Result<Vec<u8>, MediaError> {
         match self {
             Source::Fs => read_prefix(path, n)
                 .await
@@ -71,7 +124,7 @@ impl Source {
             // Archive entries decompress as a stream anyway, so read fully
             // and truncate.
             Source::Archive(_) => {
-                let mut bytes = self.read_all(path).await?;
+                let (mut bytes, _) = self.read_all(path).await?;
                 bytes.truncate(n);
                 Ok(bytes)
             }
@@ -144,6 +197,12 @@ impl Pipeline {
 
     pub fn set_ram_budget(&self, bytes: u64) {
         self.ram_budget.store(bytes, Ordering::Relaxed);
+    }
+
+    /// The lane background thumbnails queue in, for the gallery to share.
+    #[cfg(feature = "gallery")]
+    pub fn thumb_lane(&self) -> Arc<Semaphore> {
+        self.thumb_lane.clone()
     }
 
     /// A snapshot of the persistent thumbnail store, if enabled.
@@ -241,16 +300,18 @@ impl Pipeline {
 
             // Async read: a stalled read parks here without occupying
             // a decode worker or blocking thread.
-            let bytes = source.read_all(&path).await?;
+            let (bytes, stamp) = source.read_all(&path).await?;
             if live.load(Ordering::SeqCst) != generation {
                 return Err(MediaError::Cancelled);
             }
 
-            let cache_key = cache_key(&source, &path);
+            let saved = Saved::new(disk, &source, &path, stamp);
             let background = matches!(lane, Lane::Prefetch);
             let media = tokio::task::spawn_blocking(move || {
                 let decode = || {
-                    let src_size = bytes.len() as u64;
+                    if opts.refuse_partial && jpeg_is_cut_short(&bytes) {
+                        return Err(MediaError::Decode("the file is not complete".into()));
+                    }
                     let magic = &bytes[..bytes.len().min(16)];
                     let format = registry::global()
                         .find(&path, magic)
@@ -263,9 +324,8 @@ impl Pipeline {
                         DecodedMedia::Static(img) => img.thumbnail.as_ref(),
                         DecodedMedia::Animated(anim) => anim.thumbnail.as_ref(),
                     };
-                    if let (Some(disk), Some(thumb)) = (&disk, thumb) {
-                        let (container, name) = &cache_key;
-                        disk.store(container, name, thumb, None, src_size);
+                    if let (Some(saved), Some(thumb)) = (&saved, thumb) {
+                        saved.store(thumb);
                     }
                     Ok::<_, MediaError>(media)
                 };
@@ -287,11 +347,41 @@ impl Pipeline {
     }
 }
 
+/// Whether `bytes` is a JPEG that stops before its end marker. The decoder
+/// fills what is missing with grey and reports no error. The search starts at
+/// the image data, since an embedded preview has an end marker of its own.
+/// Marker layout: ITU-T T.81, annex B.
+fn jpeg_is_cut_short(bytes: &[u8]) -> bool {
+    const START_OF_SCAN: u8 = 0xDA;
+    let Some(mut rest) = bytes.strip_prefix(&[0xFF, 0xD8]) else {
+        return false;
+    };
+    loop {
+        // Any number of fill bytes may come before a marker.
+        while let [0xFF, 0xFF, ..] = rest {
+            rest = &rest[1..];
+        }
+        let [0xFF, marker, high, low, ..] = *rest else {
+            // Zeros where a marker belongs are space the writer has set aside.
+            // Anything else is the decoder's to judge.
+            return rest.len() < 4 || rest[0] == 0;
+        };
+        let end = 2 + usize::from(u16::from_be_bytes([high, low]));
+        let Some(next) = rest.get(end..) else {
+            return true;
+        };
+        rest = next;
+        if marker == START_OF_SCAN {
+            return !rest.windows(2).rev().any(|pair| pair == [0xFF, 0xD9]);
+        }
+    }
+}
+
 /// A globally-unique key for an image's in-memory thumbnail, shared across all
 /// windows: its full disk path, or the archive path joined with the entry.
 /// Two windows on the same image share one thumbnail, and same-named entries in
 /// different archives never collide. For a filesystem image the key is its path.
-pub fn thumb_key(source: &Source, path: &std::path::Path) -> PathBuf {
+pub fn thumb_key(source: &Source, path: &Path) -> PathBuf {
     let (container, entry) = cache_key(source, path);
     container.join(entry)
 }
@@ -299,12 +389,10 @@ pub fn thumb_key(source: &Source, path: &std::path::Path) -> PathBuf {
 /// The (container, entry-name) pair identifying a file in the disk
 /// thumbnail cache: its folder + file name on disk, or the archive path +
 /// full entry name inside an archive.
-pub fn cache_key(source: &Source, path: &std::path::Path) -> (PathBuf, std::ffi::OsString) {
+pub fn cache_key(source: &Source, path: &Path) -> (PathBuf, OsString) {
     match source {
         Source::Fs => (
-            path.parent()
-                .unwrap_or(std::path::Path::new(""))
-                .to_path_buf(),
+            path.parent().unwrap_or(Path::new("")).to_path_buf(),
             path.file_name().unwrap_or_default().to_owned(),
         ),
         Source::Archive(index) => (index.archive_path.clone(), path.as_os_str().to_owned()),
@@ -334,6 +422,7 @@ impl Pipeline {
         urgency: ThumbUrgency,
         generation: u64,
         cheap_only: bool,
+        renews: bool,
     ) -> impl Future<Output = Result<ThumbData, MediaError>> + Send + 'static {
         let semaphore = match urgency {
             ThumbUrgency::Urgent => self.urgent_thumb_lane.clone(),
@@ -352,10 +441,9 @@ impl Pipeline {
                 return Err(MediaError::Cancelled);
             }
 
-            let (container, name) = cache_key(&source, &path);
-
             // Fastest path: a thumbnail persisted by an earlier session.
-            if let Some(thumb) = disk_hit(&disk, &container, &name).await {
+            let (saved, hit) = look_up(disk, &source, &path, renews).await;
+            if let Some(thumb) = hit {
                 return Ok(thumb);
             }
 
@@ -371,8 +459,7 @@ impl Pipeline {
                     .await
                     .map_err(|e| MediaError::Decode(e.to_string()))?;
             if let Some(thumb) = from_prefix {
-                persist(&disk, &container, &name, &thumb).await;
-                return Ok(thumb);
+                return Ok(persist(saved, thumb).await);
             }
             // An in-flight full decode will derive this thumbnail. Keep the
             // slot and skip the redundant decode below.
@@ -385,7 +472,7 @@ impl Pipeline {
 
             // Background fallback: a registry decode capped at thumb size,
             // so every supported format gets filmstrip thumbnails.
-            let bytes = source.read_all(&path).await?;
+            let (bytes, _) = source.read_all(&path).await?;
             // A full read on slow storage is the costly part. Bail if the
             // cursor jumped away while it was in flight.
             if live.load(Ordering::SeqCst) != generation {
@@ -428,8 +515,7 @@ impl Pipeline {
             })
             .await
             .map_err(|e| MediaError::Decode(e.to_string()))??;
-            persist(&disk, &container, &name, &thumb).await;
-            Ok(thumb)
+            Ok(persist(saved, thumb).await)
         }
     }
 
@@ -441,6 +527,7 @@ impl Pipeline {
         path: PathBuf,
         urgency: ThumbUrgency,
         generation: u64,
+        renews: bool,
     ) -> impl Future<Output = Result<ThumbData, MediaError>> + Send + 'static {
         let semaphore = match urgency {
             ThumbUrgency::Urgent => self.urgent_thumb_lane.clone(),
@@ -458,14 +545,62 @@ impl Pipeline {
                 return Err(MediaError::Cancelled);
             }
 
-            let (container, name) = cache_key(&Source::Fs, &path);
-
             // Fastest path: a thumbnail persisted by an earlier session.
-            if let Some(thumb) = disk_hit(&disk, &container, &name).await {
-                return Ok(thumb);
+            let (saved, hit) = look_up(disk, &Source::Fs, &path, renews).await;
+            match hit {
+                Some(thumb) => Ok(thumb),
+                None => grab_video_thumb(path, saved).await,
             }
+        }
+    }
 
-            grab_video_thumb(path, &disk, &container, &name).await
+    /// Make sure a background thumbnail for `path` is on disk, without
+    /// reading back one that already is.
+    pub fn prepare_thumb(
+        &self,
+        source: Source,
+        path: PathBuf,
+        generation: u64,
+    ) -> impl Future<Output = Result<(), MediaError>> + Send + 'static {
+        let pipeline = self.clone();
+
+        async move {
+            // Queue like a load, so a jump cancels the checks still waiting.
+            let permit = pipeline
+                .thumb_lane
+                .clone()
+                .acquire_owned()
+                .await
+                .map_err(|_| MediaError::Cancelled)?;
+            if pipeline.thumb_generation() != generation {
+                return Err(MediaError::Cancelled);
+            }
+            if let Some(disk) = pipeline.disk() {
+                let (source, path) = (source.clone(), path.clone());
+                let on_disk = tokio::task::spawn_blocking(move || {
+                    let (container, name) = cache_key(&source, &path);
+                    let stamp = source.stamp(&path);
+                    stamp.is_some_and(|stamp| disk.refresh(&container, &name, stamp))
+                })
+                .await
+                .unwrap_or(false);
+                if on_disk {
+                    return Ok(());
+                }
+            }
+            // The load below takes its own turn.
+            drop(permit);
+            let urgency = ThumbUrgency::Background;
+            if crate::video::is_video(&path) {
+                pipeline
+                    .load_video_thumb(path, urgency, generation, false)
+                    .await?;
+            } else {
+                pipeline
+                    .load_thumb(source, path, urgency, generation, false, false)
+                    .await?;
+            }
+            Ok(())
         }
     }
 
@@ -483,14 +618,12 @@ impl Pipeline {
         let disk = self.disk();
 
         async move {
-            let (container, name) = cache_key(&source, &entry);
-
             // Fastest path: a thumbnail persisted by an earlier open.
-            if let Some(thumb) = disk_hit(&disk, &container, &name).await {
-                return Ok(thumb);
+            let (saved, hit) = look_up(disk, &source, &entry, false).await;
+            match hit {
+                Some(thumb) => Ok(thumb),
+                None => grab_video_thumb(file, saved).await,
             }
-
-            grab_video_thumb(file, &disk, &container, &name).await
         }
     }
 }
@@ -505,63 +638,86 @@ pub async fn load_info(source: Source, path: PathBuf) -> Vec<(exif::Tag, String)
         .unwrap_or_default()
 }
 
-/// The fastest path shared by every thumbnail loader: a thumbnail
-/// persisted by an earlier session, when the store is enabled.
-async fn disk_hit(
-    disk: &Option<DiskThumbs>,
-    container: &std::path::Path,
-    name: &std::ffi::OsStr,
-) -> Option<ThumbData> {
-    let disk = disk.clone()?;
-    let (container, name) = (container.to_path_buf(), name.to_owned());
-    tokio::task::spawn_blocking(move || disk.load(&container, &name))
-        .await
-        .ok()
-        .flatten()
+/// Where the thumbnail of one version of a file is saved.
+#[derive(Clone)]
+struct Saved {
+    disk: DiskThumbs,
+    container: PathBuf,
+    name: OsString,
+    stamp: Stamp,
+}
+
+impl Saved {
+    /// The stamp has to be from before the file was read. One that changes
+    /// while it's read then won't match its thumbnail.
+    fn new(
+        disk: Option<DiskThumbs>,
+        source: &Source,
+        path: &Path,
+        stamp: Option<Stamp>,
+    ) -> Option<Self> {
+        let (container, name) = cache_key(source, path);
+        Some(Self {
+            disk: disk?,
+            container,
+            name,
+            stamp: stamp?,
+        })
+    }
+
+    fn load(&self) -> Option<ThumbData> {
+        self.disk.load(&self.container, &self.name, self.stamp)
+    }
+
+    fn store(&self, thumb: &ThumbData) {
+        self.disk
+            .store(&self.container, &self.name, self.stamp, thumb);
+    }
+}
+
+/// Where a file's thumbnail is saved, and the thumbnail if there is one and it
+/// isn't being renewed. Shared by every thumbnail loader.
+async fn look_up(
+    disk: Option<DiskThumbs>,
+    source: &Source,
+    path: &Path,
+    renews: bool,
+) -> (Option<Saved>, Option<ThumbData>) {
+    if disk.is_none() {
+        return (None, None);
+    }
+    let (source, path) = (source.clone(), path.to_path_buf());
+    tokio::task::spawn_blocking(move || {
+        let saved = Saved::new(disk, &source, &path, source.stamp(&path));
+        let hit = saved.as_ref().filter(|_| !renews).and_then(Saved::load);
+        (saved, hit)
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// Grab a video file's first frame as its thumbnail and persist it.
-async fn grab_video_thumb(
-    file: PathBuf,
-    disk: &Option<DiskThumbs>,
-    container: &std::path::Path,
-    name: &std::ffi::OsStr,
-) -> Result<ThumbData, MediaError> {
+async fn grab_video_thumb(file: PathBuf, saved: Option<Saved>) -> Result<ThumbData, MediaError> {
     let thumb = tokio::task::spawn_blocking(move || {
         crate::video::first_frame_thumb(&file, super::THUMB_DIM)
     })
     .await
     .map_err(|e| MediaError::Decode(e.to_string()))??;
-    persist(disk, container, name, &thumb).await;
-    Ok(thumb)
+    Ok(persist(saved, thumb).await)
 }
 
 /// Write a thumbnail to the persistent store, off-thread.
-async fn persist(
-    disk: &Option<DiskThumbs>,
-    container: &std::path::Path,
-    name: &std::ffi::OsStr,
-    thumb: &ThumbData,
-) {
-    let Some(disk) = disk.clone() else {
-        return;
+async fn persist(saved: Option<Saved>, thumb: ThumbData) -> ThumbData {
+    let Some(saved) = saved else {
+        return thumb;
     };
-    let container = container.to_path_buf();
-    let name = name.to_owned();
-    let thumb = ThumbData {
-        width: thumb.width,
-        height: thumb.height,
-        pixels: thumb.pixels.clone(),
-        original_size: thumb.original_size,
-    };
-    let _ = tokio::task::spawn_blocking(move || {
-        disk.store(&container, &name, &thumb, None, 0);
-    })
-    .await;
+    let copy = thumb.clone();
+    let _ = tokio::task::spawn_blocking(move || saved.store(&copy)).await;
+    thumb
 }
 
 /// Read up to `n` bytes from the start of a file.
-async fn read_prefix(path: &std::path::Path, n: usize) -> std::io::Result<Vec<u8>> {
+async fn read_prefix(path: &Path, n: usize) -> std::io::Result<Vec<u8>> {
     let mut file = tokio::fs::File::open(path).await?;
     let mut buf = vec![0u8; n];
     let mut filled = 0;
@@ -598,6 +754,75 @@ mod tests {
         let path = dir.path().join(name);
         std::fs::write(&path, out.into_inner()).unwrap();
         path
+    }
+
+    fn jpeg(width: u32, height: u32) -> Vec<u8> {
+        let gradient = image::RgbImage::from_fn(width, height, |x, y| {
+            image::Rgb([(x * 4) as u8, (y * 5) as u8, (x * y) as u8])
+        });
+        let mut out = Cursor::new(Vec::new());
+        gradient
+            .write_to(&mut out, image::ImageFormat::Jpeg)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn a_jpeg_cut_anywhere_is_not_complete() {
+        let whole = jpeg(64, 48);
+        assert!(!jpeg_is_cut_short(&whole));
+        for cut in (2..whole.len()).step_by(37).chain([whole.len() - 1]) {
+            assert!(jpeg_is_cut_short(&whole[..cut]), "cut at {cut}");
+        }
+        // Space set aside first and filled in later.
+        let mut reserved = whole.clone();
+        reserved[whole.len() / 2..].fill(0);
+        assert!(jpeg_is_cut_short(&reserved));
+    }
+
+    #[test]
+    fn an_embedded_preview_does_not_complete_a_jpeg() {
+        let preview = jpeg(8, 8);
+        let mut whole = vec![0xFF, 0xD8, 0xFF, 0xE1];
+        whole.extend(u16::try_from(preview.len() + 2).unwrap().to_be_bytes());
+        whole.extend(&preview);
+        whole.extend(&jpeg(64, 48)[2..]);
+        assert!(!jpeg_is_cut_short(&whole));
+        assert!(jpeg_is_cut_short(&whole[..whole.len() - 40]));
+    }
+
+    #[test]
+    fn data_after_the_end_and_other_formats_pass() {
+        let mut trailing = jpeg(16, 16);
+        trailing.extend([1, 2, 3]);
+        assert!(!jpeg_is_cut_short(&trailing));
+        assert!(!jpeg_is_cut_short(b"\x89PNG\r\n\x1a\n"));
+        assert!(!jpeg_is_cut_short(&[]));
+    }
+
+    #[tokio::test]
+    async fn only_a_changed_file_is_refused_for_being_cut_short() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("a.jpg");
+        let whole = jpeg(64, 48);
+        std::fs::write(&path, &whole[..whole.len() - 40]).unwrap();
+        let pipeline = Pipeline::new(None);
+        let window = window::Id::unique();
+        for refuse_partial in [false, true] {
+            let opts = DecodeOpts {
+                refuse_partial,
+                ..DecodeOpts::default()
+            };
+            let load = pipeline.load_for(
+                window,
+                Source::Fs,
+                path.clone(),
+                opts,
+                Lane::Current,
+                pipeline.generation_for(window),
+            );
+            assert_eq!(load.await.is_err(), refuse_partial);
+        }
     }
 
     #[tokio::test]
@@ -791,7 +1016,7 @@ mod tests {
         let path = write_png(&dir, "a.png", 4, 2);
         let pipeline = Pipeline::new(None);
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false, false)
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
     }
@@ -804,7 +1029,14 @@ mod tests {
         let stale = pipeline.thumb_generation();
         pipeline.bump_thumb_generation();
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, stale, false)
+            .load_thumb(
+                Source::Fs,
+                path,
+                ThumbUrgency::Background,
+                stale,
+                false,
+                false,
+            )
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -817,7 +1049,7 @@ mod tests {
         // Bails on the generation before reaching FFmpeg, so the path need
         // not exist.
         let result = pipeline
-            .load_video_thumb("nope.mp4".into(), ThumbUrgency::Background, stale)
+            .load_video_thumb("nope.mp4".into(), ThumbUrgency::Background, stale, false)
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -831,7 +1063,7 @@ mod tests {
         let pipeline = Pipeline::new(None);
         pipeline.bump_thumb_generation();
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Urgent, 0, false, false)
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
     }
@@ -842,10 +1074,54 @@ mod tests {
         let path = write_png(&dir, "a.png", 600, 300);
         let pipeline = Pipeline::new(None);
         let thumb = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false, false)
             .await
             .expect("fallback should produce a thumbnail");
         assert_eq!(thumb.original_size, (600, 300));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn preparing_a_thumb_stores_it_until_the_file_changes() {
+        let dir = TempDir::new().unwrap();
+        let path = write_png(&dir, "a.png", 600, 300);
+        let disk = DiskThumbs::at(dir.path().join("thumbs"));
+        let pipeline = Pipeline::new(Some(disk.clone()));
+        let prepare = || pipeline.prepare_thumb(Source::Fs, path.clone(), 0);
+        prepare().await.unwrap();
+        let (container, name) = cache_key(&Source::Fs, &path);
+        let load = || disk.load(&container, &name, Source::Fs.stamp(&path)?);
+        assert_eq!(load().unwrap().original_size, (600, 300));
+
+        // Unreadable now, but with the length and date it had.
+        let date = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::write(&path, vec![0; std::fs::read(&path).unwrap().len()]).unwrap();
+        assert!(load().is_none());
+        assert!(prepare().await.is_err());
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(date).unwrap();
+        prepare().await.expect("the source is not read again");
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn a_stale_preparation_never_asks_the_disk() {
+        let dir = TempDir::new().unwrap();
+        let path = write_png(&dir, "a.png", 600, 300);
+        let disk = DiskThumbs::at(dir.path().join("thumbs"));
+        let pipeline = Pipeline::new(Some(disk));
+        let prepare = || pipeline.prepare_thumb(Source::Fs, path.clone(), 0);
+        prepare().await.unwrap();
+
+        // The saved copy would answer at once, but the job waits its turn.
+        let held: Vec<_> = (0..2)
+            .map(|_| pipeline.thumb_lane.clone().try_acquire_owned().unwrap())
+            .collect();
+        let queued = tokio::spawn(prepare());
+        tokio::task::yield_now().await;
+        pipeline.bump_thumb_generation();
+        drop(held);
+        assert!(matches!(queued.await.unwrap(), Err(MediaError::Cancelled)));
     }
 
     #[tokio::test]
@@ -856,7 +1132,7 @@ mod tests {
         let path = write_png(&dir, "a.png", 600, 300);
         let pipeline = Pipeline::new(None);
         let result = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, true)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, true, false)
             .await;
         assert!(matches!(result, Err(MediaError::Cancelled)));
     }
@@ -882,7 +1158,7 @@ mod tests {
 
         let pipeline = Pipeline::new(None);
         let thumb = pipeline
-            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false)
+            .load_thumb(Source::Fs, path, ThumbUrgency::Background, 0, false, false)
             .await
             .expect("animated fallback should produce a thumbnail");
         assert_eq!(thumb.original_size, (4, 4));
@@ -926,5 +1202,38 @@ mod tests {
             )
             .await;
         assert!(matches!(result, Err(MediaError::Unsupported)));
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[tokio::test]
+    async fn a_renewed_thumb_ignores_a_saved_one_that_looks_current() {
+        let dir = tempfile::tempdir().unwrap();
+        let saved = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        // Both versions have the same length and date.
+        let date = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        let save = |width, height| {
+            let mut bytes = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::new(width, height)
+                .write_to(&mut bytes, image::ImageFormat::Png)
+                .unwrap();
+            let mut bytes = bytes.into_inner();
+            bytes.resize(4096, 0);
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(date).unwrap();
+        };
+        let pipeline = Pipeline::new(Some(DiskThumbs::at(saved.path().to_path_buf())));
+        let size = async |renews| {
+            let (path, urgency) = (path.clone(), ThumbUrgency::Background);
+            let load = pipeline.load_thumb(Source::Fs, path, urgency, 0, false, renews);
+            load.await.unwrap().original_size
+        };
+        save(8, 8);
+        assert_eq!(size(false).await, (8, 8));
+        save(6, 4);
+        assert_eq!(size(false).await, (8, 8));
+        assert_eq!(size(true).await, (6, 4));
+        assert_eq!(size(false).await, (6, 4));
     }
 }

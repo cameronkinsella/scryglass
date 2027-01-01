@@ -5,12 +5,15 @@
 //! screen and fires a cancellable load. Whatever load finishes for the
 //! path under the cursor wins ("latest wins" by path equality).
 
+mod beside;
+mod copy_image;
 pub(crate) mod decay;
 pub(super) mod file_ops;
 pub(crate) mod media;
 pub(super) mod media_tasks;
 pub(super) mod navigation;
 pub(crate) mod open;
+mod refresh;
 pub(super) mod settings;
 pub(crate) mod video_flow;
 pub(crate) mod window;
@@ -25,17 +28,24 @@ use crate::components::toasts::{Message as ToastMessage, Toast, ToastKind};
 use crate::config::AppConfig;
 use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
+use crate::media::store::Tier;
 
+pub(crate) use copy_image::{CopyOrder, copy_image, write, write_text};
 pub(crate) use file_ops::{
-    change_file, copy_bitmap, copy_rgba_bitmap, file_op_target, fire_delete, purge_disk_thumb,
+    allow_file_op, change_file, copy_bitmap, copy_rgba_bitmap, fire_delete, purge_disk_thumbs,
     rename_file, validate_rename,
 };
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{
-    fire_exif, fire_load, fire_prefetch, fire_thumbnailer, fire_tiles, run_jobs, run_jobs_at,
-    set_prefetch_scaler, settle_tiles, show_loaded, show_placeholder, try_start_shared_anim,
+    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, fire_tiles, refresh_thumbs,
+    run_jobs, run_jobs_at, set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded,
+    show_placeholder_or_clear, stand_in, try_start_shared_anim,
 };
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+pub(crate) use navigation::open_at;
 pub(crate) use navigation::open_path;
+#[cfg(feature = "favorites")]
+pub(crate) use navigation::resolve_sort;
 pub(crate) use navigation::{
     complete_navigation, fire_resort, fire_resort_if_changed, navigate, open_viewer,
     resolve_pending_nav, scrub_to,
@@ -43,7 +53,8 @@ pub(crate) use navigation::{
 pub(crate) use settings::{probe_disk_cache_size, save_config};
 
 use super::message::{
-    is_background_message, is_context_menu_message, is_menu_message, is_modal_blocked,
+    is_background_message, is_context_menu_message, is_gallery_blocked, is_image_action,
+    is_menu_message, is_modal_blocked,
 };
 use super::state::Direction;
 use super::{App, Envelope, Message, Shared, ViewerMessage, Window};
@@ -58,24 +69,74 @@ pub(crate) enum NavTarget {
 /// window-lifecycle event, then let the store reconcile any image whose demand a
 /// dropped lease lowered (navigation, decay, window close).
 pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
+    let change = crate::components::favorites::change_in(&envelope);
+    // Galleries share what they load and take turns loading it, so one window's
+    // progress can leave the others with something to do.
+    let shared_progress = match &envelope {
+        Envelope::Win(_, Message::Gallery(message)) => message.is_shared(),
+        Envelope::Closed(_) => true,
+        _ => false,
+    };
     let task = route(app, envelope);
     let store = pump_store(app);
+    let favorites = change.map_or_else(Task::none, |(id, change)| {
+        crate::components::favorites::share(app, id, change)
+    });
+    let store = if shared_progress {
+        Task::batch([store, refresh_galleries(app)])
+    } else {
+        store
+    };
     // A focus/minimize change may have moved the whole app into (or out of) the
     // background, so re-evaluate the working-set trim.
     #[cfg(target_os = "windows")]
     let trim = working_set::reconcile(app);
     #[cfg(not(target_os = "windows"))]
     let trim = Task::none();
-    Task::batch([task, store, trim])
+    Task::batch([task, store, favorites, trim])
+}
+
+fn refresh_galleries(app: &mut App) -> Task<Envelope> {
+    let shared = &mut app.shared;
+    Task::batch(
+        app.windows
+            .iter_mut()
+            .filter(|(_, win)| win.gallery_open())
+            .map(|(id, win)| Envelope::wrap(*id, crate::components::gallery::refresh(win, shared))),
+    )
 }
 
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     match envelope {
+        Envelope::Win(from, Message::Open(open::Message::NewWindow(target))) => {
+            beside::open(app, from, target)
+        }
+        #[cfg(feature = "gallery")]
+        Envelope::Win(_, message @ Message::Gallery(super::GalleryMessage::Changed(_))) => {
+            let App { shared, windows } = app;
+            Task::batch(windows.iter_mut().map(|(id, win)| {
+                let renewed = dispatch(win, shared, message.clone());
+                Envelope::wrap(*id, renewed)
+            }))
+        }
         Envelope::Win(id, message) => {
-            let Some(win) = app.windows.get_mut(&id) else {
-                // The window closed mid-flight, but a store completion still
-                // owns shared state: dropping it would leave the entry's
-                // pending mark set, wedging the image for every other window.
+            #[cfg(feature = "disk-thumbs")]
+            if let Message::Settings(crate::app::SettingsMessage::DiskThumbsCleared) = &message {
+                for viewer in app.windows.values_mut().filter_map(Window::viewer_mut) {
+                    viewer.forget_prepared_thumbs();
+                }
+            }
+            let is_animation =
+                matches!(&message, Message::Media(media::Message::AnimDecoded { .. }));
+            let Some(win) = app
+                .windows
+                .get_mut(&id)
+                .filter(|win| win.viewer().is_some() || !is_animation)
+            else {
+                // The window or its file closed mid-flight, but a store
+                // completion still owns shared state: dropping it would leave
+                // the entry's pending mark set, wedging the image for every
+                // other window.
                 return orphaned_media(app, message);
             };
             let vp_before = win.viewport_size;
@@ -85,7 +146,10 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             // but other windows can be waiting on the same file. Sweep them
             // after the owner's dispatch, so the shared state is installed.
             let anim_landed = match &message {
-                Message::Media(media::Message::AnimDecoded { path, .. }) => Some(path.clone()),
+                Message::Media(media::Message::AnimDecoded { key, path, .. }) => {
+                    let replaced = app.shared.anim_store.tier(key) > Tier::Evicted;
+                    Some((path.clone(), replaced))
+                }
                 _ => None,
             };
             let texture_landed = match &message {
@@ -139,15 +203,14 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             } else {
                 wrapped
             };
-            if let Some(key) = texture_landed {
-                for (&wid, win) in app.windows.iter_mut() {
-                    if wid != id {
-                        media::promote_if_waiting(win, &app.shared, &key);
-                    }
-                }
-            }
+            let wrapped = match texture_landed {
+                Some(key) => Task::batch([wrapped, show_landed_texture(app, Some(id), &key)]),
+                None => wrapped,
+            };
             match anim_landed {
-                Some(path) => Task::batch([wrapped, start_waiting_anims(app, Some(id), &path)]),
+                Some((path, replaced)) => {
+                    Task::batch([wrapped, start_waiting_anims(app, Some(id), &path, replaced)])
+                }
                 None => wrapped,
             }
         }
@@ -159,7 +222,9 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             app.shared.config.managed.window.maximized,
             app.shared.config.managed.window.fullscreen,
             super::theme(app, id).palette().background,
+            None,
         ),
+        Envelope::OpenedBeside { id, from } => beside::opened(app, id, from),
         Envelope::Closed(id) => {
             app.windows.remove(&id);
             app.shared.pipeline.drop_scope(id);
@@ -198,7 +263,10 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     }
 }
 
-fn sorting_changed(a: &crate::config::DisplayConfig, b: &crate::config::DisplayConfig) -> bool {
+pub(crate) fn sorting_changed(
+    a: &crate::config::DisplayConfig,
+    b: &crate::config::DisplayConfig,
+) -> bool {
     #[cfg(windows)]
     if a.explorer_sort != b.explorer_sort {
         return true;
@@ -215,6 +283,7 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
     let sort_changed = sorting_changed(&sort_before, &config.standard.display);
     let strip_shown =
         !app.shared.config.standard.chrome.filmstrip && config.standard.chrome.filmstrip;
+    let had_favorites = crate::components::favorites::is_enabled(&app.shared);
     adopt_runtime_config(&app.shared.pipeline, &config);
     app.shared.config = config;
     let mut tasks = Vec::new();
@@ -226,6 +295,9 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             ));
         }
         super::recalc_viewport(win, &app.shared);
+        crate::components::folder_panel::on_config_change(win, &app.shared);
+        let gallery = crate::components::gallery::on_config_change(win, &mut app.shared);
+        tasks.push(Envelope::wrap(*id, gallery));
         // A chrome or zoom-mode change moves the placement, like a resize.
         tasks.push(Envelope::wrap(*id, settle_tiles(win)));
         if strip_shown {
@@ -233,6 +305,14 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             tasks.push(Envelope::wrap(*id, scroll));
         }
     }
+    let thumbnail_budget = app.shared.config.advanced.resource.thumbnail_budget();
+    if thumbnail_budget != app.shared.thumbs.budget() {
+        tasks.extend(set_thumbnail_budget(app, thumbnail_budget));
+    }
+    tasks.push(crate::components::favorites::on_config_change(
+        app,
+        had_favorites,
+    ));
     Task::batch(tasks)
 }
 
@@ -288,12 +368,31 @@ fn pump_store(app: &mut App) -> Task<Envelope> {
     // holder let go. This pump only ever frees (demand falls on a drop, never rises),
     // so it yields no jobs to run. Draining it is enough.
     let _ = app.shared.anim_store.pump();
+    crate::components::gallery::collect(&mut app.shared);
     let outcome = app.shared.store.pump();
     run_shared_jobs(app, outcome)
 }
 
-/// Apply a store completion whose window no longer exists. The shared cell,
-/// tier, and pending mark move exactly as they would have. Only the closed
+/// Show the texture that just landed in every window waiting on it, except
+/// `skip`, which the completion already handled.
+fn show_landed_texture(
+    app: &mut App,
+    skip: Option<iced::window::Id>,
+    key: &crate::media::store::ImageKey,
+) -> Task<Envelope> {
+    let mut tasks = Vec::new();
+    for (&wid, win) in app.windows.iter_mut() {
+        if Some(wid) != skip {
+            media::promote_if_waiting(win, &app.shared, key);
+            // A new pyramid starts without the tiles this view needs.
+            tasks.push(Envelope::wrap(wid, fire_tiles(win, &app.shared)));
+        }
+    }
+    Task::batch(tasks)
+}
+
+/// Apply a store completion whose window or viewer no longer exists. The shared
+/// cell, tier, and pending mark move exactly as they would have. Only the closed
 /// window's display effects are dropped.
 fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
     // An archive-video extraction that outlives its window wrote a real temp
@@ -309,10 +408,21 @@ fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
     let Message::Media(message) = message else {
         return Task::none();
     };
+    if let media::Message::ThumbLoaded {
+        source,
+        path,
+        renews: true,
+        ..
+    } = &message
+    {
+        let key = crate::media::pipeline::thumb_key(source, path);
+        app.shared.thumbs.mark_outdated(key);
+        return Task::none();
+    }
     // An animation the closed window decoded can have other windows waiting
-    // on it (their still leases went inert when the store forgot the key).
-    // Register the frames through the first waiting window instead of
-    // dropping them, then start any others.
+    // on it (their still leases went inert when the store forgot the key), or
+    // playing an older version. Register the frames through one of them instead
+    // of dropping them, then start any others.
     if let media::Message::AnimDecoded {
         key,
         path,
@@ -321,42 +431,63 @@ fn orphaned_media(app: &mut App, message: Message) -> Task<Envelope> {
         ..
     } = &message
     {
+        let stale = app.shared.store.is_stale(key);
         app.shared.store.abandon(key);
-        let adopter = app.windows.iter_mut().find_map(|(&wid, win)| {
-            let viewer = win.viewer_mut()?;
-            (viewer.nav.current() == *path).then_some((wid, viewer))
-        });
+        let on_screen = |win: &Window| win.viewer().is_some_and(|v| v.nav.current() == *path);
+        let leases = |win: &Window| win.viewer().is_some_and(|v| v.anim_player.has_cached(path));
+        let adopter = app
+            .windows
+            .iter_mut()
+            .filter(|(_, win)| on_screen(win) || leases(win))
+            .max_by_key(|(_, win)| on_screen(win))
+            .and_then(|(&wid, win)| Some((wid, win.viewer_mut()?)));
         let Some((wid, viewer)) = adopter else {
             // Nobody waits on the frames, so they drop here, exactly as if
             // no window had ever asked.
             return Task::none();
         };
         viewer.cache.remove(path);
+        let replaced = app.shared.anim_store.tier(key) > Tier::Evicted;
         let ram = crate::media::store::AnimRam {
             frames: anim.clone(),
             decode_time: Some(*decode_time),
         };
         let play =
             media::register_animation(viewer, &mut app.shared.anim_store, key.clone(), path, ram);
+        let waiting = start_waiting_anims(app, Some(wid), path, replaced);
+        let again = match app.windows.get_mut(&wid) {
+            Some(win) if stale => refresh::files_changed(win, &mut app.shared, [path.clone()]),
+            _ => Task::none(),
+        };
         return Task::batch([
             Envelope::wrap(wid, play),
-            start_waiting_anims(app, Some(wid), path),
+            waiting,
+            Envelope::wrap(wid, again),
         ]);
     }
-    match apply_store_transition(&mut app.shared, &message) {
-        Some(outcome) => run_shared_jobs(app, outcome),
-        None => Task::none(),
+    let Some(outcome) = apply_store_transition(&mut app.shared, &message) else {
+        return Task::none();
+    };
+    let jobs = run_shared_jobs(app, outcome);
+    match message {
+        media::Message::TextureReady { key, .. } => {
+            Task::batch([jobs, show_landed_texture(app, None, &key)])
+        }
+        _ => jobs,
     }
 }
 
 /// Start playback in every window sitting on `path` whose animation is not
 /// running yet, reusing the just-registered shared frames. Their still
 /// leases went inert when the still store forgot the key, so they are
-/// dropped here. `skip` is the window the completion already handled.
+/// dropped here. `skip` is the window the completion already handled. When the
+/// frames `replaced` those of an older version of the file, windows already
+/// playing it start over.
 fn start_waiting_anims(
     app: &mut App,
     skip: Option<iced::window::Id>,
     path: &std::path::Path,
+    replaced: bool,
 ) -> Task<Envelope> {
     let mut tasks = Vec::new();
     for (&wid, win) in app.windows.iter_mut() {
@@ -370,7 +501,12 @@ fn start_waiting_anims(
             continue;
         }
         viewer.cache.remove(path);
-        if let Some(task) = try_start_shared_anim(&mut app.shared.anim_store, viewer, path) {
+        let play = if replaced && viewer.anim_player.is_active_on(path) {
+            viewer.anim_player.try_start_from_cache(path)
+        } else {
+            try_start_shared_anim(&mut app.shared.anim_store, viewer, path)
+        };
+        if let Some(task) = play {
             tasks.push(Envelope::wrap(wid, task.map(Message::Anim)));
         }
     }
@@ -433,33 +569,40 @@ fn run_shared_jobs(app: &mut App, outcome: crate::media::store::StoreOutcome) ->
     Envelope::wrap(id, task)
 }
 
+/// Open an empty window with the geometry in `config`, and `set_up` its state.
+fn add_window(
+    app: &mut App,
+    config: &AppConfig,
+    set_up: impl FnOnce(&mut Window),
+) -> (iced::window::Id, Task<iced::window::Id>) {
+    let (id, opened) = iced::window::open(super::boot::window_settings(config));
+    let mut win = super::boot::new_window(id, config);
+    set_up(&mut win);
+    super::recalc_viewport(&mut win, &app.shared);
+    app.windows.insert(id, win);
+    (id, opened)
+}
+
 /// Open a new window for a forwarded launch at the last-saved size (the OS
 /// places it). A forward with no path opens an empty window.
 fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
-    let (id, opened) = iced::window::open(super::boot::window_settings(&app.shared.config));
-    let mut win = super::boot::new_window(id, &app.shared.config);
-    #[cfg(windows)]
-    {
-        win.explorer_source = crate::platform::explorer_sort::foreground_window();
-    }
-    super::recalc_viewport(&mut win, &app.shared);
-    let open = match path {
-        Some(path) => {
-            let opening_since = iced::time::Instant::now();
-            win.opening_since = Some(opening_since);
-            Envelope::wrap(
-                id,
-                open_path(
-                    path,
-                    &app.shared.config.standard.display,
-                    opening_since,
-                    app.shared.pipeline.disk(),
-                ),
-            )
+    let opening_since = path.is_some().then(iced::time::Instant::now);
+    let config = app.shared.config.clone();
+    let (id, opened) = add_window(app, &config, |win| {
+        #[cfg(windows)]
+        {
+            win.explorer_source = crate::platform::explorer_sort::foreground_window();
+        }
+        win.opening_since = opening_since;
+    });
+    let open = match path.zip(opening_since) {
+        Some((path, opening_since)) => {
+            let disk = app.shared.pipeline.disk();
+            let load = open_path(path, &config.standard.display, opening_since, disk);
+            Envelope::wrap(id, load)
         }
         None => Task::none(),
     };
-    app.windows.insert(id, win);
     // A forwarded window must come to the front: open it, then steal focus once
     // it exists, so a later launch never opens behind the current window.
     Task::batch([
@@ -501,13 +644,34 @@ fn open_from_system(app: &mut App, paths: Vec<PathBuf>) -> Task<Envelope> {
 /// Handle a message for one window: auto-dismiss transient UI, then dispatch
 /// to the component that owns it.
 fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
+    let task = dispatch_one(win, shared, message);
+    let gallery = crate::components::gallery::settle(win, shared);
+    Task::batch([task, gallery])
+}
+
+fn dispatch_one(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Message> {
+    // Before the menus, so a shortcut that is turned off doesn't close one.
+    let is_off = match message {
+        Message::Favorites(_) => !crate::components::favorites::is_enabled(shared),
+        Message::FolderPanel(_) => !crate::components::folder_panel::is_enabled(shared),
+        _ => false,
+    };
+    if is_off {
+        return Task::none();
+    }
+
+    let menu_was_open = win.open_menu.is_some() || win.context_menu_pos.is_some();
     // Auto-dismiss any open dropdown when the user interacts outside the menu,
     // but never on a background event like the minimize poll.
     if win.open_menu.is_some() && !is_menu_message(&message) && !is_background_message(&message) {
         win.open_menu = None;
     }
 
+    // The toolbar switch acts when it is pressed, and the menu stays open for it.
+    let switch_released = matches!(message, Message::Viewer(ViewerMessage::DragEnd))
+        && std::mem::take(&mut win.context_menu_switch_held);
     if win.context_menu_pos.is_some()
+        && !switch_released
         && !is_context_menu_message(&message)
         && !is_background_message(&message)
     {
@@ -531,12 +695,30 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
             win.help_open = false;
             return Task::none();
         }
+        if win.gallery_open() && menu_was_open {
+            return Task::none();
+        }
+        if let Some(closed) = crate::components::gallery::escape(win, shared) {
+            return closed;
+        }
     }
+
+    win.folder_panel.make_way_for(&message);
 
     // A modal dialog owns the keyboard: hotkey actions go inert so keys the
     // text input doesn't capture never navigate, delete, or nudge the video.
-    if win.modal.is_some() && is_modal_blocked(&message) {
+    // So does the folder panel.
+    let keyboard_taken = win.modal.is_some() || win.folder_panel.holds_back(&message);
+    if keyboard_taken && is_modal_blocked(&message) {
         return Task::none();
+    }
+
+    if win.gallery_open() && is_gallery_blocked(&message, win.menu_file().is_some()) {
+        return Task::none();
+    }
+
+    if is_image_action(&message) {
+        crate::components::favorites::keep_image(win);
     }
 
     match message {
@@ -546,6 +728,11 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         Message::Toolbar(message) => crate::components::toolbar::update(win, shared, message),
         Message::NavSlider(message) => crate::components::nav_slider::update(win, shared, message),
         Message::Filmstrip(message) => crate::components::filmstrip::update(win, shared, message),
+        Message::Favorites(message) => crate::components::favorites::update(win, shared, message),
+        Message::FolderPanel(message) => {
+            crate::components::folder_panel::update(win, shared, message)
+        }
+        Message::Gallery(message) => crate::components::gallery::update(win, shared, message),
         Message::Modal(message) => crate::components::modal::update(win, shared, message),
         Message::Settings(message) => crate::components::settings::update(win, shared, message),
         Message::ContextMenu(message) => {
@@ -718,6 +905,22 @@ mod tests {
                 "the inert still lease is gone"
             );
         }
+    }
+
+    #[test]
+    fn an_animation_another_window_plays_is_prefetched_without_a_decode() {
+        let gif = std::path::Path::new("b.gif");
+        let (mut app, playing) = into_app(viewing_app(&["b.gif"], 0));
+        lease_pending(&mut app, playing, "b.gif");
+        let _ = route(&mut app, Envelope::Win(playing, anim_decoded("b.gif")));
+
+        let mut other = viewing_app(&["a.png", "b.gif"], 0).window;
+        let (id, view) = (other.id, other.viewport_size);
+        let viewer = other.viewer_mut().unwrap();
+        let vram = Default::default();
+        let _ = fire_prefetch(id, &mut app.shared, viewer, 1, view, vram);
+        assert!(viewer.anim_player.has_cached(gif));
+        assert!(!viewer.in_flight.contains(gif));
     }
 
     #[test]
@@ -981,6 +1184,22 @@ mod tests {
         config.standard.chrome.footer = !config.standard.chrome.footer;
         let _ = route(&mut app, Envelope::ConfigReloaded(Box::new(config)));
         assert_eq!(strip_offsets(&app, [first, second]), [5000.0; 2]);
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn clearing_the_saved_thumbs_reaches_every_window() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        for win in app.windows.values_mut() {
+            let prepared = &mut win.viewer_mut().unwrap().prepared_thumbs;
+            prepared.insert("0000.png".into());
+        }
+        // The window that asked may be closed by now.
+        app.windows.remove(&first);
+        let cleared = crate::app::SettingsMessage::DiskThumbsCleared;
+        let _ = route(&mut app, Envelope::Win(first, Message::Settings(cleared)));
+        let viewer = app.windows[&second].viewer().unwrap();
+        assert!(viewer.prepared_thumbs.is_empty());
     }
 
     #[test]

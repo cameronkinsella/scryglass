@@ -27,7 +27,7 @@ same values.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `prefetch_depth` | integer | `5` | How many images to decode ahead/behind the current one in each direction, so navigation is instant. `0` turns prefetch off. |
-| `disk_thumbs` | bool | `true` | Persist thumbnails to disk so the filmstrip is instant on re-open. |
+| `disk_thumbs` | bool | `true` | Save filmstrip and gallery thumbnails to disk so they load faster next time. When off, very large folders only show filmstrip thumbnails near the current image (up to `thumbnail_memory_limit`). |
 
 ### Display (`[standard.display]`)
 
@@ -89,10 +89,13 @@ unrelated automatic refreshes. Manually changing the sort rereads all metadata.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `toolbar` | bool | `true` | Top toolbar. |
+| `gallery_button` | bool | `true` | Toolbar button that opens the gallery. `G` works either way. |
 | `filmstrip` | bool | `true` | Thumbnail filmstrip. |
 | `slider` | bool | `true` | Position slider. |
 | `footer` | bool | `true` | Footer status bar. |
+| `folder_button` | bool | `true` | Toolbar button that opens the folder panel, while it is on. `B` works either way. |
 | `info` | bool | `false` | EXIF info panel. |
+| `favorites_button` | bool | `false` | Toolbar button that opens the favorites, while they are on. `Shift+S` works either way. |
 
 ## Advanced settings (`[advanced]`)
 
@@ -128,6 +131,7 @@ use the same controls, with different defaults.
 | `prefetch_scaler` | `"gpu"` \| `"cpu"` | `"gpu"` | Where a prefetched neighbor's view-res copy is produced. Both give identical pixels. `gpu` renders it through the display shader, briefly holding the neighbor's full decode in VRAM (up to ~268 MB per neighbor, two at once). `cpu` resamples at background priority with no extra VRAM but seconds of CPU per neighbor. |
 | `prefetch_parallelism` | `"auto"` or a count | `"auto"` | How many prefetch neighbors decode at once, nearest first. Bounds the CPU burst and the peak RAM held by in-flight decodes (each holds its full decoded pixels until cached). `auto` is half the logical cores, at least 2; lower it on memory-tight machines, raise it to warm deep navigation faster. |
 | `large_image_ram_budget` | percent or size | `"50%"` | Ceiling for a single image's decoded pixels in RAM. An image whose decode would exceed it opens downscaled to fit instead of failing (a 1-gigapixel image decodes to 4 GB). Accepts a share of the machine's RAM (`"50%"`) or an absolute size (`"2GB"`, `"500MB"`). Units `B`/`KB`/`MB`/`GB`/`TB` are powers of 1000, the `KiB` family powers of 1024. The budget only binds past the texture limit, so images within 8192 px per side (at most ~268 MB decoded) are never downscaled by it. |
+| `thumbnail_memory_limit` | size | `"128MiB"` | What the thumbnails of all windows together may take in RAM. The default holds at least 500. A lower limit saves memory, but thumbnails that were dropped to stay within it have to load again, which shows most in folders with more images than fit. Takes the same units as `large_image_ram_budget`. Anything below `"32MiB"` counts as `"32MiB"`. |
 
 #### `[advanced.resource.{unfocused,minimized}.{still,animated,video}]`
 
@@ -177,6 +181,73 @@ the OS reclaims idle memory on its own.
 |---|---|---|---|
 | `trim_when` | `"never"` \| `"all-unfocused"` \| `"all-minimized"` | `"never"` | The background condition that arms the trim. `all-unfocused` fires whenever scryglass is not the foreground app (any window still visible). `all-minimized` fires only once every window is minimized (fully hidden), hiding the re-fault behind the restore you are already waiting on. |
 | `trim_after` | duration | `"10s"` | How long the condition must hold, uninterrupted, before the trim fires. A refocus or restore within this grace period cancels it. |
+
+### Gallery (`[advanced.gallery]`)
+
+`G` shows the folder as rows of images. Images come from three places, quickest
+first: copies in memory, smaller copies saved on disk, and the files themselves.
+The arrow keys highlight an image and `Enter` opens it. `Page Up`, `Page Down`,
+`Home` and `End` scroll. A right-click opens the context menu of an image, and
+while it is open, shortcuts such as `Delete` and `F2` act on that image.
+`Ctrl`-click (macOS: `Cmd`) and middle-click open an image in a new window.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `true` | Offer the gallery. When off, `G` and its button do nothing and it uses no resources. |
+| `row_height` | `100` to `400` | `200` | Height rows aim for, in logical pixels. |
+| `portrait_growth` | `0` to `2` | `1` | How much taller rows of portraits get. `0` keeps every row the same height. |
+| `memory_limit` | size | `"512MB"` | What all open galleries together may keep, in RAM and VRAM. The least recently seen images go first. Images on screen always stay, even past the limit, so `"0MB"` keeps only those. |
+| `disk_limit` | size | `"512MB"` | What the saved copies may take on disk. The least recently seen go first. `"0MB"` saves nothing. Turning off `disk_thumbs` does the same. |
+| `evict_after_close` | duration \| `"never"` | `"2m"` | Free a closed gallery's images after this long. Opening it again within that time is instant. Its VRAM is freed right away. |
+| `evict_unfocused` | duration \| `"never"` | `"never"` | Free an unfocused gallery's images after this long, except the ones on screen. |
+| `evict_minimized` | duration \| `"never"` | `"1m"` | Free a minimized gallery's images after this long. Its VRAM is freed right away. |
+
+Sizes use the same units as `large_image_ram_budget`. A saved copy is large enough
+for a row of portraits at your display's scaling, so larger values for `row_height`
+and `portrait_growth` make each copy take more memory and disk space.
+
+### Favorites (`[advanced.favorites]`)
+
+A list of images to come back to, from any folder. `S` or the star in the footer
+adds or removes the current image, and `Shift+S` browses the list. `Enter`, or
+**Open folder** in the right-click menu, leaves it for the folder of the image.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `false` | Offer favorites. When off, their shortcuts and buttons are gone and they use no resources. The saved list is kept, but doesn't follow renamed or deleted files. |
+
+The list is saved as `favorites.toml` beside `config.toml`. It is read when
+scryglass starts, so close scryglass before editing it by hand. Files that can't
+be found are left out while browsing but stay in the list, since their drive may
+only be disconnected. Images inside archives can't be added. An image that
+another program changes isn't refreshed while browsing the list.
+
+### Folder panel (`[advanced.folder_panel]`)
+
+A list of the subfolders and archives around the open image, for switching to
+another one without leaving the window. `B` or the folder name at the right of
+the toolbar opens it, and `Esc` closes it. The image stays until you pick
+something.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enabled` | bool | `false` | Offer the panel. When off, its shortcut and toolbar button are gone and it uses no resources. |
+| `show_hidden` | bool | `false` | Also list what is hidden: on Windows, entries with the hidden attribute and shares whose name ends with `$`, elsewhere names that start with a dot. Applies the next time the panel opens. |
+
+`Up`, `Down`, `Page Up` and `Page Down` select, `Right` looks inside a folder, `Left` goes up, and
+`Enter` opens the selected folder or archive. A click on a folder in the path
+above the list goes up to it. `Open` at the end of the path, or `Ctrl+Enter`
+(`Cmd+Enter` on macOS), opens the listed folder itself. So does `Enter` while
+nothing in the list is highlighted. `Open` is greyed out where that isn't possible,
+for example in a folder without images or videos, and its tooltip says why.
+Typing filters the list by name, and several words can match in any order. When
+an archive is open, `Left` and then `Enter` go back to the image you came from.
+
+On Windows, the drive icon at the start of the path lists the drives and the
+network servers Windows is connected to. `Left` at the top of a drive goes there
+too. Picking a drive or a server there looks inside it. Other servers on the
+network aren't searched for. If a server needs a login, open it in Explorer once
+to sign in.
 
 ### Startup (`[advanced.startup]`)
 

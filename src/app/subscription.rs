@@ -1,6 +1,6 @@
 //! Subscriptions: translate runtime events (keyboard, mouse, file drops,
-//! window) into messages, and drive the timers for spinners, animation,
-//! and video frame pacing.
+//! window) into messages, and drive the timers for animation and video frame
+//! pacing.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -11,7 +11,7 @@ use iced::keyboard::Key;
 use iced::keyboard::key::Named;
 use iced::{Event, Subscription, event, keyboard, mouse, window};
 
-use super::folder_watch::FolderWatch;
+use super::folder_watch::{Changes, FolderWatch};
 use crate::anim::AnimMessage;
 use std::sync::Arc;
 
@@ -130,24 +130,12 @@ fn window_subscriptions(
         );
     }
 
-    // The opening spinner runs before any viewer exists.
-    if win.opening_since.is_some() {
-        subs.push(
-            iced::time::every(Duration::from_millis(33))
-                .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-        );
-    }
-
     if let Some(viewer) = win.viewer() {
-        if viewer.pending_since.is_some() && win.opening_since.is_none() {
-            subs.push(
-                iced::time::every(Duration::from_millis(33))
-                    .map(|_| Message::Media(MediaMessage::SpinnerTick)),
-            );
-        }
-
+        // It covers the image, so nothing behind it has to move.
+        let gallery = viewer.gallery.as_ref().filter(|gallery| gallery.open);
         if viewer.pending_since.is_none()
             && !win.minimized
+            && gallery.is_none()
             && viewer.anim_player.is_animating()
             && let Some(delay) = viewer.anim_player.current_delay()
         {
@@ -280,6 +268,8 @@ fn config_watch_stream() -> impl Stream<Item = Envelope> {
 }
 
 /// Buffered changes from the scan and later filesystem events share one stream.
+/// Changed files are announced at once, and again with the rescan when the
+/// folder has gone quiet.
 fn watch_stream(watch: &Arc<FolderWatch>) -> impl Stream<Item = Message> + use<> {
     let watch = watch.clone();
     iced::stream::channel(
@@ -290,11 +280,26 @@ fn watch_stream(watch: &Arc<FolderWatch>) -> impl Stream<Item = Message> + use<>
             };
             let dir = watch.dir.clone();
             while rx.recv().await.is_some() {
+                let mut burst = Changes::default();
                 // Drain the burst until the folder goes quiet, then refresh once.
-                while let Ok(again) =
-                    tokio::time::timeout(Duration::from_millis(300), rx.recv()).await
-                {
-                    if again.is_none() {
+                loop {
+                    let changed = watch.take_changed();
+                    if !changed.is_empty() {
+                        burst.extend(&changed);
+                        let message = Message::Media(MediaMessage::FilesChanged(changed));
+                        if output.send(message).await.is_err() {
+                            return;
+                        }
+                    }
+                    match tokio::time::timeout(Duration::from_millis(300), rx.recv()).await {
+                        Ok(Some(())) => {}
+                        Ok(None) => return,
+                        Err(_) => break,
+                    }
+                }
+                if !burst.is_empty() {
+                    let message = Message::Media(MediaMessage::FilesSettled(burst));
+                    if output.send(message).await.is_err() {
                         return;
                     }
                 }
@@ -325,7 +330,13 @@ fn is_backward_key(key: &Key) -> bool {
 /// Whether a focused widget captured this keyboard event, so the global
 /// shortcut table should leave it alone (the rename input owns its keys).
 fn shortcut_suppressed(event: &Event, status: event::Status) -> bool {
-    status == event::Status::Captured && matches!(event, Event::Keyboard(_))
+    status == event::Status::Captured
+        && matches!(
+            event,
+            Event::Keyboard(
+                keyboard::Event::KeyPressed { .. } | keyboard::Event::KeyReleased { .. }
+            )
+        )
 }
 
 /// Floor between bare cursor-move messages: every message redraws every
@@ -356,6 +367,10 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
         return None;
     }
     match &event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
+            Some(Message::Window(WindowMessage::ModifiersChanged(*modifiers)))
+        }
+
         // --- Keyboard: initial press ---
         Event::Keyboard(keyboard::Event::KeyPressed {
             key, repeat: false, ..
@@ -450,53 +465,123 @@ fn handle_event(event: Event, status: event::Status, _id: window::Id) -> Option<
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn unchanged_folder_does_not_trigger_an_attachment_rescan() {
+    /// The next message from a watched folder. The limit only ends a test that
+    /// would wait forever.
+    async fn next_message(stream: &mut (impl Stream<Item = Message> + Unpin)) -> Message {
         use iced::futures::StreamExt;
+        tokio::time::timeout(Duration::from_secs(60), stream.next())
+            .await
+            .expect("the watcher should report this")
+            .unwrap()
+    }
+
+    /// The next message that asks for a rescan, past the ones naming files.
+    async fn next_rescan(stream: &mut (impl Stream<Item = Message> + Unpin)) -> Message {
+        loop {
+            let message = next_message(stream).await;
+            if !matches!(message, Message::Media(_)) {
+                return message;
+            }
+        }
+    }
+
+    /// Wait until the folder has settled after a change to `path`. Returns the
+    /// files named as changed up to then.
+    async fn settled(
+        stream: &mut (impl Stream<Item = Message> + Unpin),
+        path: &std::path::Path,
+    ) -> std::collections::HashSet<std::path::PathBuf> {
+        let mut named = std::collections::HashSet::new();
+        loop {
+            match next_message(stream).await {
+                Message::Media(MediaMessage::FilesChanged(changes)) => named.extend(changes.files),
+                Message::Media(MediaMessage::FilesSettled(changes))
+                    if changes.files.contains(path) =>
+                {
+                    return named;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Write `name` and wait for its event. The system reports events in order,
+    /// so none from before are left, however late it reports them.
+    async fn catch_up(
+        stream: &mut (impl Stream<Item = Message> + Unpin),
+        dir: &std::path::Path,
+        name: &str,
+    ) -> std::collections::HashSet<std::path::PathBuf> {
+        let marker = dir.join(name);
+        std::fs::write(&marker, []).unwrap();
+        let named = settled(stream, &marker).await;
+        next_rescan(stream).await;
+        named
+    }
+
+    #[tokio::test]
+    async fn every_way_of_saving_names_the_file_at_once_and_when_settled() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.png"), []).unwrap();
-        // macOS can report a write from just before the watch began.
-        #[cfg(target_os = "macos")]
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        let [in_place, replaced] = ["a.png", "b.png"].map(|name| dir.path().join(name));
+        std::fs::write(&in_place, [0]).unwrap();
+        std::fs::write(&replaced, [0]).unwrap();
         let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
-        let _ = crate::nav::scan_directory(dir.path()).unwrap();
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
-        assert!(
-            tokio::time::timeout(Duration::from_millis(450), stream.next())
-                .await
-                .is_err()
-        );
+        catch_up(&mut stream, dir.path(), "marker.png").await;
+
+        std::fs::write(&in_place, [1; 2]).unwrap();
+        assert!(settled(&mut stream, &in_place).await.contains(&in_place));
+
+        let temp = dir.path().join("b.tmp");
+        std::fs::write(&temp, [2; 3]).unwrap();
+        std::fs::rename(&temp, &replaced).unwrap();
+        assert!(settled(&mut stream, &replaced).await.contains(&replaced));
+    }
+
+    #[tokio::test]
+    async fn unchanged_folder_does_not_trigger_an_attachment_rescan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        std::fs::write(&path, []).unwrap();
+        let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        let stream = watch_stream(&watch);
+        tokio::pin!(stream);
+        catch_up(&mut stream, dir.path(), "before.png").await;
+        let files = crate::nav::scan_directory(dir.path()).unwrap();
+        assert!(files.contains(&path));
+        std::fs::read(&path).unwrap();
+        let named = catch_up(&mut stream, dir.path(), "after.png").await;
+        assert!(!named.contains(&path), "{named:?}");
     }
 
     #[tokio::test]
     async fn folder_watch_buffers_opening_changes_and_reports_external_changes() {
-        use iced::futures::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let watch = FolderWatch::new(dir.path().to_path_buf()).unwrap();
-        std::fs::write(dir.path().join("during_open.png"), []).unwrap();
+        let during_open = dir.path().join("during_open.png");
+        std::fs::write(&during_open, []).unwrap();
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
-        for step in 0..3 {
-            if step == 1 {
-                std::fs::write(dir.path().join("added.png"), []).unwrap();
-            }
-            if step == 2 {
-                std::fs::remove_file(dir.path().join("added.png")).unwrap();
-            }
-            let event = tokio::time::timeout(Duration::from_secs(5), stream.next())
-                .await
-                .expect("watcher should notify without polling")
-                .unwrap();
+        let is_rescan = |message: Message| {
             assert!(
-                matches!(event, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
+                matches!(message, Message::Open(OpenMessage::DirectoryChanged(path)) if path == dir.path())
             );
-        }
+        };
+        settled(&mut stream, &during_open).await;
+        is_rescan(next_rescan(&mut stream).await);
+
+        let added = dir.path().join("added.png");
+        std::fs::write(&added, []).unwrap();
+        settled(&mut stream, &added).await;
+        is_rescan(next_rescan(&mut stream).await);
+
+        std::fs::remove_file(&added).unwrap();
+        is_rescan(next_rescan(&mut stream).await);
     }
 
     #[tokio::test]
     async fn external_edits_and_replacements_refresh_cached_sort_metadata() {
-        use iced::futures::StreamExt;
         let dir = tempfile::tempdir().unwrap();
         let original = dir.path().join("a.png");
         let renamed = dir.path().join("b.png");
@@ -509,27 +594,33 @@ mod tests {
         let stream = watch_stream(&watch);
         tokio::pin!(stream);
         for step in 0..4 {
-            match step {
-                0 => std::fs::write(&original, [0; 2]).unwrap(),
-                1 => std::fs::rename(&original, &renamed).unwrap(),
-                2 => std::fs::remove_file(&renamed).unwrap(),
-                _ => std::fs::write(&original, [0; 3]).unwrap(),
-            }
-            tokio::time::timeout(Duration::from_secs(5), stream.next())
-                .await
-                .unwrap()
-                .unwrap();
-            let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
-            let values = watch.metadata.read(files, false);
-            if step == 2 {
-                assert!(values.is_empty());
-            } else {
-                assert_eq!(values.len(), 1);
-                assert_eq!(values[0].size, if step == 3 { 3 } else { 2 });
-                assert_eq!(
-                    values[0].path,
-                    if step == 1 { &renamed } else { &original }.clone()
-                );
+            let expected = match step {
+                0 => {
+                    std::fs::write(&original, [0; 2]).unwrap();
+                    vec![(original.clone(), 2)]
+                }
+                1 => {
+                    std::fs::rename(&original, &renamed).unwrap();
+                    vec![(renamed.clone(), 2)]
+                }
+                2 => {
+                    std::fs::remove_file(&renamed).unwrap();
+                    vec![]
+                }
+                _ => {
+                    std::fs::write(&original, [0; 3]).unwrap();
+                    vec![(original.clone(), 3)]
+                }
+            };
+            // A rescan for an earlier change can still arrive first.
+            loop {
+                next_rescan(&mut stream).await;
+                let files = crate::nav::scan_directory_unsorted(dir.path()).unwrap();
+                let values = watch.metadata.read(files, false);
+                let found: Vec<_> = values.into_iter().map(|v| (v.path, v.size)).collect();
+                if found == expected {
+                    break;
+                }
             }
         }
     }
@@ -587,6 +678,51 @@ mod tests {
             mouse::Button::Left,
         )));
         assert!(matches!(up, Some(Message::Viewer(ViewerMessage::DragEnd))));
+    }
+
+    /// Click at this point of the window, sending on all that comes of it.
+    fn click_at(app: &mut crate::app::App, id: window::Id, at: iced::Point) {
+        for event in iced_test::simulator::click() {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.point_at(at);
+            let _ = ui.simulate([event.clone()]);
+            let of_widgets: Vec<_> = ui.into_messages().collect();
+            let after = handle(event).map(|message| Envelope::Win(id, message));
+            for message in of_widgets.into_iter().chain(after) {
+                let _ = crate::app::update(app, message);
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_toolbar_switch_keeps_the_context_menu_open() {
+        use crate::app::test_support::{into_app, open_menu_on, viewing_app};
+        let mut app = viewing_app(&["/pics/a.png"], 0);
+        app.window.last_cursor_pos = iced::Point::new(200.0, 100.0);
+        open_menu_on(&mut app, "/pics/a.png");
+        let (mut app, id) = into_app(app);
+        let first_item = |app: &crate::app::App| {
+            let size = app.windows[&id].window_size;
+            let view = crate::app::view(app, id);
+            let mut ui = iced_test::Simulator::with_size(Default::default(), size, view);
+            ui.find("Copy image").unwrap().bounds()
+        };
+
+        for _ in 0..2 {
+            let shown = app.shared.config.standard.chrome.toolbar;
+            let item = first_item(&app);
+            // The switch is in the row above, with a line in between.
+            click_at(&mut app, id, item.center() - iced::Vector::new(0.0, 29.0));
+            assert_ne!(app.shared.config.standard.chrome.toolbar, shown);
+            assert!(app.windows[&id].context_menu_pos.is_some());
+        }
+
+        let item = first_item(&app);
+        let line = iced::Point::new(item.center_x(), item.center_y() - 14.5);
+        click_at(&mut app, id, line);
+        assert!(app.windows[&id].context_menu_pos.is_none());
     }
 
     #[test]
@@ -654,11 +790,19 @@ mod tests {
 
     #[test]
     fn captured_keyboard_events_are_suppressed() {
-        let key = Event::Keyboard(keyboard::Event::ModifiersChanged(
-            keyboard::Modifiers::default(),
-        ));
+        let key = Event::Keyboard(keyboard::Event::KeyReleased {
+            key: Key::Named(Named::Control),
+            modified_key: Key::Named(Named::Control),
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::ControlLeft),
+            location: keyboard::Location::Left,
+            modifiers: keyboard::Modifiers::default(),
+        });
         assert!(shortcut_suppressed(&key, event::Status::Captured));
         assert!(!shortcut_suppressed(&key, event::Status::Ignored));
+        // A text field in use must not hide which modifiers are down.
+        let modifiers = keyboard::Event::ModifiersChanged(keyboard::Modifiers::CTRL);
+        let modifiers = Event::Keyboard(modifiers);
+        assert!(!shortcut_suppressed(&modifiers, event::Status::Captured));
         // Mouse events pass through even when captured.
         let mouse = Event::Mouse(mouse::Event::CursorLeft);
         assert!(!shortcut_suppressed(&mouse, event::Status::Captured));

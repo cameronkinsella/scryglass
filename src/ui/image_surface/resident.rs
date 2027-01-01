@@ -35,6 +35,17 @@ enum Resident {
     Empty,
 }
 
+#[cfg(feature = "gallery")]
+impl crate::ui::gallery_surface::Texture for ResidentImage {
+    fn view(&self) -> Option<&wgpu::TextureView> {
+        self.input_view()
+    }
+
+    fn size(&self) -> Option<(u32, u32)> {
+        ResidentImage::size(self)
+    }
+}
+
 impl ResidentImage {
     /// The resident texture's size in texels, or `None` for a tile pyramid or
     /// the tokenless test keepalive. The downscale shader needs it to step

@@ -6,15 +6,40 @@ use iced::{Element, Length};
 use crate::app::SettingsMessage;
 use crate::config::{AppConfig, LanguageChoice};
 use crate::i18n::{fl, font};
-use crate::ui::{fit_labels, text, text_width, theme};
+use crate::ui::{
+    ACTION_PADDING, ButtonKind, fit_labels, format_file_size, text, text_button, text_width, theme,
+};
+
+/// Whether the gallery can save copies next to the thumbnails.
+pub(super) fn has_gallery(config: &AppConfig) -> bool {
+    cfg!(feature = "gallery") && config.advanced.gallery.enabled
+}
+
+fn cache_caption(gallery: bool, size: String) -> String {
+    if gallery {
+        fl!("settings-thumb-gallery-store", size = size)
+    } else {
+        fl!("settings-thumb-store", size = size)
+    }
+}
+
+/// What the message says once the cache is empty.
+#[cfg(feature = "disk-thumbs")]
+pub(super) fn cache_cleared(gallery: bool) -> String {
+    if gallery {
+        fl!("thumb-gallery-store-cleared")
+    } else {
+        fl!("thumb-store-cleared")
+    }
+}
 
 /// Wide enough for the longest row, up to what the smallest window can show.
 /// Anything longer wraps.
-fn card_width() -> f32 {
+fn card_width(gallery: bool) -> f32 {
     const PADDING: f32 = 2.0 * 18.0;
     // A switch is twice its size of 15 wide, with a gap of half that.
     const SWITCH: f32 = PADDING + 30.0 + 7.5;
-    const BUTTON: f32 = 24.0;
+    const BUTTON: f32 = 2.0 * ACTION_PADDING;
     const MAX: f32 = 460.0;
 
     let switches = [
@@ -30,6 +55,11 @@ fn card_width() -> f32 {
         let action = text_width(&action, 13.0) + BUTTON;
         width = fit_labels(width, PADDING + gap + action, 13.0, [caption]);
     };
+    if cfg!(feature = "disk-thumbs") {
+        const LONGEST: u64 = 1023 << 20;
+        let caption = cache_caption(gallery, format_file_size(LONGEST));
+        fit_pair(caption, fl!("settings-thumb-store-clear"), 8.0);
+    }
     if cfg!(windows) {
         for (caption, action) in [
             (
@@ -82,11 +112,8 @@ pub fn settings<'a>(
                    value: String,
                    dec: Option<SettingsMessage>,
                    inc: Option<SettingsMessage>| {
-        let small = |t: &str, msg: Option<SettingsMessage>| {
-            button(text(t.to_string()).size(13))
-                .on_press_maybe(msg)
-                .padding([1, 8])
-                .style(button::secondary)
+        let small = |label: &'static str, msg: Option<SettingsMessage>| {
+            text_button(label, ButtonKind::Step).on_press_maybe(msg)
         };
         row![
             text(label).size(13).width(Length::Fill),
@@ -156,7 +183,7 @@ pub fn settings<'a>(
     ]
     .spacing(10)
     .padding(18)
-    .width(Length::Fixed(card_width()));
+    .width(Length::Fixed(card_width(has_gallery(config))));
 
     #[cfg(feature = "disk-thumbs")]
     {
@@ -168,17 +195,15 @@ pub fn settings<'a>(
             |_| SettingsMessage::ToggleDiskThumbs,
         ));
         let size_label = disk_cache_size
-            .map(crate::ui::format_file_size)
+            .map(format_file_size)
             .unwrap_or_else(|| "…".to_string());
         rows = rows.push(
             row![
-                text(fl!("settings-thumb-store", size = size_label))
+                text(cache_caption(has_gallery(config), size_label))
                     .size(13)
                     .width(Length::Fill),
-                button(text(fl!("settings-thumb-store-clear")).size(13))
-                    .on_press(SettingsMessage::ClearDiskThumbs)
-                    .padding([3, 12])
-                    .style(button::secondary),
+                text_button(fl!("settings-thumb-store-clear"), ButtonKind::Action)
+                    .on_press(SettingsMessage::ClearDiskThumbs),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -212,10 +237,8 @@ pub fn settings<'a>(
         rows = rows.push(
             row![
                 text(caption).size(13).width(Length::Fill),
-                button(text(action).size(13))
-                    .on_press(SettingsMessage::ToggleFileAssociations)
-                    .padding([3, 12])
-                    .style(button::secondary),
+                text_button(action, ButtonKind::Action)
+                    .on_press(SettingsMessage::ToggleFileAssociations),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -252,11 +275,9 @@ fn update_section<'a>(
     use crate::update_check::UpdateStatus;
 
     let checking = matches!(status, Some(UpdateStatus::Checking));
-    let check = button(text(fl!("update-check")).size(13))
+    let check = text_button(fl!("update-check"), ButtonKind::Action)
         // Disabled mid-check so a double press can't fire two requests.
-        .on_press_maybe((!checking).then_some(SettingsMessage::CheckForUpdates))
-        .padding([3, 12])
-        .style(button::secondary);
+        .on_press_maybe((!checking).then_some(SettingsMessage::CheckForUpdates));
 
     let Some(status) = status else {
         return check.into();
@@ -301,15 +322,19 @@ fn update_section<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::settings;
-    use crate::app::SettingsMessage;
-    use crate::config::{AppConfig, LanguageChoice};
-    use iced::Element;
+    use super::*;
     use iced_test::simulator;
 
     fn card<'a>(disk_cache_size: Option<u64>) -> Element<'a, SettingsMessage> {
+        card_with(&AppConfig::default(), disk_cache_size)
+    }
+
+    fn card_with<'a>(
+        config: &AppConfig,
+        disk_cache_size: Option<u64>,
+    ) -> Element<'a, SettingsMessage> {
         settings(
-            &AppConfig::default(),
+            config,
             disk_cache_size,
             false,
             #[cfg(feature = "update-check")]
@@ -335,19 +360,51 @@ mod tests {
     }
 
     // Toggler labels aren't surfaced to `find`, so the disk-thumbs section is
-    // checked through its findable store-size text.
+    // checked through its findable cache size.
+    #[cfg(all(feature = "disk-thumbs", feature = "gallery"))]
+    #[test]
+    fn the_cache_size_names_the_gallery_while_it_is_on() {
+        let mut ui = simulator(card(Some(2048)));
+        assert!(ui.find("Thumbnail and gallery cache: 2.0 KB").is_ok());
+    }
+
     #[cfg(feature = "disk-thumbs")]
     #[test]
-    fn shows_the_thumbnail_store_when_enabled() {
-        let mut ui = simulator(card(Some(2048)));
-        assert!(ui.find("Thumbnail store: 2.0 KB").is_ok());
+    fn the_cache_size_names_only_thumbnails_without_the_gallery() {
+        let mut config = AppConfig::default();
+        config.advanced.gallery.enabled = false;
+        let mut ui = simulator(card_with(&config, Some(2048)));
+        assert!(ui.find("Thumbnail cache: 2.0 KB").is_ok());
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn clearing_the_cache_names_what_it_held() {
+        assert_eq!(cache_cleared(true), "Thumbnail and gallery cache cleared");
+        assert_eq!(cache_cleared(false), "Thumbnail cache cleared");
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn the_cache_size_fits_beside_its_button_in_every_language() {
+        for language in crate::i18n::LANGUAGES {
+            crate::i18n::set(LanguageChoice::Fixed(language));
+            for gallery in [true, false] {
+                let caption = cache_caption(gallery, format_file_size(1023 << 20));
+                let clear = text_width(&fl!("settings-thumb-store-clear"), 13.0) + 24.0;
+                let row = 36.0 + text_width(&caption, 13.0) + clear;
+                let card = card_width(gallery);
+                assert!(row <= card, "{caption} takes {row} of {card}");
+            }
+        }
     }
 
     #[cfg(not(feature = "disk-thumbs"))]
     #[test]
-    fn hides_the_thumbnail_store_when_disabled() {
+    fn a_build_without_saved_thumbnails_shows_no_cache_size() {
         let mut ui = simulator(card(Some(2048)));
-        assert!(ui.find("Thumbnail store: 2.0 KB").is_err());
+        assert!(ui.find("Thumbnail cache: 2.0 KB").is_err());
+        assert!(ui.find("Thumbnail and gallery cache: 2.0 KB").is_err());
     }
 
     #[cfg(feature = "update-check")]

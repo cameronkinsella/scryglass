@@ -21,6 +21,10 @@ pub enum DecodeIntent {
     Display,
     /// A thumbnail: always the plain dimension cap.
     Thumbnail,
+    /// The gallery: shrunk to this many pixels tall. An animation decodes only
+    /// its first frame.
+    #[cfg(feature = "gallery")]
+    Gallery { height: u32 },
 }
 
 /// Knobs for a single decode.
@@ -35,6 +39,9 @@ pub struct DecodeOpts {
     pub ram_budget: u64,
     /// Who the decode is for.
     pub intent: DecodeIntent,
+    /// Fail on a file that is only partly written, even if the decoder would
+    /// make do with it.
+    pub refuse_partial: bool,
 }
 
 impl Default for DecodeOpts {
@@ -46,6 +53,7 @@ impl Default for DecodeOpts {
             ram_budget: crate::config::RamBudget::default()
                 .resolve(crate::config::total_system_ram()),
             intent: DecodeIntent::Display,
+            refuse_partial: false,
         }
     }
 }
@@ -58,6 +66,11 @@ pub trait ImageFormat: Send + Sync {
     fn sniff(&self, magic: &[u8]) -> bool;
     /// Decode a full file into media.
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError>;
+    /// The image's size as [`Self::decode`] would report it, without decoding
+    /// the pixels. `None` when that isn't possible.
+    fn dimensions(&self, _reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        None
+    }
     /// Claim this format's extensions BEFORE magic sniffing. For container
     /// formats whose magic collides with another format (RAW files are
     /// TIFF-structured), the explicit extension is the stronger signal.
@@ -65,6 +78,11 @@ pub trait ImageFormat: Send + Sync {
         false
     }
 }
+
+/// An opened file or archive entry.
+pub trait ReadSeek: std::io::Read + std::io::Seek {}
+
+impl<T: std::io::Read + std::io::Seek> ReadSeek for T {}
 
 /// The set of known formats.
 pub struct Registry {

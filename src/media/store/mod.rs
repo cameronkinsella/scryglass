@@ -395,6 +395,9 @@ pub enum Job<M: Medium = Still> {
         key: ImageKey,
         path: PathBuf,
         source: Source,
+        /// An older version of the file is loaded, which only a complete one
+        /// may replace.
+        replaces: bool,
     },
     /// Upload the held `ram` for `key` at `tier`, then call [`Store::on_minted`].
     /// `source` is the currently resident resource, if any: a full -> view demote
@@ -454,12 +457,6 @@ impl<M: Medium> Drop for Lease<M> {
     }
 }
 
-/// Consecutive mint failures after which an entry parks instead of re-emitting
-/// its upload. The upload task waits for the upload thread first, so a failure
-/// that reaches the store is persistent (e.g. the image exceeds the device
-/// texture limit) and reconciling would loop the same doomed upload forever. A fresh request resets the count, so renewed interest retries.
-const MAX_MINT_FAILURES: u32 = 3;
-
 struct Entry<M: Medium> {
     counters: Arc<TierCounters>,
     /// Holders own the strong `Arc<Cell<_>>` and the entry only borrows it, so a
@@ -472,14 +469,43 @@ struct Entry<M: Medium> {
     /// The tier a decode/upload is currently in flight for, so a reconcile does not
     /// fire a duplicate job while one is pending.
     pending: Option<Tier>,
-    /// Consecutive upload failures. At [`MAX_MINT_FAILURES`] the entry parks:
-    /// reconcile stops re-emitting the upload until a fresh request resets it.
-    mint_failures: u32,
+    /// The last upload failed. The upload task waits for the upload thread, so
+    /// the same upload would fail again (e.g. the image exceeds the device
+    /// texture limit). The entry parks until a fresh request clears this.
+    mint_failed: bool,
+    /// The file changed after the last decode of it was asked for.
+    stale: bool,
+    /// The folder has gone quiet since the file last changed.
+    settled: bool,
+    /// The new version of the changed file could not be loaded. Nothing reads
+    /// the file again until the folder settles or a holder renews its claim.
+    load_failed: bool,
+    /// The decoded new version of a changed file, held until its texture can
+    /// take the old one's place.
+    replacement: Option<M::Ram>,
 }
 
 impl<M: Medium> Entry<M> {
     fn is_leased(&self) -> bool {
         self.cell.strong_count() > 0
+    }
+
+    /// Whether the changed file is read again before anything else. A version
+    /// that has yet to go up comes first, or constant saves would keep every one
+    /// from showing.
+    fn reads_again(&self, want: Tier) -> bool {
+        let unseen = self.replacement.is_some() || M::tier(&self.state) == Tier::InRam;
+        let goes_up = unseen && want >= Tier::View && !self.mint_failed;
+        self.stale && !self.load_failed && !goes_up
+    }
+
+    /// A file that changed since, and won't again, can be read at once.
+    fn fail_load(&mut self) {
+        self.load_failed = !(self.stale && self.settled);
+    }
+
+    fn retry_load(&mut self) {
+        self.stale |= std::mem::take(&mut self.load_failed);
     }
 }
 
@@ -521,12 +547,17 @@ impl<M: Medium> Store<M> {
             path,
             source,
             pending: None,
-            mint_failures: 0,
+            mint_failed: false,
+            stale: false,
+            settled: false,
+            load_failed: false,
+            replacement: None,
         });
         entry.counters.inc(want);
         // A new claim is renewed interest: un-park a mint-failed entry so the
         // upload gets another try.
-        entry.mint_failures = 0;
+        entry.mint_failed = false;
+        entry.retry_load();
         // Reuse the live shared cell, or seed a fresh one with whatever is resident.
         let cell = entry.cell.upgrade().unwrap_or_else(|| {
             let cell = Arc::new(Cell::default());
@@ -564,13 +595,14 @@ impl<M: Medium> Store<M> {
     }
 
     /// Retarget through an explicit renewal of interest: a parked entry (its
-    /// uploads failed repeatedly) gets the failure count cleared first, the
-    /// way a fresh request does, so the reconcile tries again. Each renewal
-    /// allows one bounded round of attempts, so an image that can never mint
-    /// still cannot loop.
+    /// upload failed) is cleared first, the way a fresh request does, so the
+    /// reconcile tries again. So is a changed file that could not be loaded. Each
+    /// renewal allows one attempt, so an image that can never load or mint still
+    /// cannot loop.
     pub fn renew(&mut self, lease: &Lease<M>, to: Tier) -> StoreOutcome<M> {
         if let Some(entry) = self.entries.get_mut(&lease.key) {
-            entry.mint_failures = 0;
+            entry.mint_failed = false;
+            entry.retry_load();
         }
         self.retarget(lease, to)
     }
@@ -583,16 +615,57 @@ impl<M: Medium> Store<M> {
     pub fn rename(&mut self, lease: &mut Lease<M>, new_key: ImageKey, new_path: PathBuf) {
         if let Some(mut entry) = self.entries.remove(&lease.key) {
             entry.path = new_path;
+            // A job in flight reports under the old key, which nothing hears.
+            entry.stale |= entry.pending.take().is_some();
+            entry.replacement = None;
             self.entries.insert(new_key.clone(), entry);
         }
         lease.key = new_key;
     }
 
+    /// The image's file changed on disk. Decode it again, while whatever is
+    /// resident stays on screen until the new version can replace it. After a
+    /// failed attempt this waits for [`Self::settle`].
+    pub fn refresh(&mut self, key: &ImageKey) -> StoreOutcome<M> {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.stale = true;
+            entry.settled = false;
+        }
+        self.reconcile(key)
+    }
+
+    /// Whether the file changed again since its last decode was asked for.
+    pub fn is_stale(&self, key: &ImageKey) -> bool {
+        self.entries.get(key).is_some_and(|entry| entry.stale)
+    }
+
+    /// Whether the last load behind `lease` failed. The store forgets an image
+    /// it has no version of at all.
+    pub fn load_failed(&self, lease: &Lease<M>) -> bool {
+        self.entries
+            .get(&lease.key)
+            .is_none_or(|entry| entry.load_failed)
+    }
+
+    /// The image's folder went quiet, so the next [`Self::refresh`] may read a
+    /// file that could not be loaded.
+    pub fn settle(&mut self, key: &ImageKey) {
+        if let Some(entry) = self.entries.get_mut(key) {
+            entry.settled = true;
+            entry.retry_load();
+        }
+    }
+
     /// A decode finished: the image is now in RAM. Drive it on toward demand.
+    /// The newest decode wins: one of an image already on the GPU waits for its
+    /// own texture before it takes over.
     pub fn on_decoded(&mut self, key: ImageKey, ram: M::Ram) -> StoreOutcome<M> {
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.pending = None;
-            if M::tier(&entry.state) == Tier::Evicted {
+            entry.mint_failed = false;
+            if M::tier(&entry.state) >= Tier::View {
+                entry.replacement = Some(ram);
+            } else {
                 entry.state = M::from_ram(ram);
                 // Refresh the shared cell: a medium whose resident RAM is itself the
                 // displayed resource (no upload tier) becomes visible right here. For
@@ -609,12 +682,22 @@ impl<M: Medium> Store<M> {
     /// A decode never produced a still: it was cancelled by a newer navigation
     /// (`retry` = keep the entry and re-emit a decode if still wanted) or it
     /// failed / turned out to be an animation (`retry` false = forget it). Clears
-    /// the in-flight marker either way so the store is not stuck pending.
+    /// the in-flight marker either way so the store is not stuck pending. A
+    /// changed file that fails keeps its resident old version. One that is still
+    /// changing keeps its entry, and is read again once that stops.
     pub fn on_decode_failed(&mut self, key: &ImageKey, retry: bool) -> StoreOutcome<M> {
+        let mut keep = retry;
         if let Some(entry) = self.entries.get_mut(key) {
             entry.pending = None;
+            entry.stale |= retry;
+            if retry {
+                entry.load_failed = false;
+            } else {
+                entry.fail_load();
+            }
+            keep |= entry.stale || M::tier(&entry.state) > Tier::Evicted;
         }
-        if retry {
+        if keep {
             self.reconcile(key)
         } else {
             self.abandon(key);
@@ -626,7 +709,10 @@ impl<M: Medium> Store<M> {
     pub fn on_minted(&mut self, key: ImageKey, tier: Tier, minted: M::Minted) -> StoreOutcome<M> {
         if let Some(entry) = self.entries.get_mut(&key) {
             entry.pending = None;
-            entry.mint_failures = 0;
+            entry.mint_failed = false;
+            if let Some(ram) = entry.replacement.take() {
+                entry.state = M::from_ram(ram);
+            }
             entry.state = M::mint(std::mem::take(&mut entry.state), tier, minted);
             if let Some(cell) = entry.cell.upgrade() {
                 cell.store(M::shared(&entry.state));
@@ -651,6 +737,17 @@ impl<M: Medium> Store<M> {
         self.entries.get(key).and_then(|e| M::ram(&e.state))
     }
 
+    /// Like [`Self::ram`], but only once nothing newer is on its way.
+    #[cfg(feature = "gallery")]
+    pub fn settled_ram(&self, key: &ImageKey) -> Option<M::Ram> {
+        let entry = self.entries.get(key)?;
+        let is_newest = !entry.stale
+            && !entry.load_failed
+            && entry.pending.is_none()
+            && entry.replacement.is_none();
+        is_newest.then(|| M::ram(&entry.state)).flatten()
+    }
+
     /// The image's shared resident resource (its texture, or a tiled still's
     /// pyramid), if any tier currently holds one.
     pub fn shared(&self, key: &ImageKey) -> Option<Arc<M::Shared>> {
@@ -673,14 +770,17 @@ impl<M: Medium> Store<M> {
         M::decode_time(&entry.state)
     }
 
-    /// An upload could not reach the GPU (the upload thread was not ready, or
-    /// it rejected the handle). Clear the in-flight marker and reconcile, so
-    /// the next pass re-attempts the mint if the tier is still wanted. After
-    /// [`MAX_MINT_FAILURES`] in a row the reconcile parks the entry instead.
+    /// The upload thread rejected the image. Clear the in-flight marker, park the
+    /// entry, and reconcile for demand that fell meanwhile. The new version of a
+    /// changed file is dropped and its old one stays.
     pub fn on_mint_failed(&mut self, key: &ImageKey) -> StoreOutcome<M> {
         if let Some(entry) = self.entries.get_mut(key) {
             entry.pending = None;
-            entry.mint_failures += 1;
+            if entry.replacement.take().is_some() {
+                entry.fail_load();
+            } else {
+                entry.mint_failed = true;
+            }
         }
         self.reconcile(key)
     }
@@ -706,7 +806,23 @@ impl<M: Medium> Store<M> {
             return StoreOutcome::default();
         };
         let want = entry.counters.max_wanted();
+        if entry.pending.is_none() && entry.replacement.is_some() {
+            if want >= Tier::View {
+                return self.acquire(key, want);
+            }
+            // Nobody draws it, so there is no texture to wait for.
+            if let Some(ram) = entry.replacement.take() {
+                entry.state = M::from_ram(ram);
+                if let Some(cell) = entry.cell.upgrade() {
+                    cell.store(M::shared(&entry.state));
+                }
+            }
+        }
         let have = M::tier(&entry.state);
+        let loaded = want > Tier::Evicted && have > Tier::Evicted;
+        if entry.pending.is_none() && loaded && entry.reads_again(want) {
+            return self.acquire(key, want);
+        }
 
         if want == have {
             // A decode cancelled after its last lease dropped leaves an unleased
@@ -752,25 +868,33 @@ impl<M: Medium> Store<M> {
         if entry.pending.is_some() {
             return StoreOutcome::default();
         }
-        let job = match M::ram(&entry.state) {
-            None => Job::Decode {
-                key: key.clone(),
-                path: entry.path.clone(),
-                source: entry.source.clone(),
-            },
-            // Parked: the last uploads all failed, so another would too.
-            // The entry rests at its current tier until a fresh request
-            // resets the count.
-            Some(_) if entry.mint_failures >= MAX_MINT_FAILURES => {
-                return StoreOutcome::default();
+        let replacing = entry.replacement.is_some();
+        let ram = entry
+            .replacement
+            .clone()
+            .or_else(|| M::ram(&entry.state))
+            .filter(|_| !entry.reads_again(target));
+        let job = match ram {
+            None if entry.load_failed => return StoreOutcome::default(),
+            None => {
+                entry.stale = false;
+                Job::Decode {
+                    key: key.clone(),
+                    path: entry.path.clone(),
+                    source: entry.source.clone(),
+                    replaces: M::tier(&entry.state) > Tier::Evicted,
+                }
             }
+            // Parked at its current tier until a fresh request.
+            Some(_) if entry.mint_failed => return StoreOutcome::default(),
             // Carry the currently resident resource so a full -> view demote can
             // downscale that texture on the GPU rather than resizing RAM on the CPU.
             Some(ram) => Job::Upload {
                 key: key.clone(),
                 tier: target,
                 ram,
-                source: M::shared(&entry.state),
+                // The old version's texture says nothing about the new one.
+                source: (!replacing).then(|| M::shared(&entry.state)).flatten(),
             },
         };
         entry.pending = Some(target);
@@ -906,6 +1030,24 @@ mod tests {
         (store, lease)
     }
 
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn an_old_version_is_not_settled() {
+        let (mut store, _lease) = resident_full();
+        assert!(store.settled_ram(&key()).is_some());
+        let _ = store.refresh(&key());
+        assert!(store.settled_ram(&key()).is_none(), "decoding");
+        let _ = store.on_decoded(key(), ram());
+        assert!(store.settled_ram(&key()).is_none(), "uploading");
+        let _ = store.on_minted(key(), Tier::Full, keep());
+        assert!(store.settled_ram(&key()).is_some());
+
+        let _ = store.refresh(&key());
+        let _ = store.on_decode_failed(&key(), false);
+        assert!(store.ram(&key()).is_some());
+        assert!(store.settled_ram(&key()).is_none(), "could not be read");
+    }
+
     #[test]
     fn an_evicted_image_decodes_then_uploads_to_resident() {
         let _ = resident_full();
@@ -975,9 +1117,7 @@ mod tests {
         let mut store: Store = Store::default();
         let (lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
         store.on_decoded(key(), ram());
-        for _ in 0..3 {
-            let _ = store.on_mint_failed(&key());
-        }
+        let _ = store.on_mint_failed(&key());
         // Parked: a plain retarget re-emits nothing, by design.
         let out = store.retarget(&lease, Tier::Full);
         assert!(out.jobs.is_empty());
@@ -1005,6 +1145,22 @@ mod tests {
             [Job::Decode { path, .. }] => assert_eq!(path, Path::new("b.png")),
             _ => panic!("expected one decode of the new path"),
         }
+    }
+
+    #[test]
+    fn an_image_renamed_while_loading_loads_under_its_new_name() {
+        let mut store: Store = Store::default();
+        let (mut lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
+        let new_key = ImageKey::new(&Source::Fs, Path::new("b.png"));
+        store.rename(&mut lease, new_key.clone(), "b.png".into());
+
+        // The decode that was running reports under the old name.
+        assert!(store.on_decoded(key(), ram()).jobs.is_empty());
+        let out = store.renew(&lease, Tier::Full);
+        assert!(matches!(
+            out.jobs.as_slice(),
+            [Job::Decode { key, path, .. }] if *key == new_key && path == Path::new("b.png")
+        ));
     }
 
     #[test]
@@ -1099,28 +1255,15 @@ mod tests {
     }
 
     #[test]
-    fn a_redundant_decode_is_discarded_not_duplicated() {
+    fn the_newest_decode_of_an_animation_reaches_every_holder() {
         let mut store: Store<Anim> = Store::default();
         let (lease, _) = store.request(anim_key(), "a.gif".into(), Source::Fs, Tier::InRam);
-
-        // The first decode lands and becomes the one resident allocation.
-        let first = anim_ram();
-        let first_frames = first.frames.clone();
-        store.on_decoded(anim_key(), first);
-
-        // A second decode of the same image produces a genuinely distinct allocation
-        // (a re-decode, or a concurrent first-open race). It must not be installed.
-        let second = anim_ram();
-        let second_frames = second.frames.clone();
-        assert!(!Arc::ptr_eq(&first_frames, &second_frames));
-        store.on_decoded(anim_key(), second);
-
-        // The store kept the original and threw the duplicate away: the resident frames
-        // and the holder's lease both still point at the first allocation, not a copy.
+        store.on_decoded(anim_key(), anim_ram());
+        let new = anim_ram();
+        store.on_decoded(anim_key(), new.clone());
         let resident = store.ram(&anim_key()).unwrap().frames;
-        assert!(Arc::ptr_eq(&resident, &first_frames));
-        assert!(!Arc::ptr_eq(&resident, &second_frames));
-        assert!(Arc::ptr_eq(&lease.texture().unwrap(), &first_frames));
+        assert!(Arc::ptr_eq(&resident, &new.frames));
+        assert!(Arc::ptr_eq(&lease.texture().unwrap(), &new.frames));
     }
 
     #[test]
@@ -1175,26 +1318,19 @@ mod tests {
     }
 
     #[test]
-    fn repeated_mint_failures_park_the_entry_until_a_new_request() {
+    fn a_failed_upload_parks_the_entry_until_a_new_request() {
         let mut store: Store = Store::default();
         let (lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
         let out = store.on_decoded(key(), ram());
         assert!(matches!(out.jobs.as_slice(), [Job::Upload { .. }]));
 
-        // Each failure below the cap re-emits the upload once.
-        for _ in 0..MAX_MINT_FAILURES - 1 {
-            let out = store.on_mint_failed(&key());
-            assert!(matches!(out.jobs.as_slice(), [Job::Upload { .. }]));
-        }
-
-        // The cap parks the entry: no more upload jobs from this failure or
-        // from any later reconcile, so the retry loop is broken.
+        // No more upload jobs from the failure or from any later reconcile.
         let out = store.on_mint_failed(&key());
         assert!(out.jobs.is_empty());
         let out = store.retarget(&lease, Tier::Full);
         assert!(out.jobs.is_empty());
 
-        // A fresh claim resets the count and tries the upload again.
+        // A fresh claim tries the upload again.
         let (_second, out) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
         assert!(matches!(
             out.jobs.as_slice(),
@@ -1206,15 +1342,14 @@ mod tests {
     }
 
     #[test]
-    fn a_successful_mint_clears_the_failure_count() {
+    fn a_failed_upload_leaves_no_trace_once_one_succeeds() {
         let mut store: Store = Store::default();
         let (lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
         store.on_decoded(key(), ram());
         let _ = store.on_mint_failed(&key());
+        let _ = store.renew(&lease, Tier::Full);
         let _ = store.on_minted(key(), Tier::Full, keep());
 
-        // The earlier failure left no residue: a later demote-to-view upload
-        // cycle starts from a clean count.
         let out = store.retarget(&lease, Tier::View);
         assert!(matches!(
             out.jobs.as_slice(),
@@ -1236,5 +1371,193 @@ mod tests {
         let out = store.on_decode_failed(&key(), true);
         assert!(out.jobs.is_empty());
         assert!(store.entries.is_empty());
+    }
+
+    /// A newer version of `ram()`, told apart by its size.
+    fn new_ram() -> RamImage {
+        RamImage {
+            handle: Handle::from_rgba(3, 3, vec![0u8; 36]),
+            original_size: (3, 3),
+            decode_time: None,
+        }
+    }
+
+    fn decodes(out: &StoreOutcome) -> bool {
+        matches!(out.jobs.as_slice(), [Job::Decode { .. }])
+    }
+
+    #[test]
+    fn a_changed_image_keeps_the_old_texture_until_the_new_one_is_ready() {
+        let (mut store, lease) = resident_full();
+        let old = lease.texture().unwrap();
+        assert!(decodes(&store.refresh(&key())));
+        // The upload starts from the new pixels alone: the old texture would
+        // bake the old version into the copy.
+        let out = store.on_decoded(key(), new_ram());
+        let [
+            Job::Upload {
+                ram, source: None, ..
+            },
+        ] = out.jobs.as_slice()
+        else {
+            panic!("expected an upload of the new version");
+        };
+        assert_eq!(ram.original_size, (3, 3));
+        assert!(Arc::ptr_eq(&lease.texture().unwrap(), &old));
+        assert_eq!(store.ram(&key()).unwrap().original_size, (2, 2));
+
+        let new = keep();
+        let out = store.on_minted(key(), Tier::Full, new.clone());
+        assert!(out.jobs.is_empty());
+        assert!(Arc::ptr_eq(&lease.texture().unwrap(), &new));
+        assert_eq!(store.ram(&key()).unwrap().original_size, (3, 3));
+    }
+
+    #[test]
+    fn changes_during_a_decode_add_up_to_one_more() {
+        let (mut store, _lease) = resident_full();
+        let _ = store.refresh(&key());
+        for _ in 0..3 {
+            assert!(store.refresh(&key()).jobs.is_empty());
+        }
+        let out = store.on_decoded(key(), new_ram());
+        assert!(matches!(out.jobs.as_slice(), [Job::Upload { .. }]));
+        assert!(decodes(&store.on_minted(key(), Tier::Full, keep())));
+        assert!(!store.is_stale(&key()));
+    }
+
+    #[test]
+    fn a_failed_decode_keeps_the_old_version_and_a_cancelled_one_runs_again() {
+        let (mut store, lease) = resident_full();
+        let old = lease.texture().unwrap();
+        let _ = store.refresh(&key());
+        assert!(decodes(&store.on_decode_failed(&key(), true)));
+        assert!(!store.load_failed(&lease));
+        assert!(store.on_decode_failed(&key(), false).jobs.is_empty());
+        assert!(store.load_failed(&lease));
+        assert!(Arc::ptr_eq(&lease.texture().unwrap(), &old));
+    }
+
+    #[test]
+    fn a_file_that_could_not_be_read_waits_for_its_folder_to_go_quiet() {
+        let (mut store, lease) = resident_full();
+        let _ = store.refresh(&key());
+        for _ in 0..3 {
+            // The writer goes on, whether the read is over or not.
+            assert!(store.refresh(&key()).jobs.is_empty());
+            assert!(store.on_decode_failed(&key(), false).jobs.is_empty());
+            assert!(store.refresh(&key()).jobs.is_empty());
+            store.settle(&key());
+            assert!(decodes(&store.refresh(&key())));
+        }
+        assert!(lease.texture().is_some());
+    }
+
+    #[test]
+    fn a_read_that_fails_after_the_last_change_settled_runs_once_more() {
+        let (mut store, lease) = resident_full();
+        let _ = store.refresh(&key());
+        let _ = store.refresh(&key());
+        store.settle(&key());
+        assert!(decodes(&store.on_decode_failed(&key(), false)));
+        assert!(store.on_decode_failed(&key(), false).jobs.is_empty());
+        assert!(store.load_failed(&lease));
+    }
+
+    #[test]
+    fn an_image_opened_while_it_is_saved_nonstop_gets_sharp() {
+        let mut store: Store = Store::default();
+        let (lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
+        let _ = store.refresh(&key());
+        let out = store.on_decoded(key(), ram());
+        assert!(matches!(out.jobs.as_slice(), [Job::Upload { .. }]));
+        let _ = store.refresh(&key());
+        assert!(decodes(&store.on_minted(key(), Tier::Full, keep())));
+        assert!(lease.texture().is_some());
+    }
+
+    #[test]
+    fn only_a_decode_of_a_loaded_image_replaces_something() {
+        let mut store: Store = Store::default();
+        let replaces = |out: StoreOutcome| match out.jobs.as_slice() {
+            [Job::Decode { replaces, .. }] => *replaces,
+            _ => panic!("expected a decode"),
+        };
+        let (_lease, out) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
+        assert!(!replaces(out));
+        let _ = store.on_decoded(key(), ram());
+        let _ = store.on_minted(key(), Tier::Full, keep());
+        assert!(replaces(store.refresh(&key())));
+    }
+
+    #[test]
+    fn a_renewed_claim_tries_only_a_failed_decode_again() {
+        let (mut store, lease) = resident_full();
+        assert!(store.renew(&lease, Tier::Full).jobs.is_empty());
+        let _ = store.refresh(&key());
+        let _ = store.on_decode_failed(&key(), false);
+        assert!(decodes(&store.renew(&lease, Tier::Full)));
+        assert!(store.renew(&lease, Tier::Full).jobs.is_empty());
+        let _ = store.on_decoded(key(), new_ram());
+        let _ = store.on_minted(key(), Tier::Full, keep());
+        assert!(store.renew(&lease, Tier::Full).jobs.is_empty());
+    }
+
+    #[test]
+    fn a_first_decode_that_fails_on_a_changing_file_is_tried_again() {
+        let mut store: Store = Store::default();
+        let (lease, _) = store.request(key(), "a.png".into(), Source::Fs, Tier::Full);
+        let _ = store.refresh(&key());
+        assert!(store.on_decode_failed(&key(), false).jobs.is_empty());
+        assert!(store.tracks(&lease));
+        store.settle(&key());
+        assert!(decodes(&store.refresh(&key())));
+        assert!(store.on_decode_failed(&key(), false).jobs.is_empty());
+        assert!(!store.tracks(&lease));
+    }
+
+    #[test]
+    fn lower_demand_during_a_refresh_still_frees_the_image() {
+        for tier in [Tier::Evicted, Tier::InRam] {
+            let (mut store, lease) = resident_full();
+            let _ = store.refresh(&key());
+            let _ = store.retarget(&lease, tier);
+            assert!(store.on_decoded(key(), new_ram()).jobs.is_empty());
+            assert_eq!(store.tier(&key()), tier);
+            assert!(lease.texture().is_none());
+        }
+        let (mut store, lease) = resident_full();
+        let _ = store.refresh(&key());
+        drop(lease);
+        assert!(store.on_decoded(key(), new_ram()).jobs.is_empty());
+        assert_eq!(store.tier(&key()), Tier::Evicted);
+    }
+
+    #[test]
+    fn a_new_version_that_cannot_upload_leaves_the_old_one_and_is_tried_once_per_visit() {
+        let (mut store, lease) = resident_full();
+        let old = lease.texture().unwrap();
+        let _ = store.refresh(&key());
+        for _ in 0..2 {
+            let _ = store.on_decoded(key(), new_ram());
+            assert!(store.on_mint_failed(&key()).jobs.is_empty());
+            assert!(store.retarget(&lease, Tier::Full).jobs.is_empty());
+            assert!(Arc::ptr_eq(&lease.texture().unwrap(), &old));
+            assert_eq!(store.ram(&key()).unwrap().original_size, (2, 2));
+            assert!(decodes(&store.renew(&lease, Tier::Full)));
+        }
+    }
+
+    #[test]
+    fn a_rename_during_a_refresh_leaves_the_image_refreshable() {
+        let (mut store, mut lease) = resident_full();
+        let _ = store.refresh(&key());
+        let new_key = ImageKey::new(&Source::Fs, Path::new("b.png"));
+        store.rename(&mut lease, new_key.clone(), "b.png".into());
+        let out = store.refresh(&new_key);
+        assert!(matches!(
+            out.jobs.as_slice(),
+            [Job::Decode { path, .. }] if path == Path::new("b.png")
+        ));
     }
 }

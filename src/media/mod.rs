@@ -8,7 +8,12 @@
 pub mod animation;
 pub mod archive;
 pub mod cache;
+#[cfg(feature = "gallery")]
+pub mod copies;
 pub mod decoders;
+pub mod dimensions;
+#[cfg(feature = "disk-thumbs")]
+pub mod disk_store;
 #[cfg(feature = "disk-thumbs")]
 pub mod disk_thumbs;
 #[cfg(not(feature = "disk-thumbs"))]
@@ -19,6 +24,7 @@ pub mod pipeline;
 pub mod regime;
 pub mod registry;
 pub mod resample;
+pub mod stamp;
 pub mod store;
 pub mod thumbs;
 pub mod tiles;

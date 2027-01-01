@@ -335,6 +335,37 @@ mod tests {
     }
 
     #[test]
+    fn counts_take_the_plural_of_their_language() {
+        let current = Current::new();
+        let items = |tag: &str, count: usize| {
+            let index = LANGUAGES.iter().position(|language| language.tag == tag);
+            current.load(index.unwrap());
+            i18n_embed_fl::fl!(
+                current.loader,
+                "items",
+                count = count,
+                number = count.to_string()
+            )
+        };
+        assert_eq!([1, 2].map(|n| items("en", n)), ["1 item", "2 items"]);
+        assert_eq!([1, 2].map(|n| items("de", n)), ["1 Element", "2 Elemente"]);
+        assert_eq!([0, 2].map(|n| items("fr", n)), ["0 élément", "2 éléments"]);
+        assert_eq!([1, 2].map(|n| items("pt-BR", n)), ["1 item", "2 itens"]);
+        assert_eq!(
+            [1, 2, 5, 11, 21, 22].map(|n| items("ru", n)),
+            [
+                "1 элемент",
+                "2 элемента",
+                "5 элементов",
+                "11 элементов",
+                "21 элемент",
+                "22 элемента"
+            ]
+        );
+        assert_eq!(items("ja", 1), "1 項目");
+    }
+
+    #[test]
     fn arguments_are_inserted_without_direction_marks() {
         assert_eq!(
             fl!("dimensions", width = "256", height = "512"),

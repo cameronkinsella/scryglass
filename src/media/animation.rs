@@ -20,9 +20,12 @@ use super::{MediaError, THUMB_DIM, ThumbData};
 /// header size must be rejected before the canvas allocates.
 const MAX_CANVAS_BYTES: u64 = 512 * 1024 * 1024;
 
+/// Zero-delay frames stall playback, so clamp to GIF's 2cs floor.
+pub(super) const MIN_DELAY: Duration = Duration::from_millis(20);
+
 /// Reject declared canvas dimensions whose RGBA size exceeds
 /// [`MAX_CANVAS_BYTES`]. Math in u64: 65535x65535x4 wraps u32.
-fn validate_canvas(width: u32, height: u32) -> Result<(), MediaError> {
+pub(super) fn validate_canvas(width: u32, height: u32) -> Result<(), MediaError> {
     let bytes = u64::from(width) * u64::from(height) * 4;
     if bytes > MAX_CANVAS_BYTES {
         return Err(MediaError::Decode(format!(
@@ -64,6 +67,21 @@ pub struct RawFrame {
     pub delay: Duration,
 }
 
+impl From<&gif::Frame<'_>> for RawFrame {
+    fn from(frame: &gif::Frame<'_>) -> Self {
+        let delay_cs = frame.delay.max(2) as u64;
+        Self {
+            left: frame.left as u32,
+            top: frame.top as u32,
+            width: frame.width as u32,
+            height: frame.height as u32,
+            pixels: frame.buffer.to_vec(),
+            dispose: frame.dispose,
+            delay: Duration::from_millis(delay_cs * 10),
+        }
+    }
+}
+
 /// Decode a GIF from bytes into compact sub-rectangle frames.
 pub fn decode_gif_bytes(bytes: &[u8]) -> Result<AnimatedImage, MediaError> {
     let mut opts = gif::DecodeOptions::new();
@@ -81,16 +99,7 @@ pub fn decode_gif_bytes(bytes: &[u8]) -> Result<AnimatedImage, MediaError> {
         .read_next_frame()
         .map_err(|e| MediaError::Decode(e.to_string()))?
     {
-        let delay_cs = frame.delay.max(2) as u64;
-        frames.push(RawFrame {
-            left: frame.left as u32,
-            top: frame.top as u32,
-            width: frame.width as u32,
-            height: frame.height as u32,
-            pixels: frame.buffer.to_vec(),
-            dispose: frame.dispose,
-            delay: Duration::from_millis(delay_cs * 10),
-        });
+        frames.push(RawFrame::from(frame));
     }
     if frames.is_empty() {
         return Err(MediaError::Decode("animation contains no frames".into()));
@@ -121,8 +130,7 @@ pub fn from_image_frames<'a>(
             height: h,
             pixels: buffer.into_raw(),
             dispose: gif::DisposalMethod::Background,
-            // Zero-delay frames stall playback, clamp like GIF's 2cs floor.
-            delay: delay.max(Duration::from_millis(20)),
+            delay: delay.max(MIN_DELAY),
         });
     }
     if frames.is_empty() {

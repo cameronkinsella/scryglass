@@ -218,6 +218,7 @@ pub(super) fn restart_decay(win: &mut Window, shared: &mut Shared) -> Task<AppMe
     let view = win.viewport_size;
 
     let mut tasks = restore_display(win, shared, depth, view, prefetch_vram);
+    tasks.push(crate::components::gallery::on_state_change(win, shared));
 
     // A focused, non-minimized window rests at full-res and reclaims nothing.
     if win.focused && !win.minimized {
@@ -402,8 +403,7 @@ fn restore_display(
     if focused {
         tasks.extend(fire_prefetch(
             window,
-            &mut shared.store,
-            &pipeline,
+            shared,
             viewer,
             depth,
             view,

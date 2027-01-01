@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use resvg::{tiny_skia, usvg};
 
 use super::finish;
-use crate::media::registry::{DecodeOpts, ImageFormat};
+use crate::media::registry::{DecodeOpts, ImageFormat, ReadSeek};
 use crate::media::{DecodedMedia, MediaError};
 
 /// Rasterizing beyond this is wasted work even when the texture cap is
@@ -30,21 +30,7 @@ impl ImageFormat for Svg {
     }
 
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError> {
-        let resolvers = usvg::Resolvers {
-            font: &*FONTS,
-            ..Default::default()
-        };
-        let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers)
-            .map_err(|e| MediaError::Decode(e.to_string()))?;
-
-        let size = tree.size();
-        if size.width() <= 0.0 || size.height() <= 0.0 {
-            return Err(MediaError::Decode("svg has no size".into()));
-        }
-        let target = opts.max_dimension.min(MAX_RASTER) as f32;
-        let scale = target / size.width().max(size.height());
-        let width = ((size.width() * scale).round() as u32).max(1);
-        let height = ((size.height() * scale).round() as u32).max(1);
+        let (tree, scale, (width, height)) = parse(bytes, opts.max_dimension)?;
 
         let mut pixmap = tiny_skia::Pixmap::new(width, height)
             .ok_or_else(|| MediaError::Decode("svg raster too large".into()))?;
@@ -68,6 +54,33 @@ impl ImageFormat for Svg {
             opts,
         )))
     }
+
+    fn dimensions(&self, reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).ok()?;
+        let (_, _, size) = parse(&bytes, DecodeOpts::default().max_dimension).ok()?;
+        Some(size)
+    }
+}
+
+/// The document, the scale it rasterizes at, and the raster's size.
+fn parse(bytes: &[u8], max_dimension: u32) -> Result<(usvg::Tree, f32, (u32, u32)), MediaError> {
+    let resolvers = usvg::Resolvers {
+        font: &*FONTS,
+        ..Default::default()
+    };
+    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default(), &resolvers)
+        .map_err(|e| MediaError::Decode(e.to_string()))?;
+
+    let size = tree.size();
+    if size.width() <= 0.0 || size.height() <= 0.0 {
+        return Err(MediaError::Decode("svg has no size".into()));
+    }
+    let target = max_dimension.min(MAX_RASTER) as f32;
+    let scale = target / size.width().max(size.height());
+    let side = |length: f32| ((length * scale).round() as u32).max(1);
+    let raster = (side(size.width()), side(size.height()));
+    Ok((tree, scale, raster))
 }
 
 /// SVGs are XML text: look for an `<svg` or `<?xml` start, tolerating a

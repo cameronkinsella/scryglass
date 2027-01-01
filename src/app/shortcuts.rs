@@ -8,8 +8,8 @@ use iced::keyboard::key::Named;
 use iced::keyboard::{Key, Modifiers};
 
 use crate::app::{
-    ContextMenuMessage, Message, ModalMessage, OpenMessage, ToolbarMessage, VideoMessage,
-    ViewerMessage,
+    ContextMenuMessage, GalleryMessage, Message, ModalMessage, OpenMessage, ToolbarMessage,
+    VideoMessage, ViewerMessage,
 };
 
 /// Map a (non-repeat) key press to a message.
@@ -34,10 +34,13 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
 
         Key::Character(c) => match c.as_str() {
             "f" | "F" if !ctrl => Some(Message::Viewer(ViewerMessage::ToggleFullscreen)),
+            "g" | "G" if !ctrl => Some(Message::Gallery(GalleryMessage::Toggle)),
             "i" | "I" if !ctrl => Some(Message::Viewer(ViewerMessage::ToggleInfo)),
             "t" | "T" if !ctrl => Some(Message::Toolbar(ToolbarMessage::ToggleToolbar)),
             "r" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(1))),
             "R" if !ctrl => Some(Message::Viewer(ViewerMessage::Rotate(3))),
+            "s" | "S" => crate::components::favorites::shortcut(modifiers),
+            "b" | "B" if !ctrl => crate::components::folder_panel::shortcut(),
             "?" => Some(Message::Viewer(ViewerMessage::ToggleHelp)),
             "+" | "=" => Some(Message::Viewer(ViewerMessage::ZoomStep(1))),
             "-" => Some(Message::Viewer(ViewerMessage::ZoomStep(-1))),
@@ -48,6 +51,7 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
                 Some(Message::ContextMenu(ContextMenuMessage::CopyFilePath))
             }
             "c" if ctrl => Some(Message::ContextMenu(ContextMenuMessage::CopyImage)),
+            "n" | "N" if ctrl => Some(Message::ContextMenu(ContextMenuMessage::OpenNewWindow)),
             "o" | "O" if ctrl => Some(Message::Open(OpenMessage::OpenFile)),
             "m" | "M" if !ctrl => Some(Message::VideoControls(VideoMessage::ToggleMute)),
             "j" | "J" if !ctrl => Some(Message::VideoControls(VideoMessage::SeekBy(-10.0))),
@@ -89,6 +93,47 @@ mod tests {
             map_press(&ch("f"), Modifiers::default()),
             Some(Message::Viewer(ViewerMessage::ToggleFullscreen))
         ));
+    }
+
+    #[cfg(feature = "favorites")]
+    #[test]
+    fn s_goes_by_the_shift_key_since_caps_lock_changes_the_letter() {
+        use crate::components::favorites;
+        for key in ["s", "S"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::Favorites(favorites::Message::Toggle))
+            ));
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::SHIFT),
+                Some(Message::Favorites(favorites::Message::ToggleList))
+            ));
+            assert!(map_press(&ch(key), cmd()).is_none());
+        }
+    }
+
+    #[cfg(feature = "folder-panel")]
+    #[test]
+    fn b_opens_the_folder_panel() {
+        use crate::components::folder_panel;
+        for key in ["b", "B"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::FolderPanel(folder_panel::Message::Show))
+            ));
+            assert!(map_press(&ch(key), cmd()).is_none());
+        }
+    }
+
+    #[test]
+    fn g_toggles_the_gallery() {
+        for key in ["g", "G"] {
+            assert!(matches!(
+                map_press(&ch(key), Modifiers::default()),
+                Some(Message::Gallery(GalleryMessage::Toggle))
+            ));
+        }
+        assert!(map_press(&ch("g"), cmd()).is_none());
     }
 
     #[test]
@@ -172,6 +217,10 @@ mod tests {
             Some(Message::ContextMenu(ContextMenuMessage::CopyFilePath))
         ));
         assert!(matches!(
+            map_press(&ch("n"), cmd()),
+            Some(Message::ContextMenu(ContextMenuMessage::OpenNewWindow))
+        ));
+        assert!(matches!(
             map_press(&ch("o"), cmd()),
             Some(Message::Open(OpenMessage::OpenFile))
         ));
@@ -181,6 +230,7 @@ mod tests {
         ));
         // Bare C must not copy.
         assert!(map_press(&ch("c"), Modifiers::default()).is_none());
+        assert!(map_press(&ch("n"), Modifiers::default()).is_none());
     }
 
     #[test]

@@ -29,9 +29,40 @@ sort-explorer = エクスプローラーの並べ替え順
 layout-filmstrip = フィルムストリップ
 layout-slider = スライダー
 layout-footer = フッター
+layout-gallery-button = ギャラリーボタン
+layout-favorites-button = お気に入りボタン
 layout-info-panel = 情報パネル
+layout-folder-button = フォルダーボタン
 layout-checkerboard = 市松模様の背景
 layout-light-theme = ライトテーマ
+gallery-tip = ギャラリー (G)
+
+favorites-tip = お気に入り (Shift+S)
+
+## Folder panel
+
+folder-panel-tip = フォルダーを参照 (B)
+folder-panel-favorites = お気に入り
+folder-panel-filter = 入力して絞り込み
+folder-panel-count = { $total } 件中 { $shown } 件
+folder-panel-open = 開く
+folder-panel-open-tip = このフォルダーを開く (Ctrl+Enter)
+folder-panel-open-empty = このフォルダーに画像や動画はありません
+folder-panel-open-already = このフォルダーはすでに開いています
+folder-panel-open-loading = このフォルダーを読み込んでいます
+folder-panel-open-never = ここは開けません
+folder-panel-open-now = 表示中
+folder-panel-no-matches = 一致する項目がありません
+folder-panel-empty = フォルダーやアーカイブはありません
+folder-panel-unreadable = フォルダーを読み込めませんでした: { $reason }
+folder-panel-drives = ドライブ
+folder-panel-connecting = { $server } に接続しています…
+folder-panel-unreachable = { $server } に接続できませんでした: { $reason }
+folder-panel-key-select = ↑ ↓ 選択
+folder-panel-key-inside = → 中を見る
+folder-panel-key-up = ← 上へ
+folder-panel-key-open = Enter 開く
+folder-panel-key-close = Esc 閉じる
 
 ## Right-click menu
 
@@ -40,6 +71,8 @@ context-copy-image = 画像をコピー
 context-copy-file = ファイルをコピー
 context-copy-path = ファイルのパスをコピー
 context-copy-filename = ファイル名をコピー
+context-new-window = 新しいウィンドウで開く
+context-open-folder = フォルダーを開く
 context-open-location = 画像の場所を開く
 context-properties = 画像のプロパティ
 context-rename = 名前の変更
@@ -68,7 +101,8 @@ settings-confirm-delete = 削除する前に確認する
 settings-mouse-nav = 画像の端をクリックして移動
 settings-prefetch-depth = 先読みする枚数
 settings-disk-thumbs = サムネイルを保存する
-settings-thumb-store = サムネイルの保存容量: { $size }
+settings-thumb-store = サムネイルのキャッシュ: { $size }
+settings-thumb-gallery-store = サムネイルとギャラリーのキャッシュ: { $size }
 settings-thumb-store-clear = 消去
 settings-hardware-decode = 動画のハードウェアデコード
 settings-associations-on = 画像の「プログラムから開く」メニューに登録済み
@@ -99,7 +133,10 @@ key-drag = ドラッグ
 key-fullscreen = F または F11
 key-delete = Delete
 key-right-click = 右クリック
+key-click = クリック
+key-middle-click = 中クリック
 key-esc = Esc
+key-enter = Enter
 key-space = スペース
 key-up-down = ↑ / ↓
 
@@ -110,17 +147,25 @@ help-reset-zoom = ズームをリセット
 help-zoom-100 = 100% で表示
 help-pan = 拡大中に表示位置を移動
 help-fullscreen = 全画面表示
+help-gallery = ギャラリー
+help-gallery-keys = ギャラリー: 写真を選んで開く
 help-info = 情報パネル
 help-toolbar = ツールバー
 help-copy-image = 画像をコピー
 help-copy-path = ファイルのパスをコピー
 help-open = ファイルを開く
+help-open-new-window = 新しいウィンドウで開く
 help-rotate = 表示を回転
 help-delete = ごみ箱に移動
 help-rename = 名前の変更
+help-favorite = お気に入りに追加 / 削除
+help-favorites = お気に入りを開く / 閉じる
+help-favorite-folder = お気に入りの画像のフォルダーを開く
+help-folder-panel = フォルダーを参照
 help-context-menu = 右クリックメニュー
+help-new-window = サムネイルや写真を新しいウィンドウで開く
 help-help = このヘルプ
-help-escape = ヘルプを閉じる / 全画面表示を終了 / メニューを閉じる
+help-escape = ヘルプを閉じる / 全画面表示を終了 / メニューを閉じる / ギャラリーを閉じる
 help-play-pause = 再生 / 一時停止
 help-volume = 音量
 help-mute = ミュート
@@ -138,6 +183,12 @@ size-mb = { $size } MB
 size-kb = { $size } KB
 size-bytes = { $size } B
 
+group-separator = ,
+items =
+    { $count ->
+       *[other] { $number } 項目
+    }
+
 info-dimensions = 大きさ
 info-file-size = ファイルサイズ
 info-position = 位置
@@ -153,6 +204,9 @@ exif-focal-length = 焦点距離
 exif-taken = 撮影日時
 exif-location = 撮影場所
 
+favorite-add = お気に入りに追加 (S)
+favorite-remove = お気に入りから削除 (S)
+
 ## Notifications
 
 copied-image = 画像をコピーしました
@@ -161,10 +215,16 @@ copied-path = パスをコピーしました
 copied-filename = ファイル名をコピーしました
 still-loading = 画像を読み込んでいます
 moved-to-bin = ごみ箱に移動しました
-thumb-store-cleared = 保存されたサムネイルを消去しました
+thumb-store-cleared = サムネイルのキャッシュを消去しました
+thumb-gallery-store-cleared = サムネイルとギャラリーのキャッシュを消去しました
 associations-added = 完了しました。scryglass を既定のアプリにするには、Windows の設定 > 既定のアプリで選択してください。
 associations-removed = scryglass は「プログラムから開く」メニューに表示されなくなりました。
 archive-read-only = アーカイブ内のファイルは変更できません
+favorite-archive = アーカイブ内の画像はお気に入りに追加できません
+favorite-added = お気に入りに追加しました
+favorite-removed = お気に入りから削除しました
+favorites-empty = お気に入りはまだありません。S キーで表示中の画像を追加できます。
+favorites-missing = お気に入りの画像が見つかりませんでした
 read-only-on = 読み取り専用モードが有効です
 too-large-to-rotate = この画像は大きすぎるため回転できません。
 animation-too-large = アニメーションが大きすぎるため表示できません（{ $width }x{ $height }）
@@ -183,6 +243,8 @@ failed-open = 開けませんでした: { $reason }
 failed-open-archive = アーカイブを開けませんでした: { $reason }
 failed-play = 動画を再生できませんでした: { $reason }
 failed-update = 更新できませんでした: { $reason }
+favorites-unreadable = お気に入りを読み込めませんでした: { $reason }
+favorites-unsaved = お気に入りを保存できませんでした: { $reason }
 
 error-no-pixels = ピクセルデータがありません
 error-pixel-size = ピクセルデータがサイズと一致しません
@@ -190,6 +252,7 @@ error-name-empty = 名前を入力してください
 error-name-invalid = 名前に使用できない文字が含まれています
 error-name-extension = 対応している画像の拡張子を付けてください
 error-name-taken = 同じ名前のファイルが既に存在します
+error-explorer-busy = 前の操作がまだエクスプローラーの応答を待っています
 error-no-such-path = { $path }: ファイルまたはフォルダーが見つかりません
 error-unsupported-type = 対応していないファイル形式です
 error-unsupported-extension = 対応していないファイル形式です（.{ $extension }）

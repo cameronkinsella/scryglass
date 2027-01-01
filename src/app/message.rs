@@ -1,9 +1,11 @@
 use iced::Task;
 
+use super::target::{Origin, Target};
 use super::update::{media, open, window};
 use crate::anim::AnimMessage;
 use crate::components::{
-    context_menu, filmstrip, modal, nav_slider, settings, toasts, toolbar, video_controls, viewer,
+    context_menu, favorites, filmstrip, folder_panel, gallery, modal, nav_slider, settings, toasts,
+    toolbar, video_controls, viewer,
 };
 
 #[derive(Debug, Clone)]
@@ -14,6 +16,9 @@ pub enum Message {
     Toolbar(toolbar::Message),
     NavSlider(nav_slider::Message),
     Filmstrip(filmstrip::Message),
+    Favorites(favorites::Message),
+    FolderPanel(folder_panel::Message),
+    Gallery(gallery::Message),
     Modal(modal::Message),
     Settings(settings::Message),
     ContextMenu(context_menu::Message),
@@ -33,6 +38,11 @@ pub enum Envelope {
     Win(iced::window::Id, Message),
     /// A window the app requested has finished opening.
     Opened(iced::window::Id),
+    /// A window opened from another one, which keeps the focus.
+    OpenedBeside {
+        id: iced::window::Id,
+        from: iced::window::Id,
+    },
     /// A window closed. Its state is dropped, and the process exits once the
     /// last one is gone.
     Closed(iced::window::Id),
@@ -83,6 +93,9 @@ impl_message_from! {
     toolbar => Toolbar,
     nav_slider => NavSlider,
     filmstrip => Filmstrip,
+    favorites => Favorites,
+    folder_panel => FolderPanel,
+    gallery => Gallery,
     modal => Modal,
     settings => Settings,
     context_menu => ContextMenu,
@@ -95,6 +108,9 @@ impl_message_from! {
 /// the viewer, video, and toolbar hotkey actions (but not the passive video
 /// tick, nor the input's own RenameInput/Submit, which must still flow).
 pub fn is_modal_blocked(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg {
+        return !message.is_passive();
+    }
     matches!(
         msg,
         Message::Viewer(
@@ -118,8 +134,66 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
                 | video_controls::Message::SeekBy(_)
                 | video_controls::Message::StepFrame(_)
         ) | Message::Toolbar(toolbar::Message::ToggleToolbar)
+            | Message::ContextMenu(context_menu::Message::OpenNewWindow)
             | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+            | Message::Gallery(gallery::Message::Toggle)
     )
+}
+
+/// Messages that act on the image being viewed or the chrome around it, neither
+/// of which is on screen while the gallery is. With a menu open on a photo, the
+/// shortcuts act on that one.
+pub fn is_gallery_blocked(msg: &Message, menu_open: bool) -> bool {
+    let is_behind = |target: &Target| target.origin == Origin::Viewer;
+    match msg {
+        Message::Viewer(message) => !matches!(
+            message,
+            viewer::Message::NextReleased
+                | viewer::Message::PrevReleased
+                | viewer::Message::ToggleFullscreen
+                | viewer::Message::ToggleCheckerboard
+                | viewer::Message::ToggleHelp
+                | viewer::Message::Escape
+                | viewer::Message::DragMove(_)
+                | viewer::Message::CursorLeft
+                | viewer::Message::DragEnd
+                | viewer::Message::EdgeExit
+        ),
+        Message::Toolbar(message) => matches!(
+            message,
+            toolbar::Message::ToggleZoomMenu
+                | toolbar::Message::SetZoomMode(_)
+                | toolbar::Message::ToggleNearestNeighbor
+                | toolbar::Message::ToggleFilmstrip
+                | toolbar::Message::ToggleSlider
+        ),
+        Message::VideoControls(message) => !matches!(
+            message,
+            video_controls::Message::Tick | video_controls::Message::Extracted { .. }
+        ),
+        Message::ContextMenu(message) => match message {
+            context_menu::Message::Show | context_menu::Message::ShowFile(_) => true,
+            context_menu::Message::CopyImage
+            | context_menu::Message::CopyFilePath
+            | context_menu::Message::OpenNewWindow => !menu_open,
+            context_menu::Message::Run(_, target) => is_behind(target),
+            context_menu::Message::Dismiss
+            | context_menu::Message::ToggleToolbar
+            | context_menu::Message::DetailsRead(..)
+            | context_menu::Message::CopyImageFinished(_)
+            | context_menu::Message::OpenLocationFinished(_) => false,
+        },
+        Message::Favorites(message) => {
+            !message.is_passive() && !(menu_open && message.uses_menu_file())
+        }
+        Message::Modal(message) => match message {
+            modal::Message::RequestDelete | modal::Message::RequestRename => !menu_open,
+            modal::Message::Delete(target) | modal::Message::Rename(target) => is_behind(target),
+            _ => false,
+        },
+        Message::NavSlider(_) => true,
+        _ => false,
+    }
 }
 
 /// Window-system events and periodic polls (focus, minimize checks, resize,
@@ -135,6 +209,15 @@ pub fn is_background_message(msg: &Message) -> bool {
 /// [`is_menu_message`] and [`is_context_menu_message`], which add only the
 /// arms where the two menus genuinely differ.
 fn is_passive_message(msg: &Message) -> bool {
+    if let Message::Gallery(message) = msg {
+        return message.is_passive();
+    }
+    if let Message::Favorites(message) = msg {
+        return message.is_passive();
+    }
+    if let Message::FolderPanel(message) = msg {
+        return message.is_passive();
+    }
     matches!(
         msg,
         Message::Open(
@@ -144,6 +227,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | open::Message::DirectoryChanged(_)
                 | open::Message::DirectoryRescanned(_, _)
                 | open::Message::ArchiveScanned(_, _)
+                | open::Message::ArchiveEntry(_, _)
                 | open::Message::FileDialogResult(_)
         ) | Message::Media(
             media::Message::Decoded { .. }
@@ -155,14 +239,16 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::DecodeFailed { .. }
                 | media::Message::AnimDecoded { .. }
                 | media::Message::ThumbLoaded { .. }
+                | media::Message::ThumbPrepared { .. }
                 | media::Message::FileSizeProbed(_, _)
                 | media::Message::Resorted(_)
                 | media::Message::SortCompleted { .. }
                 | media::Message::ExifLoaded(_, _)
                 | media::Message::PromoteCurrent(_)
-                | media::Message::SpinnerTick
+                | media::Message::FilesChanged(_)
+                | media::Message::FilesSettled(_)
         ) | Message::Toast(toasts::Message::Dismiss(_))
-            | Message::Filmstrip(filmstrip::Message::Scrolled(_))
+            | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(
                 video_controls::Message::Tick | video_controls::Message::Extracted { .. }
             )
@@ -202,12 +288,42 @@ pub fn is_menu_message(msg: &Message) -> bool {
 }
 
 pub fn is_context_menu_message(msg: &Message) -> bool {
+    if let Message::Favorites(message) = msg
+        && message.uses_menu_file()
+    {
+        return true;
+    }
     is_passive_message(msg)
         || matches!(
             msg,
             Message::ContextMenu(_)
                 | Message::Toolbar(toolbar::Message::ToggleToolbar)
-                | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
+                | Message::Modal(
+                    modal::Message::RequestDelete
+                        | modal::Message::RequestRename
+                        | modal::Message::Submit
+                )
+        )
+}
+
+/// Whether the user did something with the image, more than move the pointer
+/// over it. The gallery tells by itself, since a click can be on an older list.
+pub fn is_image_action(msg: &Message) -> bool {
+    !is_passive_message(msg)
+        && matches!(
+            msg,
+            Message::Viewer(_)
+                | Message::Toolbar(_)
+                | Message::NavSlider(_)
+                | Message::Filmstrip(_)
+                | Message::Favorites(_)
+                | Message::Modal(_)
+                | Message::ContextMenu(_)
+                | Message::VideoControls(_)
+        )
+        && !matches!(
+            msg,
+            Message::Viewer(viewer::Message::EdgeEnter(_) | viewer::Message::EdgeExit)
         )
 }
 
@@ -224,6 +340,9 @@ mod tests {
         ));
         assert!(is_modal_blocked(&toolbar::Message::ToggleToolbar.into()));
         assert!(is_modal_blocked(&modal::Message::RequestRename.into()));
+        assert!(is_modal_blocked(
+            &context_menu::Message::OpenNewWindow.into()
+        ));
         // Typing into the field and the passive video tick still flow.
         assert!(!is_modal_blocked(
             &modal::Message::RenameInput("photo.png".to_string()).into()
@@ -233,8 +352,75 @@ mod tests {
     }
 
     #[test]
+    fn in_the_gallery_only_what_acts_on_a_photo_gets_through() {
+        use context_menu::{Action, Message as Menu};
+        let photo = Target::thumbnail(crate::media::pipeline::Source::Fs, "a.png".into());
+        let behind = Target {
+            origin: Origin::Viewer,
+            ..photo.clone()
+        };
+        let actions = [
+            Action::CopyImage,
+            Action::CopyFile,
+            Action::CopyPath,
+            Action::CopyName,
+            Action::OpenNewWindow,
+            Action::OpenFolder,
+            Action::OpenLocation,
+            Action::Properties,
+        ];
+        // An entry carries its file, so it can come after the menu has closed.
+        let entries = |target: &Target| {
+            let mut entries = vec![
+                Message::from(modal::Message::Delete(target.clone())),
+                modal::Message::Rename(target.clone()).into(),
+            ];
+            entries.extend(actions.map(|action| Menu::Run(action, target.clone()).into()));
+            entries
+        };
+        let shortcuts = [
+            Message::from(Menu::CopyImage),
+            Menu::CopyFilePath.into(),
+            Menu::OpenNewWindow.into(),
+            modal::Message::RequestDelete.into(),
+            modal::Message::RequestRename.into(),
+            #[cfg(feature = "favorites")]
+            favorites::Message::Toggle.into(),
+        ];
+        let results = [
+            Message::from(Menu::DetailsRead("a.png".into(), Default::default())),
+            Menu::OpenLocationFinished(Ok(())).into(),
+            Menu::CopyImageFinished(Ok(())).into(),
+            Menu::Dismiss.into(),
+        ];
+        let behind = [
+            entries(&behind),
+            vec![
+                Menu::Show.into(),
+                viewer::Message::Next.into(),
+                #[cfg(feature = "favorites")]
+                favorites::Message::ToggleList.into(),
+            ],
+        ]
+        .concat();
+        for menu_open in [false, true] {
+            let blocked = |message: &Message| is_gallery_blocked(message, menu_open);
+            assert!(!entries(&photo).iter().any(blocked));
+            assert!(!results.iter().any(blocked));
+            assert!(behind.iter().all(blocked));
+            assert!(
+                shortcuts
+                    .iter()
+                    .all(|message| blocked(message) != menu_open)
+            );
+        }
+    }
+
+    #[test]
     fn passive_messages_do_not_close_menus() {
-        assert!(is_menu_message(&media::Message::SpinnerTick.into()));
+        assert!(is_menu_message(
+            &media::Message::TilesSettled { epoch: 0 }.into()
+        ));
         assert!(is_menu_message(&toasts::Message::Dismiss(7).into()));
         assert!(is_menu_message(
             &open::Message::FileDialogResult(None).into()
@@ -280,10 +466,11 @@ mod tests {
         // The shared passive set feeds both predicates identically, so a
         // background completion never closes either menu.
         for msg in [
-            Message::from(media::Message::SpinnerTick),
+            Message::from(media::Message::TilesSettled { epoch: 0 }),
             Message::from(toasts::Message::Dismiss(1)),
             Message::from(video_controls::Message::Tick),
             Message::from(viewer::Message::CursorLeft),
+            Message::from(filmstrip::Message::SettleCheck),
             Message::from(open::Message::FileDialogResult(None)),
         ] {
             assert!(is_passive_message(&msg));
@@ -317,12 +504,14 @@ mod tests {
     #[test]
     fn context_menu_keeps_its_own_flow_and_passive_updates() {
         assert!(is_context_menu_message(
-            &context_menu::Message::CopyFilename.into()
+            &context_menu::Message::CopyFilePath.into()
         ));
         assert!(is_context_menu_message(
-            &context_menu::Message::OpenImageLocation.into()
+            &context_menu::Message::CopyImage.into()
         ));
-        assert!(is_context_menu_message(&media::Message::SpinnerTick.into()));
+        assert!(is_context_menu_message(
+            &media::Message::TilesSettled { epoch: 0 }.into()
+        ));
         // Window-system events are background, not context-menu messages, but
         // still must not close the context menu.
         assert!(is_background_message(

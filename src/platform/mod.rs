@@ -8,6 +8,8 @@ pub mod cloak;
 pub mod explorer_sort;
 #[cfg(target_os = "macos")]
 pub mod macos_open;
+#[cfg(all(windows, feature = "folder-panel"))]
+pub mod network;
 mod present_probe;
 #[cfg(windows)]
 pub mod relaunch;
@@ -60,6 +62,20 @@ pub fn restored_pos_on_current_monitor(
     #[cfg(not(target_os = "windows"))]
     {
         let _ = (window_center, restored_pos, restored_size);
+        None
+    }
+}
+
+/// The part of the monitor nearest to `point` that the taskbar leaves free
+/// (left, top, right, bottom), or None when monitors cannot be queried.
+pub fn work_area(point: (f32, f32)) -> Option<(f32, f32, f32, f32)> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::work_area_at(point).map(|(_, area)| area)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = point;
         None
     }
 }
@@ -141,7 +157,7 @@ mod windows {
     }
 
     /// The nearest monitor's handle and work area for `point`.
-    fn work_area_at(point: (f32, f32)) -> Option<(isize, (f32, f32, f32, f32))> {
+    pub fn work_area_at(point: (f32, f32)) -> Option<(isize, (f32, f32, f32, f32))> {
         use windows_sys::Win32::Graphics::Gdi::{
             GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
         };

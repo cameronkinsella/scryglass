@@ -12,7 +12,9 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 
 use super::finish;
 use crate::media::animation;
-use crate::media::registry::{DecodeOpts, ImageFormat};
+#[cfg(feature = "gallery")]
+use crate::media::registry::DecodeIntent;
+use crate::media::registry::{DecodeOpts, ImageFormat, ReadSeek};
 use crate::media::{DecodedMedia, MediaError};
 
 pub struct ImageRs;
@@ -33,8 +35,13 @@ impl ImageFormat for ImageRs {
 
     fn decode(&self, bytes: &[u8], opts: &DecodeOpts) -> Result<DecodedMedia, MediaError> {
         // Animated containers route to the frame decoder. Everything else
-        // (and single-frame APNG/WebP) takes the static path below.
-        if let Some(anim) = decode_animated(bytes)? {
+        // (and single-frame APNG/WebP) takes the static path below, which
+        // yields an animation's first frame.
+        #[cfg(feature = "gallery")]
+        let first_frame = matches!(opts.intent, DecodeIntent::Gallery { .. });
+        #[cfg(not(feature = "gallery"))]
+        let first_frame = false;
+        if !first_frame && let Some(anim) = decode_animated(bytes)? {
             return Ok(DecodedMedia::Animated(std::sync::Arc::new(anim)));
         }
 
@@ -50,6 +57,59 @@ impl ImageFormat for ImageRs {
         img.apply_orientation(orientation);
         Ok(DecodedMedia::Static(finish(img, opts)))
     }
+
+    fn dimensions(&self, reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+        let mut start = [0; 2];
+        reader.read_exact(&mut start).ok()?;
+        reader.rewind().ok()?;
+        if start == [0xFF, 0xD8] {
+            return jpeg_dimensions(reader);
+        }
+        let decoder = ImageReader::new(std::io::BufReader::new(reader))
+            .with_guessed_format()
+            .ok()?
+            .into_decoder()
+            .ok()?;
+        upright(decoder)
+    }
+}
+
+/// The JPEG decoder reads its whole input before the header, so hand it a
+/// growing prefix instead of the file.
+fn jpeg_dimensions(reader: &mut dyn ReadSeek) -> Option<(u32, u32)> {
+    use std::io::Read;
+
+    /// The longest a JPEG segment can be, so one with a full EXIF block still
+    /// tends to need a single read.
+    const FIRST_READ: u64 = 1 << 16;
+
+    let mut prefix = Vec::new();
+    loop {
+        let more = FIRST_READ.max(prefix.len() as u64);
+        let read = reader.take(more).read_to_end(&mut prefix).ok()?;
+        match image::codecs::jpeg::JpegDecoder::new(Cursor::new(&prefix)) {
+            Ok(decoder) => return upright(decoder),
+            Err(_) if read as u64 == more => {}
+            Err(_) => return None,
+        }
+    }
+}
+
+/// The size a decoder's image has once its EXIF orientation is applied.
+fn upright(mut decoder: impl ImageDecoder) -> Option<(u32, u32)> {
+    let (width, height) = decoder.dimensions();
+    let sideways = matches!(
+        decoder.orientation(),
+        Ok(Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH)
+    );
+    Some(if sideways {
+        (height, width)
+    } else {
+        (width, height)
+    })
 }
 
 /// Decode GIF / APNG / animated WebP frames. Returns `Ok(None)` when the
@@ -212,6 +272,45 @@ mod tests {
         assert_eq!((img.width, img.height), (50, 25));
         assert_eq!(img.original_size, (100, 50));
         assert!(img.pixels.len() as u64 <= 5000);
+    }
+
+    #[test]
+    fn dimensions_match_a_full_decode() {
+        let mut long = jpeg_with_orientation(40, 20, 8);
+        // A comment segment past the first read, before the frame header.
+        for _ in 0..3 {
+            let mut comment = vec![0xFF, 0xFE, 0xFF, 0xFF];
+            comment.resize(0xFFFF + 2, b' ');
+            long.splice(2..2, comment);
+        }
+        for bytes in [
+            encode_png(7, 3),
+            jpeg_with_orientation(40, 20, 1),
+            jpeg_with_orientation(40, 20, 6),
+            long,
+        ] {
+            let decoded = decode(&bytes, &DecodeOpts::default()).original_size;
+            assert_eq!(ImageRs.dimensions(&mut Cursor::new(&bytes)), Some(decoded));
+        }
+        let mut cut = encode_png(7, 3);
+        cut.truncate(12);
+        assert_eq!(ImageRs.dimensions(&mut Cursor::new(cut)), None);
+        let garbage = Cursor::new([0xFF, 0xD8, 1, 2, 3]);
+        assert_eq!(ImageRs.dimensions(&mut { garbage }), None);
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn the_gallery_decodes_to_its_height() {
+        let opts = DecodeOpts {
+            intent: DecodeIntent::Gallery { height: 30 },
+            ..DecodeOpts::default()
+        };
+        let img = decode(&encode_png(200, 100), &opts);
+        assert_eq!((img.width, img.height), (60, 30));
+        assert_eq!(img.original_size, (200, 100));
+        let img = decode(&encode_png(20, 10), &opts);
+        assert_eq!((img.width, img.height), (20, 10));
     }
 
     #[test]

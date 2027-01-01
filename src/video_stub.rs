@@ -17,6 +17,10 @@ pub fn first_frame_thumb(
     Err(crate::media::MediaError::Unsupported)
 }
 
+pub fn probe(_path: &Path) -> Option<((u32, u32), Option<Duration>)> {
+    None
+}
+
 pub fn clean_extraction_dir() {}
 
 pub struct Closed;

@@ -4,10 +4,15 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub enum Message {
+    /// Shortcuts, acting on [`Window::shortcut_target`].
     RequestDelete,
+    RequestRename,
+    Delete(Target),
+    Rename(Target),
     ConfirmDeleteNow,
     DeleteFinished(PathBuf, Result<(), String>, Option<VideoResume>),
-    RequestRename,
+    /// The true format of the file being renamed.
+    FormatSniffed(PathBuf, Option<FileFormat>),
     RenameInput(String),
     CommitRename,
     RenameFinished(PathBuf, PathBuf, Result<(), String>, Option<VideoResume>),
@@ -29,25 +34,26 @@ impl fmt::Debug for VideoResume {
 use iced::{Element, Task};
 
 use crate::app::state::Session;
+use crate::app::target::Target;
+use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{
-    change_file, complete_navigation, file_op_target, fire_delete, purge_disk_thumb, push_toast,
-    rename_file, validate_rename,
+    allow_file_op, change_file, complete_navigation, fire_delete, fire_load, purge_disk_thumbs,
+    push_toast, refresh_thumbs, rename_file, validate_rename,
 };
 use crate::app::{Message as AppMessage, Modal, Shared, Window};
 use crate::components::empty;
 use crate::components::toasts::ToastKind;
 use crate::i18n::fl;
+use crate::media::FileFormat;
+use crate::media::pipeline::{Source, thumb_key};
+use crate::media::store::ImageKey;
 
 pub(crate) fn view<'a>(win: &'a Window, _shared: &'a Shared) -> Element<'a, AppMessage> {
     match &win.modal {
-        Some(Modal::ConfirmDelete(path)) => {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            widget::confirm_delete(&name).map(AppMessage::Modal)
+        Some(Modal::ConfirmDelete(target)) => {
+            widget::confirm_delete(&target.name()).map(AppMessage::Modal)
         }
-        Some(Modal::Rename { input, format }) => {
+        Some(Modal::Rename { input, format, .. }) => {
             let warning = format.and_then(|f| rename_warning(input, f));
             widget::rename_dialog(win.id, input, warning.as_deref()).map(AppMessage::Modal)
         }
@@ -57,26 +63,36 @@ pub(crate) fn view<'a>(win: &'a Window, _shared: &'a Shared) -> Element<'a, AppM
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     match message {
-        Message::RequestDelete => {
-            let target = match file_op_target(win, shared) {
-                Ok(target) => target,
-                Err(refusal) => return refusal,
-            };
+        Message::RequestDelete => match win.shortcut_target() {
+            Some(target) => update(win, shared, Message::Delete(target)),
+            None => Task::none(),
+        },
+
+        Message::RequestRename => match win.shortcut_target() {
+            Some(target) => update(win, shared, Message::Rename(target)),
+            None => Task::none(),
+        },
+
+        Message::Delete(target) => {
+            win.context_menu_pos = None;
+            if let Err(refusal) = allow_file_op(win, shared, &target) {
+                return refusal;
+            }
             if shared.config.standard.files.confirm_delete {
                 win.modal = Some(Modal::ConfirmDelete(target));
                 Task::none()
             } else {
-                let resume = take_open_video(win, &target);
-                fire_delete(win, shared, target, resume)
+                let resume = take_open_video(win, &target.path);
+                fire_delete(win, shared, target.path, resume)
             }
         }
 
         Message::ConfirmDeleteNow => {
-            let Some(Modal::ConfirmDelete(path)) = win.modal.take() else {
+            let Some(Modal::ConfirmDelete(target)) = win.modal.take() else {
                 return Task::none();
             };
-            let resume = take_open_video(win, &path);
-            fire_delete(win, shared, path, resume)
+            let resume = take_open_video(win, &target.path);
+            fire_delete(win, shared, target.path, resume)
         }
 
         Message::DeleteFinished(path, result, resume) => match result {
@@ -97,40 +113,49 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumb(&shared.pipeline, &path);
+                let purge = Task::batch([
+                    purge_disk_thumbs(&shared.pipeline, vec![path.clone()]),
+                    crate::components::gallery::purge(shared, path.clone()),
+                ]);
+                shared.thumbs.remove(&thumb_key(&Source::Fs, &path));
+                let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
+                let done = Task::batch([purge, toast]);
                 let Some(viewer) = win.viewer_mut() else {
-                    return purge;
+                    return done;
                 };
                 viewer.cache.remove(&path);
-                shared
-                    .thumbs
-                    .remove(&crate::media::pipeline::thumb_key(&viewer.source, &path));
                 viewer.anim_player.remove(&path);
                 viewer.failed_thumbs.remove(&path);
+                viewer.prepared_thumbs.remove(&path);
                 viewer.failed_loads.remove(&path);
 
+                if viewer.nav.current() != path {
+                    // Leave the image being viewed alone, with its zoom,
+                    // rotation and playback.
+                    let mut files = viewer.nav.files().to_vec();
+                    files.retain(|file| *file != path);
+                    if files.len() == viewer.nav.len() {
+                        return done;
+                    }
+                    replace_files_keeping_pending(viewer, files);
+                    return Task::batch([done, refresh_thumbs(win, shared)]);
+                }
                 if !viewer.nav.remove(&path) {
                     win.session = Session::Empty;
-                    let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
-                    return Task::batch([purge, toast]);
+                    return done;
                 }
                 let cursor = viewer.nav.cursor();
-                let nav = complete_navigation(win, shared, cursor, true);
-                let toast = push_toast(win, shared, ToastKind::Info, fl!("moved-to-bin"));
-                Task::batch([purge, nav, toast])
+                Task::batch([done, complete_navigation(win, shared, cursor, true)])
             }
         },
 
-        Message::RequestRename => {
-            let target = match file_op_target(win, shared) {
-                Ok(target) => target,
-                Err(refusal) => return refusal,
-            };
-            let input = target
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let format = sniff_file_format(&target);
+        Message::Rename(target) => {
+            win.context_menu_pos = None;
+            if let Err(refusal) = allow_file_op(win, shared, &target) {
+                return refusal;
+            }
+            let input = target.name();
+            let sniff = sniff_file_format(target.path.clone());
             // Preselect the name but not the extension, so a quick retype keeps
             // the extension. Whole-field select when there's nothing to protect.
             let id = widget::rename_input_id(win.id);
@@ -138,8 +163,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 Some(len) => iced::widget::operation::select_range(id.clone(), 0, len),
                 None => iced::widget::operation::select_all(id.clone()),
             };
-            win.modal = Some(Modal::Rename { input, format });
-            Task::batch([iced::widget::operation::focus(id), select])
+            win.modal = Some(Modal::Rename {
+                target,
+                input,
+                format: None,
+            });
+            Task::batch([iced::widget::operation::focus(id), select, sniff])
+        }
+
+        Message::FormatSniffed(path, sniffed) => {
+            if let Some(Modal::Rename { target, format, .. }) = &mut win.modal
+                && target.path == path
+            {
+                *format = sniffed;
+            }
+            Task::none()
         }
 
         Message::RenameInput(text) => {
@@ -150,24 +188,18 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::CommitRename => {
-            let Some(Modal::Rename { input, .. }) = &win.modal else {
+            let Some(Modal::Rename { target, input, .. }) = &win.modal else {
                 return Task::none();
             };
             let name = match validate_rename(input) {
                 Ok(name) => name,
                 Err(e) => return push_toast(win, shared, ToastKind::Error, e),
             };
-            let Some(viewer) = win.viewer() else {
-                return Task::none();
-            };
-            let old = viewer.nav.current().to_path_buf();
+            let old = target.path.clone();
             let new = old.parent().unwrap_or(Path::new("")).join(name);
             win.modal = None;
             if new == old {
                 return Task::none();
-            }
-            if new.exists() {
-                return push_toast(win, shared, ToastKind::Error, fl!("error-name-taken"));
             }
             // Renaming the open video means FFmpeg is holding its file handle,
             // so tear the session down (remembering how to resume) first.
@@ -196,7 +228,17 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 )
             }
             Ok(()) => {
-                let purge = purge_disk_thumb(&shared.pipeline, &old);
+                let purge = Task::batch([
+                    purge_disk_thumbs(&shared.pipeline, vec![old.clone()]),
+                    crate::components::gallery::renamed(win, shared, &old, &new),
+                ]);
+                if let Some(thumb) = shared.thumbs.remove(&thumb_key(&Source::Fs, &old)) {
+                    let cost = thumb.byte_cost();
+                    let key = thumb_key(&Source::Fs, &new);
+                    shared.thumbs.insert(key, thumb, cost);
+                }
+                let (window, viewport) = (win.id, win.viewport_size);
+                let mut tasks = vec![purge];
                 if let Some(viewer) = win.viewer_mut() {
                     viewer.nav.rename(&old, new.clone());
                     // Carry the store lease to the new path so the on-screen image
@@ -205,18 +247,24 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                     // rekeys with it, or a later evict and restore would re-decode
                     // the old, vanished path and wedge on the blur.
                     if let Some(mut lease) = viewer.cache.remove(&old) {
-                        let new_key = crate::media::store::ImageKey::new(&viewer.source, &new);
+                        let new_key = ImageKey::new(&Source::Fs, &new);
                         shared.store.rename(&mut lease, new_key, new.clone());
+                        let want = lease.want();
                         viewer.cache.insert(new.clone(), lease);
-                    }
-                    let old_thumb = crate::media::pipeline::thumb_key(&viewer.source, &old);
-                    let new_thumb = crate::media::pipeline::thumb_key(&viewer.source, &new);
-                    if let Some(thumb) = shared.thumbs.remove(&old_thumb) {
-                        let cost = thumb.byte_cost();
-                        shared.thumbs.insert(new_thumb, thumb, cost);
+                        // Starts over a load the rename interrupted.
+                        tasks.push(fire_load(
+                            window,
+                            &mut shared.store,
+                            &shared.pipeline,
+                            viewer,
+                            new.clone(),
+                            want,
+                            viewport,
+                        ));
                     }
                     viewer.anim_player.remove(&old);
                     viewer.failed_loads.remove(&old);
+                    viewer.prepared_thumbs.remove(&old);
                     if viewer.displayed_path.as_deref() == Some(&*old) {
                         viewer.displayed_path = Some(new.clone());
                     }
@@ -241,18 +289,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                         {
                             resume_video_at(win, resume, new);
                         }
-                        purge
                     }
                     // The rename crossed the image/video line, so reload the
-                    // current file to show or hide the player and its controls.
-                    RenameRefresh::Reload => match win.viewer().map(|v| v.nav.cursor()) {
-                        Some(cursor) => {
-                            Task::batch([purge, complete_navigation(win, shared, cursor, true)])
+                    // file to show or hide the player and its controls, if it
+                    // is the one being viewed.
+                    RenameRefresh::Reload => {
+                        if let Some(nav) = win.viewer().map(|v| &v.nav)
+                            && nav.current() == new
+                        {
+                            let cursor = nav.cursor();
+                            tasks.push(complete_navigation(win, shared, cursor, true));
                         }
-                        None => purge,
-                    },
-                    RenameRefresh::Keep => purge,
+                    }
+                    RenameRefresh::Keep => {}
                 }
+                Task::batch(tasks)
             }
         },
 
@@ -260,7 +311,15 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             Some(Modal::ConfirmDelete(_)) => update(win, shared, Message::ConfirmDeleteNow),
             Some(Modal::Rename { .. }) => update(win, shared, Message::CommitRename),
             Some(Modal::Settings) => update(win, shared, Message::Cancel),
-            None => Task::none(),
+            None if win.gallery_open() && win.menu_file().is_none() => Task::none(),
+            None => {
+                let target = win.shortcut_target();
+                win.context_menu_pos = None;
+                match target {
+                    Some(target) => crate::components::favorites::open_folder(win, shared, target),
+                    None => Task::none(),
+                }
+            }
         },
 
         Message::Cancel => {
@@ -334,18 +393,25 @@ fn name_stem_len(name: &str) -> Option<usize> {
 }
 
 /// Read a file's leading bytes and sniff its real format for the rename hint.
-fn sniff_file_format(path: &Path) -> Option<crate::media::FileFormat> {
-    use std::io::Read;
-    let mut magic = [0u8; 16];
-    let mut file = std::fs::File::open(path).ok()?;
-    let read = file.read(&mut magic).ok()?;
-    let magic = &magic[..read];
-    crate::media::sniff_format(magic).or_else(|| crate::media::sniff_video(magic))
+fn sniff_file_format(path: PathBuf) -> Task<AppMessage> {
+    let sniff = |path: &Path| {
+        use std::io::Read;
+        let mut magic = [0u8; 16];
+        let mut file = std::fs::File::open(path).ok()?;
+        let read = file.read(&mut magic).ok()?;
+        let magic = &magic[..read];
+        crate::media::sniff_format(magic).or_else(|| crate::media::sniff_video(magic))
+    };
+    Task::future(async move {
+        let file = path.clone();
+        let format = tokio::task::spawn_blocking(move || sniff(&file)).await;
+        AppMessage::Modal(Message::FormatSniffed(path, format.ok().flatten()))
+    })
 }
 
 /// A note for the rename dialog when the typed extension would mislabel the
 /// file (naming a PNG ".jpg", say). `None` when the extension fits or is absent.
-fn rename_warning(name: &str, format: crate::media::FileFormat) -> Option<String> {
+fn rename_warning(name: &str, format: FileFormat) -> Option<String> {
     let ext = Path::new(name).extension()?.to_str()?.to_ascii_lowercase();
     if format.extensions.contains(&ext.as_str()) {
         return None;
@@ -364,12 +430,38 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::app::test_support::{empty_app, viewing_app};
+    use crate::app::MediaMessage;
+    use crate::app::state::DisplayedImage;
+    #[cfg(all(windows, feature = "video"))]
+    use crate::app::test_support::ThumbnailRead;
+    use crate::app::test_support::{
+        TestApp, archive_source, empty_app, finish, open_menu_on, viewing_app, write_png,
+    };
+    use crate::app::update::{NavTarget, navigate};
+    use crate::media::store::Tier;
+
+    fn target(path: &str) -> Target {
+        Target::thumbnail(Source::Fs, path.into())
+    }
+
+    /// Run a message and everything it leads to within the dialog.
+    async fn settle(app: &mut TestApp, message: Message) {
+        let mut messages = vec![message];
+        while let Some(message) = messages.pop() {
+            let task = update(&mut app.window, &mut app.shared, message);
+            let results = finish(task).await.into_iter();
+            messages.extend(results.filter_map(|result| match result {
+                AppMessage::Modal(message) => Some(message),
+                _ => None,
+            }));
+        }
+    }
 
     #[test]
     fn rename_input_updates_the_dialog_text() {
         let mut app = empty_app();
         app.window.modal = Some(Modal::Rename {
+            target: target("old"),
             input: "old".into(),
             format: None,
         });
@@ -421,7 +513,7 @@ mod tests {
         app.shared.config.standard.files.confirm_delete = true;
         let _ = update(&mut app.window, &mut app.shared, Message::RequestDelete);
         assert!(
-            matches!(&app.window.modal, Some(Modal::ConfirmDelete(p)) if p.ends_with("photo.png"))
+            matches!(&app.window.modal, Some(Modal::ConfirmDelete(t)) if t.name() == "photo.png")
         );
     }
 
@@ -437,6 +529,7 @@ mod tests {
     fn committing_the_same_name_closes_without_renaming() {
         let mut app = viewing_app(&["photo.png", "b.png"], 0);
         app.window.modal = Some(Modal::Rename {
+            target: target("photo.png"),
             input: "photo.png".into(),
             format: None,
         });
@@ -453,6 +546,7 @@ mod tests {
     fn committing_a_new_name_closes_the_dialog() {
         let mut app = viewing_app(&["photo.png", "b.png"], 0);
         app.window.modal = Some(Modal::Rename {
+            target: target("photo.png"),
             input: "renamed.png".into(),
             format: None,
         });
@@ -472,7 +566,7 @@ mod tests {
     #[test]
     fn submit_on_confirm_delete_clears_the_modal() {
         let mut app = viewing_app(&["a.png", "b.png"], 0);
-        app.window.modal = Some(Modal::ConfirmDelete("a.png".into()));
+        app.window.modal = Some(Modal::ConfirmDelete(target("a.png")));
         let _ = update(&mut app.window, &mut app.shared, Message::Submit);
         assert!(app.window.modal.is_none());
     }
@@ -504,6 +598,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_deleted_or_renamed_file_no_longer_counts_as_saved() {
+        for message in [
+            Message::DeleteFinished("a.png".into(), Ok(()), None),
+            Message::RenameFinished("a.png".into(), "renamed.png".into(), Ok(()), None),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            let prepared = &mut app.viewer_mut().unwrap().prepared_thumbs;
+            prepared.extend(["a.png".into(), "b.png".into()]);
+            let _ = update(&mut app.window, &mut app.shared, message);
+            let prepared = &app.viewer().unwrap().prepared_thumbs;
+            assert_eq!(prepared.iter().collect::<Vec<_>>(), [Path::new("b.png")]);
+        }
+    }
+
+    #[tokio::test]
     async fn deleting_the_last_file_empties_the_session() {
         let mut app = viewing_app(&["only.png"], 0);
         let _ = update(
@@ -526,6 +635,234 @@ mod tests {
             app.viewer().unwrap().nav.current().to_string_lossy(),
             "renamed.png"
         );
+    }
+
+    #[test]
+    fn the_dialogs_are_about_the_file_the_menu_was_opened_on() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        open_menu_on(&mut app, "b.png");
+        let _ = update(&mut app.window, &mut app.shared, Message::RequestDelete);
+        assert!(app.window.context_menu_pos.is_none());
+        assert!(matches!(&app.window.modal, Some(Modal::ConfirmDelete(t)) if t.name() == "b.png"));
+
+        app.window.modal = None;
+        open_menu_on(&mut app, "b.png");
+        let _ = update(&mut app.window, &mut app.shared, Message::RequestRename);
+        assert!(matches!(&app.window.modal, Some(Modal::Rename { input, .. }) if input == "b.png"));
+    }
+
+    #[tokio::test]
+    async fn read_only_mode_and_archives_refuse_a_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let entry = Target::thumbnail(archive_source(&dir, &["b.png"]), "b.png".into());
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.shared.config.standard.files.confirm_delete = false;
+        for message in [Message::Delete(entry.clone()), Message::Rename(entry)] {
+            let _ = update(&mut app.window, &mut app.shared, message);
+        }
+        app.shared.config.standard.files.read_only = true;
+        for message in [
+            Message::Delete(target("b.png")),
+            Message::Rename(target("b.png")),
+        ] {
+            let _ = update(&mut app.window, &mut app.shared, message);
+        }
+        assert!(app.window.modal.is_none());
+        assert_eq!(app.window.toasts.len(), 4, "each refusal says why");
+    }
+
+    #[tokio::test]
+    async fn a_rename_acts_on_its_file_after_everything_else_changed() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let [a, b] = ["a.png", "b.png"].map(|name| write_png(&dir, name, 4, 4));
+        let elsewhere = write_png(&other, "b.png", 4, 4);
+        let mut app = viewing_app(&[a.to_str().unwrap(), b.to_str().unwrap()], 0);
+        settle(&mut app, Message::Rename(target(b.to_str().unwrap()))).await;
+        assert!(matches!(
+            &app.window.modal,
+            Some(Modal::Rename { format: Some(format), .. }) if format.label == "PNG"
+        ));
+
+        // The window moves to another folder while the dialog is open.
+        app.window.session = viewing_app(&[elsewhere.to_str().unwrap()], 0)
+            .window
+            .session;
+        settle(&mut app, Message::RenameInput("c.png".into())).await;
+        settle(&mut app, Message::CommitRename).await;
+
+        assert!(a.exists() && !b.exists() && dir.path().join("c.png").exists());
+        assert!(elsewhere.exists());
+        assert_eq!(app.viewer().unwrap().nav.current(), elsewhere);
+    }
+
+    /// Files that don't exist, so deleting them fails and moves nothing to the
+    /// recycle bin.
+    fn missing_files(dir: &tempfile::TempDir) -> [String; 3] {
+        ["a.mp4", "b.mp4", "c.mp4"].map(|name| dir.path().join(name).to_string_lossy().into())
+    }
+
+    #[tokio::test]
+    async fn a_delete_keeps_its_file_when_the_image_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = missing_files(&dir);
+        let mut app = viewing_app(&files.each_ref().map(String::as_str), 0);
+        let delete = Message::Delete(target(&files[1]));
+        let _ = update(&mut app.window, &mut app.shared, delete);
+        app.viewer_mut().unwrap().nav.set_cursor(2);
+        let task = update(&mut app.window, &mut app.shared, Message::Submit);
+        assert!(matches!(
+            finish(task).await.as_slice(),
+            [AppMessage::Modal(Message::DeleteFinished(path, Err(_), None))]
+                if *path == Path::new(&files[1])
+        ));
+    }
+
+    #[cfg(all(windows, feature = "video"))]
+    #[tokio::test]
+    async fn a_video_is_renamed_once_its_thumbnail_has_closed_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("a.mp4"), dir.path().join("b.mp4"));
+        std::fs::write(&old, "video").unwrap();
+        let reading = ThumbnailRead::start(&old);
+        assert!(std::fs::rename(&old, &new).is_err());
+
+        let mut app = viewing_app(&["other.png", old.to_str().unwrap()], 0);
+        app.window.modal = Some(Modal::Rename {
+            target: target(old.to_str().unwrap()),
+            input: "b.mp4".into(),
+            format: None,
+        });
+        settle(&mut app, Message::CommitRename).await;
+        assert!(reading.was_stopped());
+        assert!(new.exists() && !old.exists());
+        assert_eq!(app.viewer().unwrap().nav.files()[1], new);
+        assert!(app.window.toasts.is_empty());
+    }
+
+    #[cfg(all(windows, feature = "video"))]
+    #[tokio::test]
+    async fn a_delete_stops_the_thumbnail_reading_the_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let [file, ..] = missing_files(&dir);
+        let reading = ThumbnailRead::start(Path::new(&file));
+        let mut app = viewing_app(&["other.png", &file], 0);
+        app.window.modal = Some(Modal::ConfirmDelete(target(&file)));
+        let task = update(&mut app.window, &mut app.shared, Message::Submit);
+        assert_eq!(finish(task).await.len(), 1);
+        assert!(reading.was_stopped());
+    }
+
+    #[tokio::test]
+    async fn deleting_another_file_leaves_the_view_alone() {
+        let mut app = viewing_app(&["a.png", "b.png", "c.png"], 1);
+        let viewer = app.viewer_mut().unwrap();
+        viewer.rotation = 1;
+        viewer.zoom = 3.0;
+        for path in ["a.png", "c.png", "not-listed.png"] {
+            let done = Message::DeleteFinished(path.into(), Ok(()), None);
+            let _ = update(&mut app.window, &mut app.shared, done);
+        }
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.files(), [PathBuf::from("b.png")]);
+        assert_eq!((viewer.rotation, viewer.zoom), (1, 3.0));
+        assert_eq!(app.window.toasts.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn renaming_another_file_leaves_the_view_alone() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.viewer_mut().unwrap().rotation = 1;
+        // Crossing the image and video line reloads only the file in view.
+        let done = Message::RenameFinished("b.png".into(), "b.mp4".into(), Ok(()), None);
+        let _ = update(&mut app.window, &mut app.shared, done);
+        let viewer = app.viewer().unwrap();
+        assert_eq!(viewer.nav.files()[1], Path::new("b.mp4"));
+        assert_eq!(viewer.rotation, 1);
+    }
+
+    #[tokio::test]
+    async fn a_neighbor_renamed_while_loading_still_loads() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("b.png");
+        let new = write_png(&dir, "c.png", 6, 4);
+        let mut app = viewing_app(&["a.png", old.to_str().unwrap()], 0);
+        let key = ImageKey::new(&Source::Fs, &old);
+        let store = &mut app.shared.store;
+        let (lease, _) = store.request(key, old.clone(), Source::Fs, Tier::View);
+        app.viewer_mut().unwrap().cache.insert(old.clone(), lease);
+
+        let done = Message::RenameFinished(old, new.clone(), Ok(()), None);
+        let task = update(&mut app.window, &mut app.shared, done);
+        let loaded = finish(task).await.into_iter().any(|message| {
+            matches!(message, AppMessage::Media(MediaMessage::Decoded { path, .. }) if path == new)
+        });
+        assert!(loaded);
+    }
+
+    #[tokio::test]
+    async fn deleting_another_file_loads_the_thumbnails_that_move_up() {
+        let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
+        let done = Message::DeleteFinished("b.png".into(), Ok(()), None);
+        let _ = update(&mut app.window, &mut app.shared, done);
+        let loading = &app.viewer().unwrap().in_flight_thumbs;
+        assert!(loading.contains(Path::new("c.png")));
+    }
+
+    #[tokio::test]
+    async fn deleting_the_image_being_opened_stops_the_spinner() {
+        for (displayed, still_loading) in [
+            (
+                DisplayedImage::Full {
+                    original_size: (2, 2),
+                },
+                false,
+            ),
+            (DisplayedImage::None, true),
+        ] {
+            let mut app = viewing_app(&["a.png", "b.png"], 0);
+            app.viewer_mut().unwrap().displayed = displayed;
+            let _ = navigate(&mut app.window, &mut app.shared, NavTarget::Index(1));
+            assert_eq!(app.viewer().unwrap().pending_nav, Some(1));
+
+            let done = Message::DeleteFinished("b.png".into(), Ok(()), None);
+            let _ = update(&mut app.window, &mut app.shared, done);
+            let viewer = app.viewer().unwrap();
+            assert_eq!(viewer.pending_nav, None);
+            assert_eq!(viewer.pending_since.is_some(), still_loading);
+        }
+    }
+
+    #[test]
+    fn returning_to_the_current_image_stops_the_spinner() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        app.viewer_mut().unwrap().displayed = DisplayedImage::Full {
+            original_size: (2, 2),
+        };
+        for index in [1, 0] {
+            let _ = navigate(&mut app.window, &mut app.shared, NavTarget::Index(index));
+        }
+        let viewer = app.viewer().unwrap();
+        assert!(viewer.pending_nav.is_none() && viewer.pending_since.is_none());
+    }
+
+    #[test]
+    fn a_format_sniffed_for_another_file_is_dropped() {
+        let mut app = viewing_app(&["a.png"], 0);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::Rename(target("a.png")),
+        );
+        let png = crate::media::sniff_format(b"\x89PNG\r\n\x1a\n");
+        assert!(png.is_some());
+        for (path, known) in [("b.png", false), ("a.png", true)] {
+            let sniffed = Message::FormatSniffed(path.into(), png);
+            let _ = update(&mut app.window, &mut app.shared, sniffed);
+            assert!(
+                matches!(&app.window.modal, Some(Modal::Rename { format, .. }) if format.is_some() == known)
+            );
+        }
     }
 
     #[test]

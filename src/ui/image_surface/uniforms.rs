@@ -19,7 +19,7 @@ pub(super) const UNIFORM_STRIDE: u64 = 256;
 /// the dst/src rects (0..32), the flags `UVec4` (32..48, x = sRGB, y = kernel, z = turns), then
 /// footprint, tex_size, and the cubic `(B, C)` (48..72). 72..80 is tail padding.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn build_uniforms(
+pub(in crate::ui) fn build_uniforms(
     dst: [f32; 4],
     src: [f32; 4],
     is_srgb: bool,

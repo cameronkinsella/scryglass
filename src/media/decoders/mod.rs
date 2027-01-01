@@ -27,10 +27,15 @@ use crate::media::registry::{DecodeIntent, DecodeOpts};
 pub(crate) fn finish(img: DynamicImage, opts: &DecodeOpts) -> DecodedImage {
     let original_size = (img.width(), img.height());
 
-    let target = if opts.intent == DecodeIntent::Display {
-        regime::decode_target(original_size, opts.max_dimension, opts.ram_budget)
-    } else {
-        regime::fit_within(original_size, opts.max_dimension)
+    let target = match opts.intent {
+        DecodeIntent::Display => {
+            regime::decode_target(original_size, opts.max_dimension, opts.ram_budget)
+        }
+        DecodeIntent::Thumbnail => regime::fit_within(original_size, opts.max_dimension),
+        #[cfg(feature = "gallery")]
+        DecodeIntent::Gallery { height } => {
+            regime::fit_height(original_size, height, opts.max_dimension)
+        }
     };
     let img = match target {
         // Full variable-width support, so any reduction ratio stays alias-free.
@@ -38,9 +43,20 @@ pub(crate) fn finish(img: DynamicImage, opts: &DecodeOpts) -> DecodedImage {
         None => img,
     };
 
-    // Always produce a thumbnail, since the pixels are already decoded.
     let rgba = img.into_rgba8();
     let (width, height) = rgba.dimensions();
+    #[cfg(feature = "gallery")]
+    if matches!(opts.intent, DecodeIntent::Gallery { .. }) {
+        return DecodedImage {
+            width,
+            height,
+            pixels: rgba.into_raw(),
+            original_size,
+            thumbnail: None,
+        };
+    }
+
+    // Always produce a thumbnail, since the pixels are already decoded.
     let thumbnail = if width.max(height) > crate::media::THUMB_DIM {
         let t = image::DynamicImage::ImageRgba8(rgba.clone())
             .thumbnail(crate::media::THUMB_DIM, crate::media::THUMB_DIM)

@@ -172,7 +172,7 @@ impl VideoSession {
             frame_us.clone(),
             video_done.clone(),
             error.clone(),
-            pcm_tx,
+            Some(pcm_tx),
             hardware,
             looping.clone(),
         );
@@ -553,7 +553,7 @@ fn loop_end(base: Duration, clock: Duration, duration: Duration) -> Duration {
 /// Mint a process-unique session id, starting at one. The renderer draws a
 /// frozen frame whose session was released under id zero, so a live session
 /// must never mint it or the two would share one plane-texture slot.
-fn next_session_id() -> u64 {
+pub(super) fn next_session_id() -> u64 {
     static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
     NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed)
 }

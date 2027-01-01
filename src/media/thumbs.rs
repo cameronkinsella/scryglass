@@ -12,7 +12,7 @@ use exif::{In, Tag};
 use image::ImageReader;
 use image::metadata::Orientation;
 
-use super::ThumbData;
+use super::{THUMB_DIM, ThumbData};
 
 /// How much of the file to read for thumbnail probing. EXIF lives at the
 /// start, and 256 KiB comfortably covers the APP1 segment and the SOF header.
@@ -42,17 +42,16 @@ pub fn thumb_from_prefix(prefix: &[u8]) -> Option<ThumbData> {
 
     // The embedded preview is stored unrotated, like the main image,
     // apply the same orientation so the placeholder matches.
-    let orientation = exif
-        .get_field(Tag::Orientation, In::PRIMARY)
-        .and_then(|f| f.value.get_uint(0))
-        .and_then(|v| Orientation::from_exif(v as u8))
-        .unwrap_or(Orientation::NoTransforms);
+    let orientation = primary_orientation(&exif);
 
     let mut thumb = ImageReader::new(Cursor::new(jpeg))
         .with_guessed_format()
         .ok()?
         .decode()
         .ok()?;
+    if thumb.width().max(thumb.height()) > THUMB_DIM {
+        thumb = thumb.thumbnail(THUMB_DIM, THUMB_DIM);
+    }
     thumb.apply_orientation(orientation);
 
     // True image dimensions from the header, orientation applied to match
@@ -72,6 +71,13 @@ pub fn thumb_from_prefix(prefix: &[u8]) -> Option<ThumbData> {
         pixels: rgba.into_raw(),
         original_size,
     })
+}
+
+fn primary_orientation(exif: &exif::Exif) -> Orientation {
+    exif.get_field(Tag::Orientation, In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .and_then(|v| Orientation::from_exif(v as u8))
+        .unwrap_or(Orientation::NoTransforms)
 }
 
 /// Image dimensions as stored in the header (pre-orientation).
@@ -94,8 +100,14 @@ fn orientation_swaps_axes(orientation: Orientation) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+
+    /// A photo with a smaller one in its EXIF data.
+    #[cfg(all(feature = "gallery", feature = "disk-thumbs"))]
+    pub fn photo_with_preview() -> Vec<u8> {
+        jpeg_with_thumbnail(640, 320, 1, &encode_jpeg(8, 4, 50))
+    }
 
     fn encode_jpeg(width: u32, height: u32, shade: u8) -> Vec<u8> {
         let img = image::RgbImage::from_pixel(width, height, image::Rgb([shade, shade, shade]));
@@ -166,6 +178,14 @@ mod tests {
         let thumb = thumb_from_prefix(&file).expect("thumbnail should extract");
         assert_eq!((thumb.width, thumb.height), (8, 4));
         assert_eq!(thumb.original_size, (640, 320));
+    }
+
+    #[test]
+    fn a_large_embedded_preview_shrinks_to_thumbnail_size() {
+        let file = jpeg_with_thumbnail(4000, 3000, 1, &encode_jpeg(512, 384, 50));
+        let thumb = thumb_from_prefix(&file).expect("thumbnail should extract");
+        assert_eq!((thumb.width, thumb.height), (256, 192));
+        assert_eq!(thumb.original_size, (4000, 3000));
     }
 
     #[test]

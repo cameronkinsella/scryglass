@@ -6,6 +6,8 @@
 
 use std::sync::LazyLock;
 
+#[cfg(feature = "folder-panel")]
+use iced::border::Radius;
 use iced::theme::Palette;
 use iced::widget::button;
 use iced::widget::container;
@@ -168,10 +170,84 @@ pub fn secondary_text(theme: &Theme) -> text::Style {
     }
 }
 
+/// Primary text at this opacity.
+pub fn faded_text(theme: &Theme, opacity: f32) -> Color {
+    with_alpha(tokens(theme).text_primary, opacity)
+}
+
 /// Accent-colored text for section labels.
 pub fn accent_text(theme: &Theme) -> text::Style {
     text::Style {
         color: Some(tokens(theme).accent),
+    }
+}
+
+/// The gold of a star and of an archive's icon.
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+pub fn gold(theme: &Theme) -> text::Style {
+    text::Style {
+        color: Some(theme.palette().warning),
+    }
+}
+
+/// A list row, tinted while the keyboard is on it.
+#[cfg(feature = "folder-panel")]
+pub fn list_row(selected: bool) -> impl Fn(&Theme) -> container::Style {
+    move |theme| container::Style {
+        background: selected.then(|| Background::Color(with_alpha(tokens(theme).accent, 0.24))),
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..container::Style::default()
+    }
+}
+
+/// `style` with other corners, for buttons that join into one shape.
+#[cfg(feature = "folder-panel")]
+pub fn with_corners(
+    style: fn(&Theme, button::Status) -> button::Style,
+    radius: Radius,
+) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let style = style(theme, status);
+        let border = Border {
+            radius,
+            ..style.border
+        };
+        button::Style { border, ..style }
+    }
+}
+
+/// The frame of a text field on a floating panel.
+#[cfg(feature = "folder-panel")]
+pub fn field(theme: &Theme) -> container::Style {
+    let t = tokens(theme);
+    container::Style {
+        background: Some(Background::Color(t.bg_surface)),
+        border: Border {
+            color: t.border,
+            width: 1.0,
+            radius: 4.0.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
+/// A text input whose frame is drawn by [`field`].
+#[cfg(feature = "folder-panel")]
+pub fn bare_input(
+    theme: &Theme,
+    _status: iced::widget::text_input::Status,
+) -> iced::widget::text_input::Style {
+    let t = tokens(theme);
+    iced::widget::text_input::Style {
+        background: Background::Color(Color::TRANSPARENT),
+        border: Border::default(),
+        icon: t.text_secondary,
+        placeholder: t.text_secondary,
+        value: t.text_primary,
+        selection: with_alpha(t.accent, 0.4),
     }
 }
 
@@ -316,6 +392,30 @@ pub fn link_button(theme: &Theme, status: button::Status) -> button::Style {
     }
 }
 
+/// A button for an action: normal text on an accent tint. Without the tint, it
+/// is disabled.
+pub fn tinted_button(theme: &Theme, status: button::Status) -> button::Style {
+    let t = tokens(theme);
+    let (background, text_color) = match status {
+        button::Status::Active => (with_alpha(t.accent, 0.22), t.text_primary),
+        button::Status::Hovered => (with_alpha(t.accent, 0.32), t.text_primary),
+        button::Status::Pressed => (with_alpha(t.accent, 0.42), t.text_primary),
+        button::Status::Disabled => (
+            with_alpha(t.text_primary, 0.06),
+            with_alpha(t.text_primary, 0.35),
+        ),
+    };
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border: Border {
+            radius: 4.0.into(),
+            ..Border::default()
+        },
+        ..button::Style::default()
+    }
+}
+
 /// Menu-bar tab: transparent by default, subtle highlight on hover.
 pub fn menu_tab(theme: &Theme, status: button::Status) -> button::Style {
     let t = tokens(theme);
@@ -326,7 +426,11 @@ pub fn menu_tab(theme: &Theme, status: button::Status) -> button::Style {
     };
     button::Style {
         background,
-        text_color: t.text_primary,
+        text_color: if status == button::Status::Disabled {
+            with_alpha(t.text_primary, 0.35)
+        } else {
+            t.text_primary
+        },
         border: Border {
             radius: 4.0.into(),
             ..Border::default()
@@ -381,6 +485,31 @@ pub fn thumb_current(theme: &Theme, status: button::Status) -> button::Style {
             radius: 4.0.into(),
         },
         ..button::Style::default()
+    }
+}
+
+/// [`thumb_current`] while another thumbnail is marked.
+pub fn thumb_current_dimmed(theme: &Theme, _status: button::Status) -> button::Style {
+    let mut style = thumb_current(theme, button::Status::Active);
+    style.background = None;
+    style.border.color = with_alpha(style.border.color, DIMMED);
+    style
+}
+
+/// [`thumb`] without its hover border, while a thumbnail is marked.
+pub fn thumb_still(theme: &Theme, _status: button::Status) -> button::Style {
+    thumb(theme, button::Status::Active)
+}
+
+/// Opacity of the other thumbnails while one is marked: faint enough to stand
+/// back at a glance, and still recognizable.
+pub const DIMMED: f32 = 0.35;
+
+/// Laid over the marked thumbnail to brighten it.
+pub fn thumb_light(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(with_alpha(Color::WHITE, 0.25))),
+        ..container::Style::default()
     }
 }
 
@@ -461,6 +590,53 @@ mod tests {
         assert!(idle.background.is_none());
         assert!(hot.background.is_some());
         assert_ne!(idle.text_color, hot.text_color);
+    }
+
+    /// The background and the text of a tinted button as they look on a panel.
+    fn tinted_on_panel(theme: &Theme, status: button::Status) -> [Color; 2] {
+        let over = |top: Color, below: Color| {
+            let mix = |top_channel, below| top_channel * top.a + below * (1.0 - top.a);
+            Color::from_rgb(
+                mix(top.r, below.r),
+                mix(top.g, below.g),
+                mix(top.b, below.b),
+            )
+        };
+        let style = tinted_button(theme, status);
+        let Some(Background::Color(background)) = style.background else {
+            panic!("a tinted button has a color behind its text");
+        };
+        let background = over(background, tokens(theme).bg_elevated);
+        [background, over(style.text_color, background)]
+    }
+
+    #[test]
+    fn a_tinted_button_is_readable_and_reacts() {
+        for theme in [dark(), light()] {
+            let mut blue = 0.0;
+            for status in &STATES[..3] {
+                let [background, text] = tinted_on_panel(&theme, *status);
+                // https://www.w3.org/TR/WCAG22/#dfn-contrast-ratio
+                let [a, b] = [background, text].map(Color::relative_luminance);
+                let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                assert!(contrast >= 4.5, "{status:?}: {contrast}");
+                let tint = background.b - background.r;
+                assert!(tint > blue + 0.02, "{status:?}: {tint}");
+                blue = tint;
+            }
+        }
+    }
+
+    #[test]
+    fn a_disabled_tinted_button_has_no_blue() {
+        for theme in [dark(), light()] {
+            // Greys here lean towards blue by 4 of 255.
+            for color in tinted_on_panel(&theme, button::Status::Disabled) {
+                assert!((color.b - color.r).abs() < 0.02, "{color:?}");
+            }
+            let [active, _] = tinted_on_panel(&theme, button::Status::Active);
+            assert!(active.b - active.r > 0.1, "{active:?}");
+        }
     }
 
     #[test]

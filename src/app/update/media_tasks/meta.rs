@@ -19,6 +19,11 @@ pub(crate) fn fire_exif(win: &mut Window, _shared: &mut Shared) -> Task<Message>
         return Task::none();
     }
     viewer.exif = None;
+    load_exif(viewer, path)
+}
+
+/// Read `path`'s EXIF fields. What the panel shows stays until they arrive.
+pub(crate) fn load_exif(viewer: &Viewer, path: PathBuf) -> Task<Message> {
     let load = crate::media::pipeline::load_info(viewer.source.clone(), path.clone());
     Task::perform(load, move |fields| {
         Message::Media(MediaMessage::ExifLoaded(path.clone(), fields))

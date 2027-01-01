@@ -4,8 +4,8 @@
 
 use std::ffi::OsStr;
 use std::path::Path;
-use std::time::SystemTime;
 
+use super::stamp::Stamp;
 use crate::media::ThumbData;
 
 #[derive(Debug, Clone)]
@@ -16,19 +16,20 @@ impl DiskThumbs {
         None
     }
 
-    pub fn load(&self, _container: &Path, _name: &OsStr) -> Option<ThumbData> {
+    pub fn load(&self, _container: &Path, _name: &OsStr, _stamp: Stamp) -> Option<ThumbData> {
         None
     }
 
-    pub fn store(
-        &self,
-        _container: &Path,
-        _name: &OsStr,
-        _thumb: &ThumbData,
-        _src_mtime: Option<SystemTime>,
-        _src_size: u64,
-    ) {
+    pub fn refresh(&self, _container: &Path, _name: &OsStr, _stamp: Stamp) -> bool {
+        false
     }
+
+    #[cfg(feature = "gallery")]
+    pub fn original_size(&self, _: &Path, _: &OsStr, _: Stamp) -> Option<(u32, u32)> {
+        None
+    }
+
+    pub fn store(&self, _container: &Path, _name: &OsStr, _stamp: Stamp, _thumb: &ThumbData) {}
 
     pub fn reconcile<'a>(
         &self,
@@ -39,7 +40,7 @@ impl DiskThumbs {
 
     pub fn remove(&self, _container: &Path, _name: &OsStr) {}
 
-    pub fn housekeep(&self) {}
+    pub fn tidy(&self) {}
 
     pub fn total_size(&self) -> u64 {
         0

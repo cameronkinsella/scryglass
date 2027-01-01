@@ -1,6 +1,11 @@
+use std::path::PathBuf;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Clicked(usize),
+    /// Open the menu on this file.
+    Menu(PathBuf),
+    OpenInNewWindow(PathBuf),
     Scroll(f32),
     Scrolled(f32),
     SettleCheck,
@@ -11,8 +16,10 @@ use iced::Element;
 use iced::Task;
 
 use crate::app::state::Viewer;
+use crate::app::target::Target;
 use crate::app::update::{complete_navigation, fire_thumbnailer};
-use crate::app::{Message as AppMessage, Shared, Window};
+use crate::app::{Message as AppMessage, OpenMessage, Shared, Window};
+use crate::components::context_menu;
 
 /// How long the filmstrip must stop scrolling before the visible row claims
 /// the thumbnail lane.
@@ -31,6 +38,7 @@ pub(crate) fn view<'a>(win: &'a Window, shared: &'a Shared) -> Element<'a, AppMe
         &shared.thumbs,
         viewer.filmstrip_scroll_x,
         win.window_size.width,
+        win.marked_thumbnail(),
     )
     .map(AppMessage::Filmstrip)
 }
@@ -59,7 +67,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 if viewer.in_flight_thumbs.is_empty() {
                     Task::batch(fire_thumbnailer(
                         &pipeline,
-                        &shared.thumbs,
+                        &mut shared.thumbs,
                         viewer,
                         3,
                         window_w,
@@ -100,7 +108,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             viewer.in_flight_thumbs.clear();
             Task::batch(fire_thumbnailer(
                 &pipeline,
-                &shared.thumbs,
+                &mut shared.thumbs,
                 viewer,
                 3,
                 window_w,
@@ -108,7 +116,31 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             ))
         }
 
+        Message::Clicked(index) if win.modifiers.command() => {
+            let file = win.viewer().and_then(|v| v.nav.files().get(index).cloned());
+            match file {
+                Some(path) => update(win, shared, Message::OpenInNewWindow(path)),
+                None => Task::none(),
+            }
+        }
+
         Message::Clicked(index) => complete_navigation(win, shared, index, true),
+
+        Message::Menu(path) => match win.viewer() {
+            Some(viewer) => {
+                let target = Target::thumbnail(viewer.source.clone(), path);
+                context_menu::update(win, shared, context_menu::Message::ShowFile(target))
+            }
+            None => Task::none(),
+        },
+
+        Message::OpenInNewWindow(path) => match win.viewer() {
+            Some(viewer) => {
+                let target = Target::thumbnail(viewer.source.clone(), path);
+                Task::done(AppMessage::Open(OpenMessage::NewWindow(target)))
+            }
+            None => Task::none(),
+        },
     }
 }
 
@@ -173,7 +205,8 @@ mod widget;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::test_support::viewing_app;
+    use crate::app::test_support::{finish, viewing_app};
+    use iced::keyboard::Modifiers;
 
     #[test]
     fn scrolled_records_the_offset() {
@@ -196,6 +229,46 @@ mod tests {
         let _ = update(&mut app.window, &mut app.shared, Message::Clicked(2));
         // The cursor jumps straight to the clicked frame (no deferred wait).
         assert_eq!(app.viewer().unwrap().nav.cursor(), 2);
+    }
+
+    /// The file a message asks to open in a new window.
+    async fn opened(app: &mut crate::app::test_support::TestApp, message: Message) -> Vec<PathBuf> {
+        let task = update(&mut app.window, &mut app.shared, message);
+        let messages = finish(task).await.into_iter();
+        messages
+            .filter_map(|message| match message {
+                AppMessage::Open(OpenMessage::NewWindow(target)) => Some(target.path),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_command_click_or_a_middle_click_opens_a_window_and_stays() {
+        let mut app = viewing_app(&["a.png", "b.png", "c.png"], 0);
+        let middle = Message::OpenInNewWindow("c.png".into());
+        assert_eq!(opened(&mut app, middle).await, [PathBuf::from("c.png")]);
+
+        app.window.modifiers = Modifiers::COMMAND;
+        let click = Message::Clicked(1);
+        assert_eq!(opened(&mut app, click).await, [PathBuf::from("b.png")]);
+        assert!(opened(&mut app, Message::Clicked(9)).await.is_empty());
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+    }
+
+    #[test]
+    fn a_right_click_opens_the_menu_on_that_file() {
+        let mut app = viewing_app(&["a.png", "b.png"], 0);
+        let _ = update(
+            &mut app.window,
+            &mut app.shared,
+            Message::Menu("b.png".into()),
+        );
+        assert_eq!(app.viewer().unwrap().nav.cursor(), 0);
+        assert_eq!(
+            app.window.marked_thumbnail(),
+            Some(std::path::Path::new("b.png"))
+        );
     }
 
     fn big_app() -> crate::app::test_support::TestApp {

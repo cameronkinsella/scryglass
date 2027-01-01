@@ -1,5 +1,6 @@
 //! Directory scanning, sorted file list, and wrap-around cursor navigation.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use crate::config::{AppConfig, SortKey};
@@ -15,6 +16,28 @@ pub enum NavError {
     StartFileNotFound,
     #[error("{}", fl!("error-scan", reason = .0.to_string()))]
     Io(#[from] std::io::Error),
+}
+
+/// Every index in `range`, nearest to `center` first.
+#[cfg(feature = "gallery")]
+pub fn outward(center: usize, range: Range<usize>) -> impl Iterator<Item = usize> {
+    let center = center.min(range.end.saturating_sub(1)).max(range.start);
+    (0..range.len()).flat_map(move |d| at_distance(center, d, &range))
+}
+
+/// The indexes `d` steps from `center` within `range`, forward one first.
+pub fn at_distance(
+    center: usize,
+    d: usize,
+    range: &Range<usize>,
+) -> impl Iterator<Item = usize> + use<> {
+    let range = range.clone();
+    let forward = center.checked_add(d);
+    let backward = (d > 0).then(|| center.checked_sub(d)).flatten();
+    [forward, backward]
+        .into_iter()
+        .flatten()
+        .filter(move |i| range.contains(i))
 }
 
 /// A navigable, circular file list with a cursor.
@@ -194,18 +217,18 @@ pub struct FileMeta {
 /// once per entry so comparisons allocate nothing: a NUL-terminated UTF-16
 /// buffer for `StrCmpLogicalW` on Windows, lossy UTF-8 elsewhere.
 #[cfg(windows)]
-type NameKey = Vec<u16>;
+pub(crate) type NameKey = Vec<u16>;
 #[cfg(not(windows))]
-type NameKey = String;
+pub(crate) type NameKey = String;
 
 #[cfg(windows)]
-fn name_key(name: &std::ffi::OsStr) -> NameKey {
+pub(crate) fn name_key(name: &std::ffi::OsStr) -> NameKey {
     use std::os::windows::ffi::OsStrExt;
     name.encode_wide().chain(std::iter::once(0)).collect()
 }
 
 #[cfg(not(windows))]
-fn name_key(name: &std::ffi::OsStr) -> NameKey {
+pub(crate) fn name_key(name: &std::ffi::OsStr) -> NameKey {
     name.to_string_lossy().into_owned()
 }
 
@@ -213,13 +236,13 @@ fn name_key(name: &std::ffi::OsStr) -> NameKey {
 /// StrCmpLogicalW on Windows (Explorer's ordering), a natural
 /// case-insensitive compare elsewhere.
 #[cfg(windows)]
-fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
+pub(crate) fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
     let order = unsafe { windows_sys::Win32::UI::Shell::StrCmpLogicalW(a.as_ptr(), b.as_ptr()) };
     order.cmp(&0)
 }
 
 #[cfg(not(windows))]
-fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
+pub(crate) fn name_key_cmp(a: &NameKey, b: &NameKey) -> std::cmp::Ordering {
     natord::compare_ignore_case(a, b)
 }
 
@@ -272,11 +295,7 @@ fn directory_entries(dir: &Path) -> Result<impl Iterator<Item = PathBuf>, NavErr
     Ok(std::fs::read_dir(dir)?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .and_then(|ext| ext.to_str())
-                .is_some_and(AppConfig::is_supported_extension)
-        }))
+        .filter(|path| AppConfig::is_supported(path)))
 }
 
 #[cfg(test)]
@@ -289,6 +308,17 @@ mod tests {
         for name in names {
             fs::write(dir.join(name), b"").unwrap();
         }
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn outward_visits_each_once_nearest_first() {
+        let order = |center, range| outward(center, range).collect::<Vec<_>>();
+        assert_eq!(order(2, 0..6), [2, 3, 1, 4, 0, 5]);
+        assert_eq!(order(0, 0..3), [0, 1, 2]);
+        assert_eq!(order(5, 2..6), [5, 4, 3, 2]);
+        assert_eq!(order(9, 2..4), [3, 2]);
+        assert!(order(0, 0..0).is_empty());
     }
 
     // --- Nav cursor tests ---

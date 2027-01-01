@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::byte_size::ByteSize;
+
 /// What resolution a focused window's prefetch neighbors are uploaded at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -154,7 +156,7 @@ mod duration_text {
 }
 
 /// Serde for an `Option<Duration>` where `None` is the string `"never"`.
-mod optional_duration_text {
+pub(super) mod optional_duration_text {
     use std::time::Duration;
 
     use serde::{Deserialize, Deserializer, Serializer};
@@ -435,21 +437,6 @@ impl Default for RamBudget {
     }
 }
 
-/// Byte scales for parsing and display. Decimal units are powers of 1000,
-/// binary (`KiB` family) powers of 1024, per IEC 80000-13.
-/// https://en.wikipedia.org/wiki/ISO/IEC_80000#Information_science_and_technology
-const BYTE_UNITS: &[(&str, u64)] = &[
-    ("TiB", 1 << 40),
-    ("TB", 1_000_000_000_000),
-    ("GiB", 1 << 30),
-    ("GB", 1_000_000_000),
-    ("MiB", 1 << 20),
-    ("MB", 1_000_000),
-    ("KiB", 1 << 10),
-    ("KB", 1_000),
-    ("B", 1),
-];
-
 impl RamBudget {
     /// The budget in bytes for a machine with `total_ram` bytes. An unknown
     /// total (zero) turns a percentage into no limit rather than clamping
@@ -469,13 +456,7 @@ impl std::fmt::Display for RamBudget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RamBudget::Percent(p) => write!(f, "{p}%"),
-            RamBudget::Bytes(n) => {
-                let (suffix, scale) = BYTE_UNITS
-                    .iter()
-                    .find(|(_, scale)| n % scale == 0 && n / scale > 0)
-                    .unwrap_or(&("B", 1));
-                write!(f, "{}{suffix}", n / scale)
-            }
+            RamBudget::Bytes(n) => ByteSize(*n).fmt(f),
         }
     }
 }
@@ -495,22 +476,13 @@ impl std::str::FromStr for RamBudget {
             }
             return Ok(RamBudget::Percent(p));
         }
-        let unit_start = s
-            .find(|c: char| c.is_ascii_alphabetic())
-            .ok_or_else(|| format!("missing unit (B, KB, MB, GB, TB or %): {s:?}"))?;
-        let (number, unit) = s.split_at(unit_start);
-        let (_, scale) = BYTE_UNITS
-            .iter()
-            .find(|(suffix, _)| suffix.eq_ignore_ascii_case(unit))
-            .ok_or_else(|| format!("unknown unit {unit:?}"))?;
-        let value: f64 = number
-            .trim()
+        let ByteSize(bytes) = s
             .parse()
-            .map_err(|_| format!("invalid number: {s:?}"))?;
-        if value.is_nan() || value <= 0.0 {
+            .map_err(|err| format!("not a percentage or a size: {err}"))?;
+        if bytes == 0 {
             return Err(format!("size must be positive: {s:?}"));
         }
-        Ok(RamBudget::Bytes((value * *scale as f64).round() as u64))
+        Ok(RamBudget::Bytes(bytes))
     }
 }
 
@@ -555,6 +527,8 @@ pub struct ResourceConfig {
     /// Ceiling for one image's decoded bytes: `"50%"` of RAM or `"2GB"`.
     /// Kept before the sub-tables so the TOML serializer accepts it.
     pub large_image_ram_budget: RamBudget,
+    /// What the thumbnails of all windows may take in RAM together.
+    pub thumbnail_memory_limit: ByteSize,
     /// Decay timers for an unfocused window, by media kind.
     pub unfocused: StateDecay,
     /// Decay timers for a minimized window, by media kind.
@@ -578,6 +552,13 @@ pub struct StateDecayRef<'a> {
 }
 
 impl ResourceConfig {
+    /// `thumbnail_memory_limit` in bytes, held to a floor of 128 full-size
+    /// thumbnails. The thumbnailer stops at the limit, so one below the
+    /// visible row would leave empty tiles in the filmstrip.
+    pub fn thumbnail_budget(&self) -> usize {
+        self.thumbnail_memory_limit.0.max(32 << 20) as usize
+    }
+
     /// The decay tree governing a backgrounded window in the given state.
     pub fn for_state(&self, minimized: bool) -> StateDecayRef<'_> {
         if minimized {
@@ -605,6 +586,7 @@ impl Default for ResourceConfig {
             prefetch_scaler: PrefetchScaler::default(),
             prefetch_parallelism: PrefetchParallelism::default(),
             large_image_ram_budget: RamBudget::default(),
+            thumbnail_memory_limit: ByteSize(128 << 20),
             unfocused: StateDecay {
                 still: DecayPipeline {
                     demote_vram_after: Some(Duration::from_secs(15)),
@@ -801,6 +783,20 @@ mod tests {
     }
 
     #[test]
+    fn a_tiny_ram_budget_survives_a_save_and_keeps_the_other_settings() {
+        for tiny in ["0.4B", "0.0001KB", "0.0000001 MiB"] {
+            let edited = AppConfig::try_from_toml(&format!(
+                "[standard.chrome]\nfooter = false\n\
+                 [advanced.resource]\nlarge_image_ram_budget = \"{tiny}\"\n"
+            ))
+            .unwrap();
+            let reloaded = AppConfig::from_toml(&edited.to_toml());
+            assert_eq!(reloaded, edited, "{tiny}");
+            assert!(!reloaded.standard.chrome.footer, "{tiny}");
+        }
+    }
+
+    #[test]
     fn ram_budget_resolves_against_total_ram() {
         const GIB: u64 = 1 << 30;
         assert_eq!(RamBudget::Percent(50).resolve(16 * GIB), 8 * GIB);
@@ -824,6 +820,20 @@ mod tests {
             ResourceConfig::default().large_image_ram_budget,
             RamBudget::Percent(50)
         );
+    }
+
+    #[test]
+    fn thumbnail_memory_limit_defaults_to_128_mib_and_has_a_floor() {
+        let budget = |toml: &str| {
+            let config = AppConfig::try_from_toml(toml).unwrap();
+            config.advanced.resource.thumbnail_budget()
+        };
+        let limit =
+            |size: &str| format!("[advanced.resource]\nthumbnail_memory_limit = \"{size}\"\n");
+        assert_eq!(budget(""), 128 * 1024 * 1024);
+        assert_eq!(budget(&limit("64MB")), 64_000_000);
+        assert_eq!(budget(&limit("1GiB")), 1 << 30);
+        assert_eq!(budget(&limit("0MB")), 32 << 20);
     }
 
     #[test]

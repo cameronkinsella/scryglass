@@ -114,7 +114,7 @@ pub fn video_controls<'a>(state: VideoControls, opacity: f32) -> Element<'a, Mes
 }
 
 /// "m:ss" (or "h:mm:ss") for transport display.
-fn clock_label(secs: f64) -> String {
+pub(crate) fn clock_label(secs: f64) -> String {
     let total = secs.max(0.0) as u64;
     let (h, m, s) = (total / 3600, (total % 3600) / 60, total % 60);
     if h > 0 {

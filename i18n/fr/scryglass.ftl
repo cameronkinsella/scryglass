@@ -29,9 +29,40 @@ sort-explorer = Ordre de l’Explorateur de fichiers
 layout-filmstrip = Bande de miniatures
 layout-slider = Curseur
 layout-footer = Barre d’état
+layout-gallery-button = Bouton de la galerie
+layout-favorites-button = Bouton des favoris
 layout-info-panel = Panneau d’informations
+layout-folder-button = Bouton du dossier
 layout-checkerboard = Damier
 layout-light-theme = Thème clair
+gallery-tip = Galerie (G)
+
+favorites-tip = Favoris (Maj+S)
+
+## Folder panel
+
+folder-panel-tip = Parcourir les dossiers (B)
+folder-panel-favorites = Favoris
+folder-panel-filter = Saisir pour filtrer
+folder-panel-count = { $shown } sur { $total }
+folder-panel-open = Ouvrir
+folder-panel-open-tip = Ouvrir ce dossier (Ctrl+Entrée)
+folder-panel-open-empty = Aucune image ni vidéo dans ce dossier
+folder-panel-open-already = Ce dossier est déjà ouvert
+folder-panel-open-loading = Ce dossier est en cours de chargement
+folder-panel-open-never = Impossible à ouvrir
+folder-panel-open-now = ouvert
+folder-panel-no-matches = Aucun résultat
+folder-panel-empty = Aucun dossier ni archive ici
+folder-panel-unreadable = Impossible de lire ce dossier : { $reason }
+folder-panel-drives = Lecteurs
+folder-panel-connecting = Connexion à { $server }…
+folder-panel-unreachable = Impossible de se connecter à { $server } : { $reason }
+folder-panel-key-select = ↑ ↓ choisir
+folder-panel-key-inside = → voir dedans
+folder-panel-key-up = ← remonter
+folder-panel-key-open = Entrée ouvrir
+folder-panel-key-close = Échap fermer
 
 ## Right-click menu
 
@@ -40,6 +71,8 @@ context-copy-image = Copier l’image
 context-copy-file = Copier le fichier
 context-copy-path = Copier le chemin du fichier
 context-copy-filename = Copier le nom du fichier
+context-new-window = Ouvrir dans une nouvelle fenêtre
+context-open-folder = Ouvrir le dossier
 context-open-location = Ouvrir l’emplacement de l’image
 context-properties = Propriétés de l’image
 context-rename = Renommer
@@ -68,7 +101,8 @@ settings-confirm-delete = Confirmer avant de supprimer
 settings-mouse-nav = Naviguer en cliquant sur les bords de l’image
 settings-prefetch-depth = Images préchargées
 settings-disk-thumbs = Conserver les miniatures
-settings-thumb-store = Miniatures conservées : { $size }
+settings-thumb-store = Cache des miniatures : { $size }
+settings-thumb-gallery-store = Cache des miniatures et de la galerie : { $size }
 settings-thumb-store-clear = Effacer
 settings-hardware-decode = Décodage vidéo matériel
 settings-associations-on = scryglass figure dans le menu « Ouvrir avec » des images
@@ -99,7 +133,10 @@ key-drag = Glisser
 key-fullscreen = F ou F11
 key-delete = Suppr
 key-right-click = Clic droit
+key-click = Clic
+key-middle-click = Clic du milieu
 key-esc = Échap
+key-enter = Entrée
 key-space = Espace
 key-up-down = ↑ / ↓
 
@@ -110,17 +147,25 @@ help-reset-zoom = Réinitialiser le zoom
 help-zoom-100 = Zoom à 100 %
 help-pan = Déplacer l’image agrandie
 help-fullscreen = Plein écran
+help-gallery = Galerie
+help-gallery-keys = Galerie : choisir et ouvrir une photo
 help-info = Panneau d’informations
 help-toolbar = Barre d’outils
 help-copy-image = Copier l’image
 help-copy-path = Copier le chemin du fichier
 help-open = Ouvrir un fichier
+help-open-new-window = Ouvrir dans une nouvelle fenêtre
 help-rotate = Faire pivoter l’affichage
 help-delete = Déplacer vers la Corbeille
 help-rename = Renommer
+help-favorite = Ajouter aux favoris / retirer
+help-favorites = Ouvrir / quitter les favoris
+help-favorite-folder = Ouvrir le dossier d’un favori
+help-folder-panel = Parcourir les dossiers
 help-context-menu = Menu contextuel
+help-new-window = Ouvrir la miniature ou la photo dans une nouvelle fenêtre
 help-help = Cette aide
-help-escape = Fermer l’aide / quitter le plein écran / fermer les menus
+help-escape = Fermer l’aide / quitter le plein écran / fermer les menus / fermer la galerie
 help-play-pause = Lecture / pause
 help-volume = Volume
 help-mute = Couper le son
@@ -138,6 +183,13 @@ size-mb = { $size } Mo
 size-kb = { $size } Ko
 size-bytes = { $size } o
 
+group-separator = { "\u202F" }
+items =
+    { $count ->
+        [one] { $number } élément
+       *[other] { $number } éléments
+    }
+
 info-dimensions = Dimensions
 info-file-size = Taille du fichier
 info-position = Position
@@ -153,6 +205,9 @@ exif-focal-length = Distance focale
 exif-taken = Prise de vue
 exif-location = Lieu
 
+favorite-add = Ajouter aux favoris (S)
+favorite-remove = Retirer des favoris (S)
+
 ## Notifications
 
 copied-image = Image copiée
@@ -161,10 +216,16 @@ copied-path = Chemin copié
 copied-filename = Nom du fichier copié
 still-loading = L’image est en cours de chargement
 moved-to-bin = Déplacé vers la Corbeille
-thumb-store-cleared = Miniatures conservées effacées
+thumb-store-cleared = Cache des miniatures effacé
+thumb-gallery-store-cleared = Cache des miniatures et de la galerie effacé
 associations-added = Terminé. Pour utiliser scryglass par défaut, choisissez-le dans Paramètres Windows > Applications par défaut.
 associations-removed = scryglass n’apparaît plus dans le menu « Ouvrir avec ».
 archive-read-only = Le contenu des archives ne peut pas être modifié
+favorite-archive = Les images des archives ne peuvent pas être ajoutées aux favoris
+favorite-added = Ajouté aux favoris
+favorite-removed = Retiré des favoris
+favorites-empty = Aucun favori pour l’instant. Appuyez sur S pour ajouter l’image affichée.
+favorites-missing = Aucun de vos favoris n’a été trouvé
 read-only-on = Le mode lecture seule est activé
 too-large-to-rotate = Cette image est trop grande pour être pivotée.
 animation-too-large = L’animation est trop grande pour être affichée ({ $width }x{ $height })
@@ -183,6 +244,8 @@ failed-open = Impossible d’ouvrir : { $reason }
 failed-open-archive = Impossible d’ouvrir l’archive : { $reason }
 failed-play = Impossible de lire la vidéo : { $reason }
 failed-update = Impossible de mettre à jour : { $reason }
+favorites-unreadable = Impossible de lire les favoris : { $reason }
+favorites-unsaved = Impossible d’enregistrer les favoris : { $reason }
 
 error-no-pixels = aucune donnée de pixels disponible
 error-pixel-size = les données de pixels ne correspondent pas à la taille
@@ -190,6 +253,7 @@ error-name-empty = Le nom ne peut pas être vide
 error-name-invalid = Le nom contient des caractères non valides
 error-name-extension = Le nom doit garder une extension d’image prise en charge
 error-name-taken = Un fichier portant ce nom existe déjà
+error-explorer-busy = une demande précédente attend encore l’Explorateur de fichiers
 error-no-such-path = { $path } : fichier ou dossier introuvable
 error-unsupported-type = type de fichier non pris en charge
 error-unsupported-extension = type de fichier non pris en charge (.{ $extension })

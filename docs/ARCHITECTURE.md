@@ -9,6 +9,7 @@ file only says what lives where.
       ipc.rs            single-instance socket, forwards opens to the primary
       nav.rs            directory listing, sort, wrap-around cursor
       nav/metadata.rs   watcher-invalidated date/size cache for filesystem sorts
+      paths.rs          comparing paths by their text, without the disk
       anim.rs           per-window animation playback over shared frames
       config/           persisted settings: ui, resource decay tree, startup
       platform/         OS glue: shell integration, present-mode probe
@@ -16,13 +17,23 @@ file only says what lives where.
         update/         message handlers: navigation, media, windows, decay
           media_tasks/  async task spawners: loads, tiles, thumbs, metadata
       components/       widgets, one directory each: mod.rs state + view/widget
+        favorites/      the favorites list: its shared file, browsing it, its
+                        buttons. favorites_stub.rs replaces it when it is off
+        folder_panel/   the folder and archive list: reading folders, its keys,
+                        its toolbar button. folder_panel_stub.rs replaces it
+                        when the feature is off
       media/            decode, caches, and the shared texture store
         decoders/       one file per format family behind the ImageFormat trait
         store/          typestate texture lifecycle, shared across windows
-      ui/               rendering: theme, geometry math, the two GPU surfaces
+        disk_store.rs   pictures saved on disk with the date and size of their
+                        file, for thumbnails (disk_thumbs.rs) and copies/
+        copies/         gallery images scaled to their tiles, in memory and on
+                        disk, plus the sizes its layout needs
+      ui/               rendering: theme, geometry math, the GPU surfaces
         image_surface/  still and animation surface: resident textures, tiles,
                         the upload thread, and the committed image.spv
         video_surface/  video surface: YUV planes and the committed yuv.spv
+        gallery_surface.rs  many photos in one draw, with the image shader
       video/            playback sessions: demux, decode threads, audio clock
       video_stub.rs     no-op stand-ins when the video feature is off
     i18n/               interface text, one Fluent file per language
@@ -43,8 +54,8 @@ animations, and video rotate the same way. Copying turns the copied pixels.
 Update handlers split by message source. A component's update handles only
 interactions with its own widget and delegates the real work. app/update
 handles everything that is not a widget interaction: OS window events
-(window.rs), async completions (media.rs), the open flow (open.rs), and the
-shared domain machinery both layers call into (navigation, media_tasks,
-decay). Cross-cutting UI policy (menu auto-dismiss, modal keyboard capture)
-and window routing live in app/update/mod.rs. Nothing in app/update calls
-into a component's update.
+(window.rs), async completions (media.rs), the open flow (open.rs), files
+changed by other programs (refresh.rs), and the shared domain machinery both
+layers call into (navigation, media_tasks, decay). Cross-cutting UI policy
+(menu auto-dismiss, modal keyboard capture) and window routing live in
+app/update/mod.rs. Nothing in app/update calls into a component's update.

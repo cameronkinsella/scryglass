@@ -9,8 +9,8 @@ struct Reader {
     id: u64,
     path: PathBuf,
     stop: Arc<AtomicBool>,
-    /// A thumbnail, which can be stopped at any time and made again later.
-    thumbnail: bool,
+    /// A thumbnail or a silent preview, which can be stopped at any time.
+    can_stop: bool,
 }
 
 struct Files {
@@ -42,6 +42,17 @@ impl OpenFile {
         Self::register(files(), path, stop, false)
     }
 
+    /// Silent playback of `path`, which also ends when the file is about to
+    /// change. Never blocks.
+    #[cfg(feature = "gallery")]
+    pub fn preview(path: &Path, stop: Arc<AtomicBool>) -> Self {
+        let files = files();
+        if files.changing.iter().any(|p| p == path) {
+            stop.store(true, Ordering::Relaxed);
+        }
+        Self::register(files, path, stop, true)
+    }
+
     /// A thumbnail read of `path`, to give up on once [`stop`](Self::stop) is
     /// set. Blocks while the file is being changed.
     pub fn thumbnail(path: &Path) -> Self {
@@ -55,7 +66,7 @@ impl OpenFile {
         mut files: MutexGuard<'_, Files>,
         path: &Path,
         stop: Arc<AtomicBool>,
-        thumbnail: bool,
+        can_stop: bool,
     ) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -63,7 +74,7 @@ impl OpenFile {
             id,
             path: path.to_path_buf(),
             stop: stop.clone(),
-            thumbnail,
+            can_stop,
         });
         Self { id, stop }
     }
@@ -83,15 +94,15 @@ impl Drop for OpenFile {
 /// Keeps new thumbnails off a file until dropped.
 pub struct Closed(PathBuf);
 
-/// Stop the thumbnails of `path`, then block until they and any ended playback
-/// have closed it. A video still playing, in another window say, is not waited
-/// for.
+/// Stop the thumbnails and previews of `path`, then block until they and any
+/// ended playback have closed it. A video still playing, in another window say,
+/// is not waited for.
 #[must_use = "thumbnails can open the file again once this is dropped"]
 pub fn close(path: &Path) -> Closed {
     let mut files = files();
     files.changing.push(path.to_path_buf());
     for reader in &files.readers {
-        if reader.thumbnail && reader.path == path {
+        if reader.can_stop && reader.path == path {
             reader.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -171,6 +182,21 @@ mod tests {
         assert!(!other.stop().load(Ordering::Relaxed));
         drop(thumbnail);
         assert_returns(&closed);
+    }
+
+    #[cfg(feature = "gallery")]
+    #[test]
+    fn a_preview_ends_for_a_change_and_does_not_start_during_one() {
+        let preview = OpenFile::preview(Path::new("hover.mp4"), Arc::default());
+        assert!(!preview.stop().load(Ordering::Relaxed));
+        let closed = start(|| close(Path::new("hover.mp4")));
+        assert_blocked(&closed);
+        assert!(preview.stop().load(Ordering::Relaxed));
+        drop(preview);
+        let closed = assert_returns(&closed);
+        let during = OpenFile::preview(Path::new("hover.mp4"), Arc::default());
+        assert!(during.stop().load(Ordering::Relaxed));
+        drop(closed);
     }
 
     #[test]
