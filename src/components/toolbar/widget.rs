@@ -4,7 +4,9 @@
 use iced::widget::{button, column, container, mouse_area, row, rule, toggler};
 use iced::{Alignment, Element, Length, Padding};
 
-use crate::app::{Message, OpenMessage, SettingsMessage, ToolbarMessage, ViewerMessage};
+use crate::app::{
+    Message, OpenMessage, SettingsMessage, TOOLBAR_HEIGHT, ToolbarMessage, ViewerMessage,
+};
 use crate::config::{SortKey, ZoomMode};
 use crate::i18n::{fl, font};
 use crate::ui::{fit_labels, icons, text, text_width, theme};
@@ -91,9 +93,11 @@ impl OpenMenu {
 /// Render just the menu bar row (always visible at the top).
 pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
     let tab = |menu: OpenMenu| {
-        button(text(menu.label()).size(LABEL_SIZE))
+        let label = text(menu.label()).size(LABEL_SIZE);
+        button(container(label).center_y(Length::Fill))
             .on_press(menu.toggle())
-            .padding([4.0, TAB_PADDING])
+            .padding([0.0, TAB_PADDING])
+            .height(Length::Fill)
             // The width the dropdowns are positioned by.
             .width(Length::Fixed(menu.tab_width()))
             .style(if open_menu == Some(menu) {
@@ -104,7 +108,10 @@ pub fn menu_bar<'a>(open_menu: Option<OpenMenu>) -> Element<'a, Message> {
             .into()
     };
 
-    let bar = row(OpenMenu::ALL.into_iter().map(tab)).padding([2.0, BAR_PADDING]);
+    let bar = row(OpenMenu::ALL.into_iter().map(tab))
+        .padding([2.0, BAR_PADDING])
+        // What is placed below the toolbar counts on this height.
+        .height(TOOLBAR_HEIGHT);
 
     container(bar)
         .width(Length::Fill)
