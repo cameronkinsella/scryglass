@@ -90,17 +90,19 @@ fn awaits_finder_open(initial_path: Option<&Path>, exe: &Path) -> bool {
             .is_some_and(|dir| dir.ends_with("Contents/MacOS"))
 }
 
-/// Forward the launch path to a running instance, or claim the role of primary.
-/// On the primary, spawns the accept loop that feeds forwarded paths through.
+/// The file named at launch, as a full path. A running instance has a working
+/// directory of its own, and Explorer rejects relative paths and forward
+/// slashes.
+pub fn launch_path(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
+}
+
+/// Forward the [`launch_path`] to a running instance, or claim the role of
+/// primary. On the primary, spawns the accept loop that feeds forwarded paths
+/// through.
 pub fn establish(initial_path: Option<&Path>) -> Role {
     let name = socket_name();
-    // Resolve against this launch's working directory before forwarding.
-    // The primary's differs, so a relative path would open the wrong file
-    // there.
-    let payload = initial_path
-        .map(|p| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf()))
-        .map(|p| encode_path(&p))
-        .unwrap_or_default();
+    let payload = initial_path.map(encode_path).unwrap_or_default();
     #[cfg(target_os = "macos")]
     let may_forward =
         !std::env::current_exe().is_ok_and(|exe| awaits_finder_open(initial_path, &exe));
@@ -246,6 +248,18 @@ mod tests {
         let path = Path::new("aria/más allá 🦀 .png");
         assert_eq!(decode_path(&encode_path(path)), path);
         assert!(encode_path(Path::new("")).is_empty());
+    }
+
+    #[test]
+    fn a_launch_path_becomes_a_full_path() {
+        let expected = std::env::current_dir().unwrap().join("pics").join("a.png");
+        // Paths compare equal whichever way their slashes lean, strings don't.
+        assert_eq!(
+            launch_path("pics/a.png".into()).as_os_str(),
+            expected.as_os_str()
+        );
+        // An empty argument has no full path, so it stays as given.
+        assert_eq!(launch_path(PathBuf::new()), PathBuf::new());
     }
 
     #[test]

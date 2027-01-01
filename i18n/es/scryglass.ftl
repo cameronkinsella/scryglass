@@ -29,9 +29,38 @@ sort-explorer = Orden del Explorador de archivos
 layout-filmstrip = Tira de miniaturas
 layout-slider = Control deslizante
 layout-footer = Barra de estado
+layout-favorites-button = Botón de favoritos
 layout-info-panel = Panel de información
+layout-folder-button = Botón de carpeta
 layout-checkerboard = Fondo de cuadros
 layout-light-theme = Tema claro
+
+favorites-tip = Favoritos (Mayús+S)
+
+## Folder panel
+
+folder-panel-tip = Explorar carpetas (B)
+folder-panel-favorites = Favoritos
+folder-panel-filter = Escribe para filtrar
+folder-panel-count = { $shown } de { $total }
+folder-panel-open = Abrir
+folder-panel-open-tip = Abrir esta carpeta (Ctrl+Intro)
+folder-panel-open-empty = No hay imágenes ni vídeos en esta carpeta
+folder-panel-open-already = Esta carpeta ya está abierta
+folder-panel-open-loading = Esta carpeta aún se está cargando
+folder-panel-open-never = No se puede abrir
+folder-panel-open-now = abierta
+folder-panel-no-matches = Sin coincidencias
+folder-panel-empty = Aquí no hay carpetas ni archivos comprimidos
+folder-panel-unreadable = No se pudo leer la carpeta: { $reason }
+folder-panel-drives = Unidades
+folder-panel-connecting = Conectando con { $server }…
+folder-panel-unreachable = No se pudo conectar con { $server }: { $reason }
+folder-panel-key-select = ↑ ↓ elegir
+folder-panel-key-inside = → ver dentro
+folder-panel-key-up = ← subir
+folder-panel-key-open = Intro abrir
+folder-panel-key-close = Esc cerrar
 
 ## Right-click menu
 
@@ -40,6 +69,8 @@ context-copy-image = Copiar imagen
 context-copy-file = Copiar archivo
 context-copy-path = Copiar ruta del archivo
 context-copy-filename = Copiar nombre del archivo
+context-new-window = Abrir en una ventana nueva
+context-open-folder = Abrir carpeta
 context-open-location = Abrir ubicación de la imagen
 context-properties = Propiedades de la imagen
 context-rename = Cambiar nombre
@@ -99,7 +130,10 @@ key-drag = Arrastrar
 key-fullscreen = F o F11
 key-delete = Supr
 key-right-click = Clic derecho
+key-click = Clic
+key-middle-click = Clic central
 key-esc = Esc
+key-enter = Intro
 key-space = Espacio
 key-up-down = ↑ / ↓
 
@@ -115,10 +149,16 @@ help-toolbar = Barra de herramientas
 help-copy-image = Copiar imagen
 help-copy-path = Copiar ruta del archivo
 help-open = Abrir archivo
+help-open-new-window = Abrir en una ventana nueva
 help-rotate = Girar la vista
 help-delete = Mover a la Papelera de reciclaje
 help-rename = Cambiar nombre
+help-favorite = Añadir a favoritos / quitar
+help-favorites = Abrir / cerrar favoritos
+help-favorite-folder = Abrir la carpeta de un favorito
+help-folder-panel = Explorar carpetas
 help-context-menu = Menú contextual
+help-new-window = Abrir la miniatura en una ventana nueva
 help-help = Esta ayuda
 help-escape = Cerrar la ayuda / salir de pantalla completa / cerrar menús
 help-play-pause = Reproducir / pausar
@@ -153,6 +193,9 @@ exif-focal-length = Distancia focal
 exif-taken = Fecha de captura
 exif-location = Ubicación
 
+favorite-add = Añadir a favoritos (S)
+favorite-remove = Quitar de favoritos (S)
+
 ## Notifications
 
 copied-image = Imagen copiada
@@ -165,6 +208,11 @@ thumb-store-cleared = Miniaturas guardadas borradas
 associations-added = Listo. Para usar scryglass como predeterminado, elígelo en Configuración de Windows > Aplicaciones predeterminadas.
 associations-removed = scryglass ya no aparece en el menú «Abrir con».
 archive-read-only = No se puede modificar el contenido de los archivos comprimidos
+favorite-archive = No se pueden añadir a favoritos las imágenes de archivos comprimidos
+favorite-added = Añadido a favoritos
+favorite-removed = Quitado de favoritos
+favorites-empty = Aún no hay favoritos. Pulsa S en una imagen para añadirla.
+favorites-missing = No se encontró ninguno de tus favoritos
 read-only-on = El modo de solo lectura está activado
 too-large-to-rotate = Esta imagen es demasiado grande para girarla.
 animation-too-large = La animación es demasiado grande para mostrarla ({ $width }x{ $height })
@@ -183,6 +231,8 @@ failed-open = No se pudo abrir: { $reason }
 failed-open-archive = No se pudo abrir el archivo comprimido: { $reason }
 failed-play = No se pudo reproducir el vídeo: { $reason }
 failed-update = No se pudo actualizar: { $reason }
+favorites-unreadable = No se pudieron leer los favoritos: { $reason }
+favorites-unsaved = No se pudieron guardar los favoritos: { $reason }
 
 error-no-pixels = no hay datos de píxeles disponibles
 error-pixel-size = los datos de píxeles no coinciden con el tamaño
@@ -190,6 +240,7 @@ error-name-empty = El nombre no puede estar vacío
 error-name-invalid = El nombre contiene caracteres no válidos
 error-name-extension = El nombre debe conservar una extensión de imagen compatible
 error-name-taken = Ya existe un archivo con ese nombre
+error-explorer-busy = una solicitud anterior sigue esperando al Explorador de archivos
 error-no-such-path = { $path }: no existe ese archivo o carpeta
 error-unsupported-type = tipo de archivo no compatible
 error-unsupported-extension = tipo de archivo no compatible (.{ $extension })

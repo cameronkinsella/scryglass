@@ -1,5 +1,15 @@
 pub mod context_menu;
+#[cfg(feature = "favorites")]
+pub mod favorites;
+#[cfg(not(feature = "favorites"))]
+#[path = "favorites_stub.rs"]
+pub mod favorites;
 pub mod filmstrip;
+#[cfg(feature = "folder-panel")]
+pub mod folder_panel;
+#[cfg(not(feature = "folder-panel"))]
+#[path = "folder_panel_stub.rs"]
+pub mod folder_panel;
 pub mod footer;
 pub mod help;
 pub mod info_panel;

@@ -38,9 +38,6 @@ struct ActiveAnim {
     /// via `current_texture`, like a still reads its store cell). `None` until the
     /// first frame uploads.
     frame_texture: Option<crate::ui::image_surface::Keepalive>,
-    /// Whether the one first-frame upload retry has been used, so a
-    /// persistent failure cannot loop.
-    upload_retry_spent: bool,
 }
 
 /// Manages decoded-animation leases and playback.
@@ -92,30 +89,12 @@ impl AnimPlayer {
                 // the caller switches the display to this animation on the first
                 // frame and re-renders on each subsequent one.
                 active.frame_texture = Some(keepalive);
-                active.upload_retry_spent = false;
                 (Task::none(), Some((frames.width, frames.height)))
             }
 
-            AnimMessage::FrameAllocated(path, None) => {
-                if current_path != path || self.active_frames().is_none() {
-                    return (Task::none(), None);
-                }
-                let Some(active) = self.active.as_mut() else {
-                    return (Task::none(), None);
-                };
-                // A failed FIRST frame has no tick to try again (the tick
-                // subscription needs the very texture that failed), unlike a
-                // mid-playback frame, which the next tick re-sends. Retry it
-                // once. Stills recover through the store's mint machinery,
-                // which animation frames bypass.
-                if active.frame_texture.is_some() || active.upload_retry_spent {
-                    return (Task::none(), None);
-                }
-                active.upload_retry_spent = true;
-                let (w, h) = active.canvas.size();
-                let handle = Handle::from_rgba(w, h, active.canvas.pixels().to_vec());
-                (upload_frame(handle, path), None)
-            }
+            // Playback goes on with the next frame. A failed first frame leaves
+            // the thumbnail up until the image is opened again.
+            AnimMessage::FrameAllocated(_, None) => (Task::none(), None),
 
             AnimMessage::Tick => {
                 // Read the shared frames through this window's lease. If they were
@@ -216,13 +195,14 @@ impl AnimPlayer {
 
         let pixels = canvas.pixels().to_vec();
         let handle = Handle::from_rgba(frames.width, frames.height, pixels);
+        // Restarting on a changed file keeps the old frame up until this one is.
+        let shown = self.active.take().filter(|active| active.path == path);
 
         self.active = Some(Box::new(ActiveAnim {
             path: path.to_path_buf(),
             canvas,
             frame_index: 0,
-            frame_texture: None,
-            upload_retry_spent: false,
+            frame_texture: shown.and_then(|active| active.frame_texture),
         }));
 
         upload_frame(handle, path.to_path_buf())
@@ -641,6 +621,21 @@ mod tests {
         // The subscription reads the delay before any tick can clamp the
         // dormant index, so the read itself must tolerate the short list.
         assert!(player.current_delay().is_some());
+    }
+
+    #[test]
+    fn a_failed_upload_is_not_tried_again() {
+        let mut store = Store::<Anim>::default();
+        let mut player = AnimPlayer::new();
+        let path = Path::new("a.gif");
+        player.insert(path.to_path_buf(), lease_for(&mut store, path, 1));
+        let _ = player.try_start_from_cache(path);
+        let failed = AnimMessage::FrameAllocated(path.to_path_buf(), None);
+        let (task, shown) = player.update(failed, path);
+        assert_eq!((task.units(), shown), (0, None));
+        // Opening it again does.
+        player.stop();
+        assert_eq!(player.try_start_from_cache(path).unwrap().units(), 1);
     }
 
     #[test]

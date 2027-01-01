@@ -6,7 +6,7 @@ use iced::{Element, Length};
 use crate::app::SettingsMessage;
 use crate::config::{AppConfig, LanguageChoice};
 use crate::i18n::{fl, font};
-use crate::ui::{fit_labels, text, text_width, theme};
+use crate::ui::{ACTION_PADDING, ButtonKind, fit_labels, text, text_button, text_width, theme};
 
 /// Wide enough for the longest row, up to what the smallest window can show.
 /// Anything longer wraps.
@@ -14,7 +14,7 @@ fn card_width() -> f32 {
     const PADDING: f32 = 2.0 * 18.0;
     // A switch is twice its size of 15 wide, with a gap of half that.
     const SWITCH: f32 = PADDING + 30.0 + 7.5;
-    const BUTTON: f32 = 24.0;
+    const BUTTON: f32 = 2.0 * ACTION_PADDING;
     const MAX: f32 = 460.0;
 
     let switches = [
@@ -82,11 +82,8 @@ pub fn settings<'a>(
                    value: String,
                    dec: Option<SettingsMessage>,
                    inc: Option<SettingsMessage>| {
-        let small = |t: &str, msg: Option<SettingsMessage>| {
-            button(text(t.to_string()).size(13))
-                .on_press_maybe(msg)
-                .padding([1, 8])
-                .style(button::secondary)
+        let small = |label: &'static str, msg: Option<SettingsMessage>| {
+            text_button(label, ButtonKind::Step).on_press_maybe(msg)
         };
         row![
             text(label).size(13).width(Length::Fill),
@@ -175,10 +172,8 @@ pub fn settings<'a>(
                 text(fl!("settings-thumb-store", size = size_label))
                     .size(13)
                     .width(Length::Fill),
-                button(text(fl!("settings-thumb-store-clear")).size(13))
-                    .on_press(SettingsMessage::ClearDiskThumbs)
-                    .padding([3, 12])
-                    .style(button::secondary),
+                text_button(fl!("settings-thumb-store-clear"), ButtonKind::Action)
+                    .on_press(SettingsMessage::ClearDiskThumbs),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -212,10 +207,8 @@ pub fn settings<'a>(
         rows = rows.push(
             row![
                 text(caption).size(13).width(Length::Fill),
-                button(text(action).size(13))
-                    .on_press(SettingsMessage::ToggleFileAssociations)
-                    .padding([3, 12])
-                    .style(button::secondary),
+                text_button(action, ButtonKind::Action)
+                    .on_press(SettingsMessage::ToggleFileAssociations),
             ]
             .align_y(iced::Alignment::Center),
         );
@@ -252,11 +245,9 @@ fn update_section<'a>(
     use crate::update_check::UpdateStatus;
 
     let checking = matches!(status, Some(UpdateStatus::Checking));
-    let check = button(text(fl!("update-check")).size(13))
+    let check = text_button(fl!("update-check"), ButtonKind::Action)
         // Disabled mid-check so a double press can't fire two requests.
-        .on_press_maybe((!checking).then_some(SettingsMessage::CheckForUpdates))
-        .padding([3, 12])
-        .style(button::secondary);
+        .on_press_maybe((!checking).then_some(SettingsMessage::CheckForUpdates));
 
     let Some(status) = status else {
         return check.into();

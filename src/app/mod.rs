@@ -23,6 +23,7 @@ mod message;
 mod shortcuts;
 pub mod state;
 mod subscription;
+pub(crate) mod target;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod update;
@@ -47,11 +48,12 @@ pub use update::window::Message as WindowMessage;
 pub use view::view;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use iced::{Size, window};
 
+use crate::components::context_menu::MenuFile;
+use crate::components::folder_panel;
 use crate::components::info_panel;
 use crate::components::toasts::Toast;
 use crate::components::toolbar::OpenMenu;
@@ -61,6 +63,7 @@ use crate::media::store::{Anim, Store};
 use crate::ui;
 
 use state::{Session, Viewer};
+use target::Target;
 
 /// How long the arrow key must be held before continuous scrolling begins.
 pub(crate) const HOLD_THRESHOLD: Duration = Duration::from_millis(300);
@@ -80,10 +83,6 @@ pub(crate) const ZOOM_MAX: f32 = 50.0;
 
 /// Height of the toolbar in logical pixels.
 pub(crate) const TOOLBAR_HEIGHT: f32 = 30.0;
-
-/// Grace period before the loading spinner appears, so fast loads finish
-/// without any flash of UI.
-pub(crate) const SPINNER_DELAY: Duration = Duration::from_millis(150);
 
 /// How long the video controls stay up after the last mouse movement.
 pub(crate) const VIDEO_CONTROLS_TIMEOUT: Duration = Duration::from_millis(2500);
@@ -130,6 +129,8 @@ pub struct Shared {
     /// shared across all windows and keyed by [`crate::media::pipeline::thumb_key`]
     /// so each image is thumbnailed once and every window reads the same copy.
     pub(crate) thumbs: crate::media::cache::ImageCache<crate::app::state::Thumb>,
+    /// The favorites list.
+    pub(crate) favorites: crate::components::favorites::Favorites,
     /// Probed size of the disk thumbnail store (settings display).
     pub(crate) disk_cache_size: Option<u64>,
     /// Whether the app is in the OS Open with menu (settings display,
@@ -139,9 +140,21 @@ pub struct Shared {
     /// when settings closes so a reopen never shows a stale verdict.
     #[cfg(feature = "update-check")]
     pub(crate) update_status: Option<crate::update_check::UpdateStatus>,
+    /// Which copy to the clipboard is the newest.
+    pub(crate) copies: update::CopyOrder,
     /// Process-global working-set trim bookkeeping (Windows only).
     #[cfg(target_os = "windows")]
     pub(crate) working_set: WorkingSet,
+}
+
+impl Shared {
+    /// The active theme, from config.
+    pub(crate) fn theme(&self) -> iced::Theme {
+        match self.config.standard.display.theme {
+            crate::config::ThemeChoice::Dark => ui::theme::dark(),
+            crate::config::ThemeChoice::Light => ui::theme::light(),
+        }
+    }
 }
 
 /// Everything tied to one viewer window.
@@ -184,6 +197,13 @@ pub struct Window {
     pub(crate) restored_pos: iced::Point,
     /// Context menu position (window coords). `Some` when visible.
     pub(crate) context_menu_pos: Option<iced::Point>,
+    /// The file the context menu was last opened on. Read it through
+    /// `menu_file`, which is empty while the menu is closed.
+    pub(crate) context_menu_file: Option<MenuFile>,
+    /// The context menu's toolbar switch was pressed and not let go of yet.
+    pub(crate) context_menu_switch_held: bool,
+    /// Keyboard modifiers held down, for clicks that depend on them.
+    pub(crate) modifiers: iced::keyboard::Modifiers,
     /// Whether the footer zoom slider pop-up is open.
     pub(crate) zoom_slider_open: bool,
     /// Whether the window is borderless fullscreen (chrome hidden).
@@ -204,8 +224,13 @@ pub struct Window {
     /// Whether an open video should resume when the window un-minimizes, set
     /// when it was playing at minimize time. A manual pause is not resumed.
     pub(crate) video_resumes_on_restore: bool,
+    /// Whether the window opened behind another, so a video it opens with waits
+    /// for the user to play it.
+    pub(crate) video_waits: bool,
     /// Whether the shortcut help overlay is open.
     pub(crate) help_open: bool,
+    /// The panel for opening another folder or archive.
+    pub(crate) folder_panel: folder_panel::FolderPanel,
     /// A blocking dialog over the viewer, if one is open. Keyboard-driven
     /// viewer interactions are inert while this is `Some`.
     pub(crate) modal: Option<Modal>,
@@ -215,6 +240,9 @@ pub struct Window {
     /// When an open started (directory scan or archive indexing), until
     /// its listing arrives. Drives the spinner for slow archives.
     pub(crate) opening_since: Option<iced::time::Instant>,
+    /// The `opening_since` of the last open that was the favorites list.
+    #[cfg(feature = "favorites")]
+    pub(crate) favorites_opening: Option<iced::time::Instant>,
     /// Live toast notifications, oldest first.
     pub(crate) toasts: Vec<Toast>,
     /// Monotonic toast ID source.
@@ -238,6 +266,11 @@ impl Window {
         }
     }
 
+    /// The file the open context menu acts on, if one is open.
+    pub(crate) fn menu_file(&self) -> Option<&MenuFile> {
+        self.context_menu_pos.and(self.context_menu_file.as_ref())
+    }
+
     /// The width the filmstrip is laid out to. Fullscreen hides the strip, so
     /// there it is the width the strip returns to, not the screen's.
     pub(crate) fn strip_width(&self) -> f32 {
@@ -254,10 +287,11 @@ impl Window {
 /// A blocking dialog over the viewer.
 pub enum Modal {
     /// Confirm moving the file to the recycle bin.
-    ConfirmDelete(PathBuf),
+    ConfirmDelete(Target),
     /// Rename the file in place. `format` is the file's sniffed format, used to
     /// flag a rename that would mislabel it (`None` if it couldn't be sniffed).
     Rename {
+        target: Target,
         input: String,
         format: Option<crate::media::FileFormat>,
     },
@@ -265,12 +299,9 @@ pub enum Modal {
     Settings,
 }
 
-/// The active theme, from config. Shared across all windows.
+/// The active theme, shared across all windows.
 pub fn theme(app: &App, _id: window::Id) -> iced::Theme {
-    match app.shared.config.standard.display.theme {
-        crate::config::ThemeChoice::Dark => ui::theme::dark(),
-        crate::config::ThemeChoice::Light => ui::theme::light(),
-    }
+    app.shared.theme()
 }
 
 /// The window title. With the footer hidden, it also carries the

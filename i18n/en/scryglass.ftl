@@ -36,10 +36,48 @@ sort-explorer = File Explorer sort order
 layout-filmstrip = Filmstrip
 layout-slider = Slider
 layout-footer = Footer
+layout-favorites-button = Favorites button
 layout-info-panel = Info panel
+layout-folder-button = Folder button
 # The pattern shown behind transparent images.
 layout-checkerboard = Checkerboard
 layout-light-theme = Light theme
+
+favorites-tip = Favorites (Shift+S)
+
+## Folder panel
+
+# The toolbar button that opens the folder panel.
+folder-panel-tip = Browse folders (B)
+# Named on that button while the favorites are open.
+folder-panel-favorites = Favorites
+folder-panel-filter = Type to filter
+folder-panel-count = { $shown } of { $total }
+# The button at the end of the path, for the folder being listed.
+folder-panel-open = Open
+folder-panel-open-tip = Open this folder (Ctrl+Enter)
+# Why the button is greyed out.
+folder-panel-open-empty = No images or videos in this folder
+folder-panel-open-already = This folder is already open
+folder-panel-open-loading = This folder is still loading
+# For the list of drives, a server, or a folder that couldn't be read.
+folder-panel-open-never = This can't be opened
+# Marks the folder or archive that is on screen.
+folder-panel-open-now = open now
+folder-panel-no-matches = No matches
+folder-panel-empty = No folders or archives in here
+folder-panel-unreadable = Couldn't read this folder: { $reason }
+# The list of all drives and network servers, above the drives themselves.
+folder-panel-drives = Drives
+# Beside a spinner, while a network server is asked for its shares.
+folder-panel-connecting = Connecting to { $server }…
+folder-panel-unreachable = Couldn't connect to { $server }: { $reason }
+# Keys and what they do, along the bottom of the panel. They share one line.
+folder-panel-key-select = ↑ ↓ select
+folder-panel-key-inside = → look inside
+folder-panel-key-up = ← up
+folder-panel-key-open = Enter go
+folder-panel-key-close = Esc close
 
 ## Right-click menu
 
@@ -48,6 +86,8 @@ context-copy-image = Copy image
 context-copy-file = Copy file
 context-copy-path = Copy file path
 context-copy-filename = Copy filename
+context-new-window = Open in new window
+context-open-folder = Open folder
 context-open-location = Open image location
 context-properties = Image properties
 context-rename = Rename
@@ -116,7 +156,10 @@ key-drag = Drag
 key-fullscreen = F or F11
 key-delete = Delete
 key-right-click = Right-click
+key-click = Click
+key-middle-click = Middle-click
 key-esc = Esc
+key-enter = Enter
 key-space = Space
 key-up-down = Up / Down
 
@@ -132,10 +175,16 @@ help-toolbar = Toolbar
 help-copy-image = Copy image
 help-copy-path = Copy file path
 help-open = Open file
+help-open-new-window = Open in new window
 help-rotate = Rotate view
 help-delete = Move to Recycle Bin
 help-rename = Rename
+help-favorite = Add to or remove from favorites
+help-favorites = Open or leave favorites
+help-favorite-folder = Open the folder of a favorite
+help-folder-panel = Browse folders
 help-context-menu = Context menu
+help-new-window = Open thumbnail in a new window
 help-help = This help
 help-escape = Close help / leave fullscreen / dismiss menus
 help-play-pause = Play / pause
@@ -172,6 +221,9 @@ exif-focal-length = Focal length
 exif-taken = Taken
 exif-location = Location
 
+favorite-add = Add to favorites (S)
+favorite-remove = Remove from favorites (S)
+
 ## Notifications
 
 copied-image = Image copied
@@ -184,6 +236,11 @@ thumb-store-cleared = Thumbnail store cleared
 associations-added = Done. To make scryglass the default, pick it under Windows Settings > Default apps.
 associations-removed = scryglass no longer appears in the "Open with" menu.
 archive-read-only = Archive entries can't be modified
+favorite-archive = Images in archives can't be added to favorites
+favorite-added = Added to favorites
+favorite-removed = Removed from favorites
+favorites-empty = No favorites yet. Press S on an image to add it.
+favorites-missing = None of your favorites could be found
 read-only-on = Read-only mode is on
 too-large-to-rotate = This image is too large to rotate.
 animation-too-large = Animation is too large to display ({ $width }x{ $height })
@@ -204,6 +261,8 @@ failed-open = Couldn't open: { $reason }
 failed-open-archive = Couldn't open archive: { $reason }
 failed-play = Couldn't play video: { $reason }
 failed-update = Couldn't update: { $reason }
+favorites-unreadable = Couldn't read favorites: { $reason }
+favorites-unsaved = Couldn't save favorites: { $reason }
 
 error-no-pixels = no pixel data available
 error-pixel-size = pixel data does not match its size
@@ -211,6 +270,7 @@ error-name-empty = Name can't be empty
 error-name-invalid = Name contains invalid characters
 error-name-extension = Name must keep a supported image extension
 error-name-taken = a file with that name already exists
+error-explorer-busy = an earlier request is still waiting for File Explorer
 error-no-such-path = { $path }: no such file or folder
 error-unsupported-type = unsupported file type
 error-unsupported-extension = unsupported file type (.{ $extension })

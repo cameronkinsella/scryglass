@@ -27,6 +27,7 @@ Feature requirements:
 |----------------|-------------------------------------|----------------------------------------------------|
 | `rar`          | RAR/CBR archive browsing            | C++ toolchain for vendored unrar sources           |
 | `disk-thumbs`  | Persistent thumbnail cache          | No native library                                  |
+| `folder-panel` | Panel for switching folders         | No native library                                  |
 | `jxl`          | JPEG XL decoding                    | No native library                                  |
 | `svg`          | SVG rendering                       | No native library                                  |
 | `raw`          | Camera RAW embedded previews        | No native library                                  |

@@ -22,7 +22,7 @@
 
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -80,20 +80,23 @@ impl DiskThumbs {
         let path = self.entry_path(container, name);
         let bytes = fs::read(&path).ok()?;
         let data = decode_entry(&bytes)?;
-
-        // Refresh last-used (drives the TTL/LRU), throttled.
-        if let Ok(meta) = fs::metadata(&path)
-            && meta
-                .modified()
-                .ok()
-                .and_then(|m| SystemTime::now().duration_since(m).ok())
-                .is_some_and(|age| age > TOUCH_GRANULARITY)
-            && let Ok(file) = fs::File::options().write(true).open(&path)
-        {
-            let _ = file.set_modified(SystemTime::now());
-        }
-
+        refresh_last_used(&path);
         Some(data)
+    }
+
+    /// Whether a current-format entry exists, marking it as used without
+    /// decoding it. Blocking, run on a worker.
+    pub fn refresh(&self, container: &Path, name: &OsStr) -> bool {
+        let path = self.entry_path(container, name);
+        let mut magic = [0; MAGIC.len()];
+        let current = fs::File::open(&path)
+            .and_then(|mut file| file.read_exact(&mut magic))
+            .is_ok()
+            && &magic == MAGIC;
+        if current {
+            refresh_last_used(&path);
+        }
+        current
     }
 
     /// Store a thumbnail. Blocking, run on a worker.
@@ -205,6 +208,20 @@ impl DiskThumbs {
     /// worker. Local cache directory only.
     pub fn total_size(&self) -> u64 {
         dir_size(&self.root)
+    }
+}
+
+/// Update an entry's last-used time (drives the TTL/LRU), throttled.
+fn refresh_last_used(path: &Path) {
+    if let Ok(meta) = fs::metadata(path)
+        && meta
+            .modified()
+            .ok()
+            .and_then(|m| SystemTime::now().duration_since(m).ok())
+            .is_some_and(|age| age > TOUCH_GRANULARITY)
+        && let Ok(file) = fs::File::options().write(true).open(path)
+    {
+        let _ = file.set_modified(SystemTime::now());
     }
 }
 
@@ -372,6 +389,28 @@ mod tests {
 
         assert!(cache.load(folder, OsStr::new("old.jpg")).is_none());
         assert!(cache.load(folder, OsStr::new("new.jpg")).is_some());
+    }
+
+    #[test]
+    fn refresh_finds_current_entries_and_keeps_them_from_expiring() {
+        let dir = TempDir::new().unwrap();
+        let cache = DiskThumbs::at(dir.path().to_path_buf());
+        let folder = Path::new(r"C:\photos");
+        let name = OsStr::new("a.jpg");
+        assert!(!cache.refresh(folder, name));
+
+        cache.store(folder, name, &thumb(4, 4), None, 1);
+        let path = cache.entry_path(folder, name);
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_secs((TTL_DAYS + 1) * 24 * 60 * 60))
+            .unwrap();
+        drop(file);
+        assert!(cache.refresh(folder, name));
+        cache.housekeep();
+        assert!(cache.load(folder, name).is_some());
+
+        fs::write(&path, b"SGT1 from an older version").unwrap();
+        assert!(!cache.refresh(folder, name));
     }
 
     #[test]

@@ -3,15 +3,22 @@
 use iced::widget::{column, row};
 use iced::{Element, Length};
 
-use crate::app::{Message, ViewerMessage};
+use crate::app::{Message, Shared, ViewerMessage};
+use crate::components::{favorites, folder_panel};
 use crate::i18n::fl;
 use crate::ui::{fit_labels, text, theme};
 
-/// Every shortcut as its keys and what they do.
-fn shortcuts() -> Vec<(String, String)> {
+/// Every shortcut as its keys and what they do. Those of a feature that is off
+/// are left out.
+fn shortcuts(shared: &Shared) -> Vec<(String, String)> {
     let ctrl = |key: &str| format!("{}+{key}", fl!("key-ctrl"));
+    // Named exactly, since a Ctrl-click is a right-click on macOS.
+    let command = |key: &str| match cfg!(target_os = "macos") {
+        true => format!("Cmd+{key}"),
+        false => ctrl(key),
+    };
     let shift = |key: &str| format!("{}+{key}", fl!("key-shift"));
-    vec![
+    let mut shortcuts = vec![
         (fl!("key-arrows"), fl!("help-navigate")),
         (fl!("key-home-end"), fl!("help-first-last")),
         (fl!("key-scroll"), fl!("help-zoom")),
@@ -25,13 +32,35 @@ fn shortcuts() -> Vec<(String, String)> {
         (ctrl("C"), fl!("help-copy-image")),
         (ctrl(&shift("C")), fl!("help-copy-path")),
         (ctrl("O"), fl!("help-open")),
+        (ctrl("N"), fl!("help-open-new-window")),
+    ];
+    if folder_panel::is_enabled(shared) {
+        shortcuts.push(("B".into(), fl!("help-folder-panel")));
+    }
+    shortcuts.extend([
         (format!("R / {}", shift("R")), fl!("help-rotate")),
         (fl!("key-delete"), fl!("help-delete")),
         ("F2".into(), fl!("help-rename")),
         (fl!("key-right-click"), fl!("help-context-menu")),
+        (
+            format!(
+                "{} / {}",
+                command(&fl!("key-click")),
+                fl!("key-middle-click")
+            ),
+            fl!("help-new-window"),
+        ),
         ("?".into(), fl!("help-help")),
         (fl!("key-esc"), fl!("help-escape")),
-    ]
+    ]);
+    if favorites::is_enabled(shared) {
+        shortcuts.extend([
+            ("S".into(), fl!("help-favorite")),
+            (shift("S"), fl!("help-favorites")),
+            (fl!("key-enter"), fl!("help-favorite-folder")),
+        ]);
+    }
+    shortcuts
 }
 
 #[cfg(feature = "video")]
@@ -46,14 +75,14 @@ fn video_shortcuts() -> Vec<(String, String)> {
 }
 
 /// Render the centered help card.
-pub fn help_overlay<'a>() -> Element<'a, Message> {
+pub fn help_overlay<'a>(shared: &Shared) -> Element<'a, Message> {
     let mut rows = column![text(fl!("help-title")).size(16)]
         .spacing(8)
         .padding(18)
         .width(Length::Fixed(480.0));
     rows = rows.push(text(fl!("help-general")).size(14).style(theme::accent_text));
 
-    let general = shortcuts();
+    let general = shortcuts(shared);
     #[cfg(feature = "video")]
     let video = video_shortcuts();
     let keys = general.iter().map(|(keys, _)| keys);
@@ -90,20 +119,49 @@ fn shortcut_row<'a>(keys: String, action: String, keys_width: f32) -> Element<'a
 #[cfg(test)]
 mod tests {
     use super::help_overlay;
+    use crate::app::test_support::empty_app;
     use iced_test::simulator;
 
     #[test]
     fn renders_the_shortcut_list() {
-        let mut ui = simulator(help_overlay());
+        let app = empty_app();
+        let mut ui = simulator(help_overlay(&app.shared));
         assert!(ui.find("Keyboard shortcuts").is_ok());
         assert!(ui.find("General").is_ok());
         assert!(ui.find("First / last image").is_ok());
+        assert!(ui.find("Open in new window").is_ok());
+    }
+
+    #[cfg(feature = "favorites")]
+    #[test]
+    fn favorites_shortcuts_are_listed_only_when_they_work() {
+        let mut app = empty_app();
+        for favorites in [false, true] {
+            app.shared.config.advanced.favorites.enabled = favorites;
+            let mut ui = simulator(help_overlay(&app.shared));
+            for shortcut in ["S", "Shift+S", "Enter"] {
+                assert_eq!(ui.find(shortcut).is_ok(), favorites, "{shortcut}");
+            }
+        }
+    }
+
+    #[cfg(feature = "folder-panel")]
+    #[test]
+    fn lists_the_folder_panel_only_when_it_is_enabled() {
+        let mut app = empty_app();
+        for enabled in [false, true] {
+            app.shared.config.advanced.folder_panel.enabled = enabled;
+            let mut ui = simulator(help_overlay(&app.shared));
+            let listed = ui.find("Browse folders").is_ok();
+            assert_eq!(listed, enabled);
+        }
     }
 
     #[cfg(feature = "video")]
     #[test]
     fn shows_the_video_section() {
-        let mut ui = simulator(help_overlay());
+        let app = empty_app();
+        let mut ui = simulator(help_overlay(&app.shared));
         assert!(ui.find("Video").is_ok());
         assert!(ui.find("Play / pause").is_ok());
     }

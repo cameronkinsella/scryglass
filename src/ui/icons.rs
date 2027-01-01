@@ -40,9 +40,16 @@ icons!(
     trash,
     volume_mute,
     volume_up,
+    window_plus,
     x_lg,
     zoom_in,
 );
+#[cfg(any(feature = "favorites", feature = "folder-panel"))]
+icons!(star);
+#[cfg(feature = "favorites")]
+icons!(bookmark_fill, star_fill);
+#[cfg(feature = "folder-panel")]
+icons!(chevron_down, file_zip, search);
 
 #[cfg(test)]
 mod tests {
@@ -69,9 +76,14 @@ mod tests {
             super::trash(),
             super::volume_mute(),
             super::volume_up(),
+            super::window_plus(),
             super::x_lg(),
             super::zoom_in(),
         ] {
+            let _ = icon.size(16);
+        }
+        #[cfg(feature = "folder-panel")]
+        for icon in [super::chevron_down(), super::file_zip(), super::search()] {
             let _ = icon.size(16);
         }
     }

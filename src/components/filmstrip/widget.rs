@@ -7,9 +7,9 @@
 //! without a cached thumb yet show a quiet placeholder square.
 
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use iced::widget::{button, container, image, mouse_area, row, scrollable, space};
+use iced::widget::{Stack, button, container, image, mouse_area, row, scrollable, space};
 use iced::{Element, Length, Padding};
 
 use crate::app::FilmstripMessage;
@@ -42,8 +42,13 @@ fn usable_width(viewport_w: f32) -> f32 {
     (viewport_w - 2.0 * SIDE_INSET).max(0.0)
 }
 
+/// Opacity of the other thumbnails while one is marked: faint enough to stand
+/// back at a glance, and still recognizable.
+const DIMMED: f32 = 0.35;
+
 /// Room kept below the cells for the horizontal scrollbar, so it doesn't
-/// cover the cursor cell's bottom border.
+/// cover the cursor cell's bottom border. Also kept when everything fits, or the
+/// strip would change height from folder to folder.
 const SCROLLBAR_CLEARANCE: f32 = 6.0;
 
 /// Index range of filmstrip items worth materializing for the given
@@ -125,6 +130,8 @@ pub fn keep_visible_offset(scroll_x: f32, cursor: usize, viewport_w: f32, len: u
 }
 
 /// Render the filmstrip: a virtualized, horizontally scrollable thumbnail row.
+/// `marked` is the file an open menu or dialog is about.
+#[allow(clippy::too_many_arguments)]
 pub fn filmstrip<'a>(
     window: iced::window::Id,
     files: &'a [PathBuf],
@@ -133,6 +140,7 @@ pub fn filmstrip<'a>(
     thumbs: &'a ImageCache<Thumb>,
     scroll_x: f32,
     viewport_w: f32,
+    marked: Option<&Path>,
 ) -> Element<'a, FilmstripMessage> {
     let range = visible_range(scroll_x, viewport_w, files.len());
 
@@ -164,8 +172,12 @@ pub fn filmstrip<'a>(
         crate::media::pipeline::Source::Archive(index) => Some(index.archive_path.as_path()),
         crate::media::pipeline::Source::Fs => None,
     };
+    // With the marked cell out of sight, there is nothing to stand back for.
+    let marked = marked.filter(|marked| files[range.clone()].iter().any(|file| file == marked));
     for (i, path) in files[range.clone()].iter().enumerate() {
         let index = range.start + i;
+        let is_marked = marked == Some(path);
+        let dimmed = marked.is_some() && !is_marked;
 
         let thumb = match archive {
             None => thumbs.peek(path),
@@ -174,6 +186,7 @@ pub fn filmstrip<'a>(
         let content: Element<'a, FilmstripMessage> = match thumb {
             Some(thumb) => image(thumb.handle.clone())
                 .content_fit(iced::ContentFit::Cover)
+                .opacity(if dimmed { DIMMED } else { 1.0 })
                 .width(Length::Fixed(THUMB_SIZE))
                 .height(Length::Fixed(THUMB_SIZE))
                 .into(),
@@ -184,14 +197,28 @@ pub fn filmstrip<'a>(
                 .into(),
         };
 
+        let content = if is_marked {
+            let light = container(space::horizontal())
+                .width(Length::Fixed(THUMB_SIZE))
+                .height(Length::Fixed(THUMB_SIZE))
+                .style(theme::thumb_light);
+            Stack::with_children([content, light.into()]).into()
+        } else {
+            content
+        };
+
         let cell = button(content)
             .on_press(FilmstripMessage::Clicked(index))
             .padding(ITEM_PADDING)
-            .style(if index == cursor {
-                theme::thumb_current
-            } else {
-                theme::thumb
+            .style(match (index == cursor, marked.is_some()) {
+                (true, _) if dimmed => theme::thumb_current_dimmed,
+                (true, _) => theme::thumb_current,
+                (false, true) => theme::thumb_still,
+                (false, false) => theme::thumb,
             });
+        let cell = mouse_area(cell)
+            .on_right_press(FilmstripMessage::Menu(path.clone()))
+            .on_middle_press(FilmstripMessage::OpenInNewWindow(path.clone()));
 
         // The gap is baked into each cell so item positions stay exactly
         // index * STRIDE. Virtualization depends on it.
@@ -215,15 +242,8 @@ pub fn filmstrip<'a>(
         );
     }
 
-    // Reserve room below the cells for the scrollbar when it shows, so it
-    // doesn't clip the cursor cell's bottom border.
-    let bottom = if content_w > inner_w {
-        SCROLLBAR_CLEARANCE
-    } else {
-        0.0
-    };
     let strip = container(row(cells)).padding(Padding {
-        bottom,
+        bottom: SCROLLBAR_CLEARANCE,
         ..Padding::ZERO
     });
 
@@ -263,7 +283,59 @@ pub fn filmstrip_id(window: iced::window::Id) -> iced::widget::Id {
 
 #[cfg(test)]
 mod tests {
+    use iced::mouse::{self, Button};
+    use iced_test::simulator;
+
     use super::*;
+    use crate::media::pipeline::Source;
+
+    /// What the strip reports for a click on the middle of thumbnail `index`.
+    fn click(index: usize, mouse_button: Button, marked: Option<&Path>) -> Vec<FilmstripMessage> {
+        let files: Vec<PathBuf> = (0..20).map(|i| format!("{i}.png").into()).collect();
+        let thumbs = ImageCache::new(1);
+        let window = iced::window::Id::unique();
+        let strip = filmstrip(window, &files, 0, &Source::Fs, &thumbs, 0.0, 800.0, marked);
+        let mut ui = simulator(strip);
+        let x = SIDE_INSET + index as f32 * STRIDE + STRIDE / 2.0;
+        ui.point_at(iced::Point::new(x, 2.0 + STRIDE / 2.0));
+        let _ = ui.simulate([
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse_button)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse_button)),
+        ]);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn each_button_acts_on_the_thumbnail_under_it() {
+        // Marking one, as an open menu does, changes nothing about that.
+        for marked in [None, Some(Path::new("3.png")), Some(Path::new("5.png"))] {
+            assert!(matches!(
+                click(3, Button::Left, marked).as_slice(),
+                [FilmstripMessage::Clicked(3)]
+            ));
+            assert!(matches!(
+                click(3, Button::Right, marked).as_slice(),
+                [FilmstripMessage::Menu(path)] if path == Path::new("3.png")
+            ));
+            assert!(matches!(
+                click(3, Button::Middle, marked).as_slice(),
+                [FilmstripMessage::OpenInNewWindow(path)] if path == Path::new("3.png")
+            ));
+        }
+    }
+
+    #[test]
+    fn the_strip_has_one_height_with_and_without_a_scrollbar() {
+        let height = |count: usize| {
+            let files: Vec<PathBuf> = (0..count).map(|i| format!("{i}.png").into()).collect();
+            let thumbs = ImageCache::new(1);
+            let window = iced::window::Id::unique();
+            let strip = filmstrip(window, &files, 0, &Source::Fs, &thumbs, 0.0, 800.0, None);
+            let page = iced::widget::column![strip, iced::widget::text("below")];
+            simulator(page).find("below").unwrap().bounds().y
+        };
+        assert_eq!(height(2), height(50));
+    }
 
     #[test]
     fn visible_range_at_origin_covers_first_screen_plus_overscan() {

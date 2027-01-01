@@ -29,9 +29,38 @@ sort-explorer = 파일 탐색기 정렬 순서 사용
 layout-filmstrip = 축소판 목록
 layout-slider = 슬라이더
 layout-footer = 상태 표시줄
+layout-favorites-button = 즐겨찾기 단추
 layout-info-panel = 정보 패널
+layout-folder-button = 폴더 단추
 layout-checkerboard = 바둑판 무늬 배경
 layout-light-theme = 밝은 테마
+
+favorites-tip = 즐겨찾기(Shift+S)
+
+## Folder panel
+
+folder-panel-tip = 폴더 찾아보기 (B)
+folder-panel-favorites = 즐겨찾기
+folder-panel-filter = 입력하여 필터링
+folder-panel-count = { $total }개 중 { $shown }개
+folder-panel-open = 열기
+folder-panel-open-tip = 이 폴더 열기 (Ctrl+Enter)
+folder-panel-open-empty = 이 폴더에 이미지나 동영상이 없습니다
+folder-panel-open-already = 이미 열려 있는 폴더입니다
+folder-panel-open-loading = 이 폴더를 아직 불러오는 중입니다
+folder-panel-open-never = 열 수 없습니다
+folder-panel-open-now = 열려 있음
+folder-panel-no-matches = 일치하는 항목 없음
+folder-panel-empty = 폴더나 압축 파일이 없습니다
+folder-panel-unreadable = 폴더를 읽을 수 없습니다: { $reason }
+folder-panel-drives = 드라이브
+folder-panel-connecting = { $server }에 연결하는 중…
+folder-panel-unreachable = { $server }에 연결할 수 없습니다: { $reason }
+folder-panel-key-select = ↑ ↓ 선택
+folder-panel-key-inside = → 안 보기
+folder-panel-key-up = ← 위로
+folder-panel-key-open = Enter 열기
+folder-panel-key-close = Esc 닫기
 
 ## Right-click menu
 
@@ -40,6 +69,8 @@ context-copy-image = 이미지 복사
 context-copy-file = 파일 복사
 context-copy-path = 파일 경로 복사
 context-copy-filename = 파일 이름 복사
+context-new-window = 새 창에서 열기
+context-open-folder = 폴더 열기
 context-open-location = 이미지 위치 열기
 context-properties = 이미지 속성
 context-rename = 이름 바꾸기
@@ -99,7 +130,10 @@ key-drag = 끌기
 key-fullscreen = F 또는 F11
 key-delete = Delete
 key-right-click = 마우스 오른쪽 클릭
+key-click = 클릭
+key-middle-click = 마우스 가운데 클릭
 key-esc = Esc
+key-enter = Enter
 key-space = 스페이스바
 key-up-down = ↑ / ↓
 
@@ -115,10 +149,16 @@ help-toolbar = 도구 모음
 help-copy-image = 이미지 복사
 help-copy-path = 파일 경로 복사
 help-open = 파일 열기
+help-open-new-window = 새 창에서 열기
 help-rotate = 보기 회전
 help-delete = 휴지통으로 이동
 help-rename = 이름 바꾸기
+help-favorite = 즐겨찾기에 추가 / 제거
+help-favorites = 즐겨찾기 열기 / 닫기
+help-favorite-folder = 즐겨찾기 이미지의 폴더 열기
+help-folder-panel = 폴더 찾아보기
 help-context-menu = 상황에 맞는 메뉴
+help-new-window = 축소판을 새 창에서 열기
 help-help = 이 도움말
 help-escape = 도움말 닫기 / 전체 화면 끝내기 / 메뉴 닫기
 help-play-pause = 재생 / 일시 중지
@@ -153,6 +193,9 @@ exif-focal-length = 초점 거리
 exif-taken = 찍은 날짜
 exif-location = 찍은 장소
 
+favorite-add = 즐겨찾기에 추가(S)
+favorite-remove = 즐겨찾기에서 제거(S)
+
 ## Notifications
 
 copied-image = 이미지를 복사했습니다
@@ -165,6 +208,11 @@ thumb-store-cleared = 저장된 축소판을 지웠습니다
 associations-added = 완료했습니다. scryglass를 기본 앱으로 지정하려면 Windows 설정 > 기본 앱에서 선택하세요.
 associations-removed = scryglass가 더 이상 연결 프로그램 메뉴에 나타나지 않습니다.
 archive-read-only = 압축 파일 안의 항목은 수정할 수 없습니다
+favorite-archive = 압축 파일 안의 이미지는 즐겨찾기에 추가할 수 없습니다
+favorite-added = 즐겨찾기에 추가했습니다
+favorite-removed = 즐겨찾기에서 제거했습니다
+favorites-empty = 아직 즐겨찾기가 없습니다. 이미지에서 S를 눌러 추가하세요.
+favorites-missing = 즐겨찾기한 이미지를 찾을 수 없습니다
 read-only-on = 읽기 전용 모드가 켜져 있습니다
 too-large-to-rotate = 이미지가 너무 커서 회전할 수 없습니다.
 animation-too-large = 애니메이션이 너무 커서 표시할 수 없습니다({ $width }x{ $height })
@@ -183,6 +231,8 @@ failed-open = 열 수 없습니다: { $reason }
 failed-open-archive = 압축 파일을 열 수 없습니다: { $reason }
 failed-play = 비디오를 재생할 수 없습니다: { $reason }
 failed-update = 업데이트할 수 없습니다: { $reason }
+favorites-unreadable = 즐겨찾기를 읽을 수 없습니다: { $reason }
+favorites-unsaved = 즐겨찾기를 저장할 수 없습니다: { $reason }
 
 error-no-pixels = 사용할 수 있는 픽셀 데이터가 없습니다
 error-pixel-size = 픽셀 데이터가 크기와 일치하지 않습니다
@@ -190,6 +240,7 @@ error-name-empty = 이름을 입력하세요
 error-name-invalid = 이름에 사용할 수 없는 문자가 있습니다
 error-name-extension = 지원되는 이미지 확장명을 유지해야 합니다
 error-name-taken = 같은 이름의 파일이 이미 있습니다
+error-explorer-busy = 이전 요청이 아직 파일 탐색기의 응답을 기다리고 있습니다
 error-no-such-path = { $path }: 파일이나 폴더가 없습니다
 error-unsupported-type = 지원되지 않는 파일 형식입니다
 error-unsupported-extension = 지원되지 않는 파일 형식입니다(.{ $extension })
