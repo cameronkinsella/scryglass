@@ -10,14 +10,14 @@ use crate::app::{MediaMessage, Message, OpenMessage, Shared, Window};
 use crate::config::{AppConfig, ZoomMode};
 use crate::i18n::fl;
 use crate::media::archive::{self, ArchiveIndex};
-use crate::media::pipeline::{Source, ThumbUrgency, thumb_key};
+use crate::media::pipeline::{Source, ThumbUrgency};
 use crate::media::store::{ImageKey, Tier};
 use crate::nav::{self, Nav};
 
 use super::NavTarget;
 use super::media_tasks::{
-    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, probe_size, show_loaded,
-    show_placeholder_or_clear, try_start_shared_anim,
+    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, pin_thumbs, probe_size,
+    show_loaded, show_placeholder_or_clear, try_start_shared_anim,
 };
 use super::video_flow::start_video;
 
@@ -278,6 +278,7 @@ pub(crate) fn open_viewer(
     let mut viewer = Viewer::new(nav, source, AnimPlayer::new());
     viewer.explorer_sort_active = initial_sort.unwrap_or(false);
     viewer.folder_watch = watch;
+    viewer.video.starts_paused = std::mem::take(&mut win.video_waits);
     let current = viewer.nav.current().to_path_buf();
     let mut tasks = vec![probe_size(&mut viewer, current.clone())];
 
@@ -347,9 +348,10 @@ pub(crate) fn open_viewer(
         ));
     }
 
+    pin_thumbs(&mut shared.thumbs, &viewer, depth, window_w, show_filmstrip);
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         &mut viewer,
         3,
         window_w,
@@ -582,7 +584,7 @@ pub(crate) fn navigate(win: &mut Window, shared: &mut Shared, target: NavTarget)
         NavTarget::Index(index) => {
             let index = index % len;
             if index == cursor {
-                viewer.pending_nav = None;
+                viewer.abandon_pending_nav();
                 return Task::none();
             }
             index
@@ -687,7 +689,7 @@ pub(crate) fn scrub_to(
     // Follow the cursor with the outward fan.
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         viewer,
         3,
         window_w,
@@ -712,7 +714,7 @@ pub(crate) fn resolve_pending_nav(win: &mut Window, shared: &mut Shared) -> Task
     else {
         // The folder shrank while the move was pending (a file deleted outside
         // the app). The target is gone, so the move is abandoned.
-        viewer.pending_nav = None;
+        viewer.abandon_pending_nav();
         return Task::none();
     };
     if viewer.displayable(&shared.thumbs, &target_path) {
@@ -875,33 +877,13 @@ pub(crate) fn complete_navigation(
         }
     }
 
-    // The shared thumbnail cache enforces its byte budget on insert, sparing
-    // pins. Re-pin this window's prefetch window plus the visible strip, so
-    // the background walk never evicts thumbs still on screen (other windows
-    // re-thumbnail on demand). Pin by the shared key, not the per-window path.
-    let mut pinned_thumbs: std::collections::HashSet<PathBuf> = pinned
-        .iter()
-        .map(|p| thumb_key(&viewer.source, p))
-        .collect();
-    if show_filmstrip {
-        let visible = crate::components::filmstrip::visible_range(
-            viewer.filmstrip_scroll_x,
-            window_w,
-            viewer.nav.len(),
-        );
-        pinned_thumbs.extend(
-            viewer.nav.files()[visible]
-                .iter()
-                .map(|p| thumb_key(&viewer.source, p)),
-        );
-    }
-    shared.thumbs.set_pinned(pinned_thumbs);
+    pin_thumbs(&mut shared.thumbs, viewer, depth, window_w, show_filmstrip);
 
     // Re-aim the cursor fan. Thumbnail before prefetch: the thumbnailer skips
     // files already being full-loaded, so prefetch-first leaves no blur.
     tasks.extend(fire_thumbnailer(
         &pipeline,
-        &shared.thumbs,
+        &mut shared.thumbs,
         viewer,
         3,
         window_w,
@@ -944,10 +926,11 @@ mod tests {
         ] {
             std::fs::write(path, vec![0; size]).unwrap();
         }
-        // Watch an empty folder, so no notification can clear the seeded values.
-        // macOS can report writes from just before a watch began.
-        let quiet = tempfile::tempdir().unwrap();
-        let watch = crate::app::folder_watch::FolderWatch::new(quiet.path().to_path_buf()).unwrap();
+        let mut watch =
+            crate::app::folder_watch::FolderWatch::new(dir.path().to_path_buf()).unwrap();
+        // Give the test a cache the watcher doesn't know. macOS can still report
+        // the new folder after the watch began, which clears the watcher's own.
+        Arc::get_mut(&mut watch).unwrap().metadata = Default::default();
         for rescan_only in [true, false] {
             // Seed older values, which only a fresh read replaces.
             watch.metadata.read(old_files.to_vec(), true);

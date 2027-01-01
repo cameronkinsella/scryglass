@@ -1,6 +1,6 @@
 //! Shell integration: reveal in file manager, properties dialog, file associations.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // Open image location (reveal in file manager)
@@ -8,16 +8,33 @@ use std::path::Path;
 
 /// Open the file's parent folder in the native file manager and, on Windows,
 /// select the file. Other platforms only open the folder.
-pub fn reveal_in_file_manager(path: &Path) {
+///
+/// # Errors
+///
+/// Fails when the folder can't be opened, and on Windows also while an earlier
+/// request is still waiting for Explorer. Elsewhere a launcher that fails late
+/// goes unnoticed.
+pub async fn reveal_in_file_manager(path: PathBuf) -> std::io::Result<()> {
     #[cfg(target_os = "windows")]
-    windows::reveal_in_file_manager(path);
+    return windows::reveal_in_file_manager(path).await;
 
     #[cfg(not(target_os = "windows"))]
-    {
-        if let Some(parent) = path.parent() {
-            let _ = open::that(parent);
-        }
-    }
+    open_parent(path, open::that_detached).await
+}
+
+/// Pass the file's folder to `open` off the UI thread.
+// Built for tests everywhere, since only macOS and Linux use it.
+#[cfg(any(not(target_os = "windows"), test))]
+async fn open_parent(
+    path: PathBuf,
+    open: impl FnOnce(PathBuf) -> std::io::Result<()> + Send + 'static,
+) -> std::io::Result<()> {
+    tokio::task::spawn_blocking(move || {
+        let folder = path.parent().ok_or(std::io::ErrorKind::NotFound)?;
+        open(folder.to_path_buf())
+    })
+    .await
+    .map_err(std::io::Error::other)?
 }
 
 // ---------------------------------------------------------------------------
@@ -114,6 +131,17 @@ fn open_with_entries() -> Vec<(String, &'static str)> {
 mod tests {
     use super::*;
 
+    // A stand-in opener, so no file manager window opens.
+    #[tokio::test]
+    async fn a_folder_that_cannot_be_opened_is_reported() {
+        let opened = open_parent("pics/a.png".into(), |folder| {
+            assert_eq!(folder, Path::new("pics"));
+            Err(std::io::Error::other("no file manager"))
+        });
+        assert_eq!(opened.await.unwrap_err().to_string(), "no file manager");
+        assert!(open_parent("pics/a.png".into(), |_| Ok(())).await.is_ok());
+    }
+
     #[test]
     fn every_supported_format_gets_an_open_with_entry() {
         let entries = open_with_entries();
@@ -167,14 +195,18 @@ mod tests {
 #[cfg(target_os = "windows")]
 mod windows {
     use std::ffi::OsStr;
+    use std::io;
     use std::os::windows::ffi::OsStrExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use anyhow::Context;
+    use tokio::sync::{Semaphore, oneshot};
     use windows_sys::Win32::System::Com;
     use windows_sys::Win32::UI::Shell;
     use winreg::RegKey;
     use winreg::enums::HKEY_CURRENT_USER;
+
+    use crate::i18n::fl;
 
     /// HKCU paths owned by the registration. The ProgID keys are ours too.
     /// `REGISTERED_APPS` and the "Open with" keys are shared with other apps,
@@ -327,9 +359,38 @@ mod windows {
         }
     }
 
+    pub async fn reveal_in_file_manager(path: PathBuf) -> io::Result<()> {
+        static GATE: Semaphore = Semaphore::const_new(1);
+        run_alone(&GATE, move || reveal(&path)).await
+    }
+
+    /// Run a shell call on its own thread, so one that never returns takes
+    /// nothing from the shared pool. Fails while an earlier call holds `gate`.
+    async fn run_alone(
+        gate: &'static Semaphore,
+        call: impl FnOnce() -> io::Result<()> + Send + 'static,
+    ) -> io::Result<()> {
+        let permit = gate
+            .try_acquire()
+            .map_err(|_| io::Error::other(fl!("error-explorer-busy")))?;
+        let (done, outcome) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("scryglass-reveal".into())
+            .spawn(move || {
+                let result = call();
+                drop(permit);
+                let _ = done.send(result);
+            })?;
+        outcome.await.map_err(io::Error::other)?
+    }
+
     /// Reveal a file in Explorer, reusing an existing window if possible.
     /// Uses `SHOpenFolderAndSelectItems`, which highlights the file.
-    pub fn reveal_in_file_manager(path: &Path) {
+    ///
+    /// Never call this on a thread that owns a window. The shell dispatches the
+    /// thread's messages until none are left, and winit answers each `WM_PAINT`
+    /// that arrives during an event with another, so the call never returns.
+    fn reveal(path: &Path) -> io::Result<()> {
         // The shell call needs COM up for its duration.
         let _com = ComGuard::apartment_threaded();
 
@@ -347,15 +408,17 @@ mod windows {
                 std::ptr::null_mut(),
             )
         };
-        if hr != 0 || pidl.is_null() {
-            return;
+        if hr < 0 {
+            return Err(io::Error::from_raw_os_error(hr));
         }
         let pidl = Pidl(pidl);
         // SAFETY: `pidl.0` is the valid PIDL just parsed; passing zero items
         // opens or reuses the folder window and selects the parsed item.
-        unsafe {
-            Shell::SHOpenFolderAndSelectItems(pidl.0, 0, std::ptr::null(), 0);
+        let hr = unsafe { Shell::SHOpenFolderAndSelectItems(pidl.0, 0, std::ptr::null(), 0) };
+        if hr < 0 {
+            return Err(io::Error::from_raw_os_error(hr));
         }
+        Ok(())
     }
 
     /// Open the Windows Properties dialog via `ShellExecuteExW` with the
@@ -395,6 +458,8 @@ mod windows {
 
     #[cfg(test)]
     mod tests {
+        use windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND;
+
         use super::*;
 
         #[test]
@@ -405,6 +470,52 @@ mod windows {
         #[test]
         fn to_wide_of_empty_is_just_the_terminator() {
             assert_eq!(to_wide(OsStr::new("")), vec![0x00]);
+        }
+
+        #[tokio::test]
+        async fn shell_calls_get_a_thread_outside_the_shared_pool() {
+            static GATE: Semaphore = Semaphore::const_new(1);
+            run_alone(&GATE, || {
+                // The caller's thread and the pool's both belong to a runtime.
+                assert!(tokio::runtime::Handle::try_current().is_err());
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+
+        #[tokio::test]
+        async fn a_stuck_shell_call_turns_the_next_away_until_it_returns() {
+            static GATE: Semaphore = Semaphore::const_new(1);
+            let (release, stuck) = std::sync::mpsc::channel::<()>();
+            let mut first = std::pin::pin!(run_alone(&GATE, move || {
+                let _ = stuck.recv();
+                Ok(())
+            }));
+            tokio::select! {
+                biased;
+                _ = &mut first => panic!("the first call should still be stuck"),
+                () = std::future::ready(()) => {}
+            }
+
+            let refused = run_alone(&GATE, || Ok(())).await.unwrap_err();
+            assert_eq!(refused.to_string(), fl!("error-explorer-busy"));
+
+            release.send(()).unwrap();
+            first.await.unwrap();
+            run_alone(&GATE, || Ok(())).await.unwrap();
+        }
+
+        // Fails before Explorer is involved, so no window opens.
+        #[tokio::test]
+        async fn revealing_a_missing_file_reports_it() {
+            let missing = std::env::temp_dir()
+                .join("scryglass-no-such-folder")
+                .join("missing.png");
+            let error = reveal_in_file_manager(missing).await.unwrap_err();
+            // The shell wraps the Win32 code in an HRESULT.
+            let not_found = (0x8007_0000 | ERROR_FILE_NOT_FOUND) as i32;
+            assert_eq!(error.raw_os_error(), Some(not_found));
         }
     }
 }

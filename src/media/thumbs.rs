@@ -7,12 +7,13 @@
 //! multi-megabyte decode completes.
 
 use std::io::Cursor;
+use std::path::Path;
 
 use exif::{In, Tag};
 use image::ImageReader;
 use image::metadata::Orientation;
 
-use super::ThumbData;
+use super::{THUMB_DIM, ThumbData};
 
 /// How much of the file to read for thumbnail probing. EXIF lives at the
 /// start, and 256 KiB comfortably covers the APP1 segment and the SOF header.
@@ -42,17 +43,16 @@ pub fn thumb_from_prefix(prefix: &[u8]) -> Option<ThumbData> {
 
     // The embedded preview is stored unrotated, like the main image,
     // apply the same orientation so the placeholder matches.
-    let orientation = exif
-        .get_field(Tag::Orientation, In::PRIMARY)
-        .and_then(|f| f.value.get_uint(0))
-        .and_then(|v| Orientation::from_exif(v as u8))
-        .unwrap_or(Orientation::NoTransforms);
+    let orientation = primary_orientation(&exif);
 
     let mut thumb = ImageReader::new(Cursor::new(jpeg))
         .with_guessed_format()
         .ok()?
         .decode()
         .ok()?;
+    if thumb.width().max(thumb.height()) > THUMB_DIM {
+        thumb = thumb.thumbnail(THUMB_DIM, THUMB_DIM);
+    }
     thumb.apply_orientation(orientation);
 
     // True image dimensions from the header, orientation applied to match
@@ -72,6 +72,31 @@ pub fn thumb_from_prefix(prefix: &[u8]) -> Option<ThumbData> {
         pixels: rgba.into_raw(),
         original_size,
     })
+}
+
+/// The upright dimensions of the image starting with `prefix`. `None` when they
+/// take more of the file or a decode.
+pub fn dimensions_from_prefix(path: &Path, prefix: &[u8]) -> Option<(u32, u32)> {
+    // A camera RAW reads as a TIFF whose header describes a small preview.
+    if super::registry::global()
+        .find(path, prefix)?
+        .prefer_extension()
+    {
+        return None;
+    }
+    let (w, h) = probe_dimensions(prefix)?;
+    let swapped = exif::Reader::new()
+        .read_from_container(&mut Cursor::new(prefix))
+        .ok()
+        .is_some_and(|exif| orientation_swaps_axes(primary_orientation(&exif)));
+    Some(if swapped { (h, w) } else { (w, h) })
+}
+
+fn primary_orientation(exif: &exif::Exif) -> Orientation {
+    exif.get_field(Tag::Orientation, In::PRIMARY)
+        .and_then(|f| f.value.get_uint(0))
+        .and_then(|v| Orientation::from_exif(v as u8))
+        .unwrap_or(Orientation::NoTransforms)
 }
 
 /// Image dimensions as stored in the header (pre-orientation).
@@ -169,6 +194,14 @@ mod tests {
     }
 
     #[test]
+    fn a_large_embedded_preview_shrinks_to_thumbnail_size() {
+        let file = jpeg_with_thumbnail(4000, 3000, 1, &encode_jpeg(512, 384, 50));
+        let thumb = thumb_from_prefix(&file).expect("thumbnail should extract");
+        assert_eq!((thumb.width, thumb.height), (256, 192));
+        assert_eq!(thumb.original_size, (4000, 3000));
+    }
+
+    #[test]
     fn applies_orientation_to_thumb_and_dimensions() {
         let thumb_jpeg = encode_jpeg(8, 4, 50);
         // Orientation 6 = rotate 90° CW.
@@ -188,6 +221,18 @@ mod tests {
 
         let thumb = thumb_from_prefix(prefix).expect("prefix should be enough");
         assert_eq!(thumb.original_size, (640, 320));
+    }
+
+    #[test]
+    fn dimensions_come_from_a_prefix_turned_upright() {
+        let file = jpeg_with_thumbnail(640, 320, 6, &encode_jpeg(8, 4, 50));
+        let prefix = &file[..file.len().min(8 * 1024)];
+        let read = |name: &str, bytes: &[u8]| dimensions_from_prefix(Path::new(name), bytes);
+        assert_eq!(read("a.jpg", prefix), Some((320, 640)));
+        assert_eq!(read("a.jpg", &encode_jpeg(64, 32, 50)), Some((64, 32)));
+        assert_eq!(read("a.png", b"not an image"), None);
+        #[cfg(feature = "raw")]
+        assert_eq!(read("a.nef", prefix), None);
     }
 
     #[test]

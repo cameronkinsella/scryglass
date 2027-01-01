@@ -48,6 +48,7 @@ pub fn map_press(key: &Key, modifiers: Modifiers) -> Option<Message> {
                 Some(Message::ContextMenu(ContextMenuMessage::CopyFilePath))
             }
             "c" if ctrl => Some(Message::ContextMenu(ContextMenuMessage::CopyImage)),
+            "n" | "N" if ctrl => Some(Message::ContextMenu(ContextMenuMessage::OpenNewWindow)),
             "o" | "O" if ctrl => Some(Message::Open(OpenMessage::OpenFile)),
             "m" | "M" if !ctrl => Some(Message::VideoControls(VideoMessage::ToggleMute)),
             "j" | "J" if !ctrl => Some(Message::VideoControls(VideoMessage::SeekBy(-10.0))),
@@ -172,6 +173,10 @@ mod tests {
             Some(Message::ContextMenu(ContextMenuMessage::CopyFilePath))
         ));
         assert!(matches!(
+            map_press(&ch("n"), cmd()),
+            Some(Message::ContextMenu(ContextMenuMessage::OpenNewWindow))
+        ));
+        assert!(matches!(
             map_press(&ch("o"), cmd()),
             Some(Message::Open(OpenMessage::OpenFile))
         ));
@@ -181,6 +186,7 @@ mod tests {
         ));
         // Bare C must not copy.
         assert!(map_press(&ch("c"), Modifiers::default()).is_none());
+        assert!(map_press(&ch("n"), Modifiers::default()).is_none());
     }
 
     #[test]

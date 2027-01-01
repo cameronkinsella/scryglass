@@ -21,6 +21,11 @@ pub enum Message {
     },
     DirectoryScanned(PathBuf, bool, Result<DirectoryListing, String>),
     ArchiveScanned(PathBuf, Result<Arc<ArchiveIndex>, String>),
+    /// Show an entry of an archive another window has open.
+    ArchiveEntry(Arc<ArchiveIndex>, PathBuf),
+    /// Open a file in a window of its own. The app opens it, so this never
+    /// reaches a window.
+    NewWindow(Target),
     /// Initial folder order resolved off-thread, ready to publish to the viewer.
     DirectorySorted {
         start: PathBuf,
@@ -44,6 +49,7 @@ use iced::Task;
 use iced::time::Instant;
 
 use crate::app::state::Session;
+use crate::app::target::Target;
 use crate::app::update::media::replace_files_keeping_pending;
 use crate::app::update::{complete_navigation, open_path, open_viewer, push_toast};
 use crate::app::{Message as AppMessage, OpenMessage, Shared, Window};
@@ -67,6 +73,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             {
                 win.explorer_source = crate::platform::explorer_sort::foreground_window();
             }
+            win.video_waits = false;
             let opening_since = Instant::now();
             win.opening_since = Some(opening_since);
             open_path(
@@ -198,6 +205,21 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             }
         }
 
+        Message::ArchiveEntry(index, entry) => {
+            win.opening_since = None;
+            match Nav::new(index.image_entries(), &entry) {
+                Ok(nav) => open_viewer(win, shared, nav, Source::Archive(index), false, None, None),
+                Err(e) => push_toast(
+                    win,
+                    shared,
+                    ToastKind::Error,
+                    fl!("failed-open", reason = e.to_string()),
+                ),
+            }
+        }
+
+        Message::NewWindow(_) => Task::none(),
+
         Message::ArchiveScanned(_archive_path, Err(err)) => {
             win.opening_since = None;
             push_toast(
@@ -280,7 +302,6 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
         }
 
         Message::DirectoryRescanned(dir, files) => {
-            let window_w = win.strip_width();
             let Some(files) = files else {
                 return Task::none();
             };
@@ -318,14 +339,7 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
                 let cursor = viewer.nav.cursor();
                 return complete_navigation(win, shared, cursor, true);
             }
-            Task::batch(super::fire_thumbnailer(
-                &shared.pipeline,
-                &shared.thumbs,
-                viewer,
-                3,
-                window_w,
-                shared.config.standard.chrome.filmstrip,
-            ))
+            super::refresh_thumbs(win, shared)
         }
     }
 }
@@ -494,6 +508,15 @@ mod tests {
             Some(std::path::Path::new("b.png"))
         );
         assert!(!matches!(v.displayed, DisplayedImage::Full { .. }));
+    }
+
+    #[test]
+    fn a_video_the_user_opens_does_not_wait() {
+        let mut app = empty_app();
+        app.window.video_waits = true;
+        let dropped = Message::FileDropped("a.mp4".into());
+        let _ = update(&mut app.window, &mut app.shared, dropped);
+        assert!(!app.window.video_waits);
     }
 
     #[test]

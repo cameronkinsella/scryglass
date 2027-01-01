@@ -5,6 +5,7 @@
 pub enum Message {
     Resized(Size),
     Moved(iced::Point),
+    ModifiersChanged(iced::keyboard::Modifiers),
     /// Maximized/minimized/mode/snapped fetched after a resize or move, the
     /// gate for persisting the live geometry only while plainly windowed.
     WindowState {
@@ -54,6 +55,7 @@ use iced::{Size, Task};
 
 use super::decay::{self, DecayStage};
 use crate::app::{Message as AppMessage, Shared, Window, recalc_viewport};
+use crate::ui::image_surface::scale_factor_for;
 
 pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) -> Task<AppMessage> {
     match message {
@@ -120,6 +122,11 @@ pub(crate) fn update(win: &mut Window, shared: &mut Shared, message: Message) ->
             } else {
                 debounce_window_state(win)
             }
+        }
+
+        Message::ModifiersChanged(modifiers) => {
+            win.modifiers = modifiers;
+            Task::none()
         }
 
         Message::ProbeWindowState { generation } => {
@@ -265,22 +272,7 @@ pub(crate) fn persist_geometry_and_close(
     shared: &mut Shared,
     id: iced::window::Id,
 ) -> Task<AppMessage> {
-    // A cross-monitor maximize or snap leaves the restored bounds on the
-    // old monitor. A minimized window parks offscreen, so skip it.
-    let mut restored_pos = win.restored_pos;
-    if !win.minimized {
-        let center = (
-            win.window_pos.x + win.window_size.width / 2.0,
-            win.window_pos.y + win.window_size.height / 2.0,
-        );
-        if let Some((x, y)) = crate::platform::restored_pos_on_current_monitor(
-            center,
-            (win.restored_pos.x, win.restored_pos.y),
-            (win.restored_size.width, win.restored_size.height),
-        ) {
-            restored_pos = iced::Point::new(x, y);
-        }
-    }
+    let restored_pos = restored_pos_on_monitor(win);
     shared.config.managed.window.width = win.restored_size.width;
     shared.config.managed.window.height = win.restored_size.height;
     shared.config.managed.window.x = Some(restored_pos.x);
@@ -289,6 +281,43 @@ pub(crate) fn persist_geometry_and_close(
     shared.config.managed.window.fullscreen = win.fullscreen;
     let config = shared.config.clone();
     Task::future(config.save()).then(move |_| iced::window::close(id))
+}
+
+/// Where the window goes when restored, on the monitor it is on now. A
+/// cross-monitor maximize or snap leaves the restored bounds on the old
+/// monitor. A minimized window parks offscreen, so skip it.
+pub(super) fn restored_pos_on_monitor(win: &Window) -> iced::Point {
+    if win.minimized {
+        return win.restored_pos;
+    }
+    // Monitors are measured in physical pixels.
+    let scale = scale_factor_for(win.id);
+    let (pos, size) = (win.restored_pos, win.restored_size);
+    crate::platform::restored_pos_on_current_monitor(
+        physical_center(win, scale),
+        (pos.x * scale, pos.y * scale),
+        (size.width * scale, size.height * scale),
+    )
+    .map_or(pos, |(x, y)| iced::Point::new(x / scale, y / scale))
+}
+
+/// The free area of the monitor the window is on, where that can be queried.
+pub(super) fn work_area(win: &Window) -> Option<iced::Rectangle> {
+    let scale = scale_factor_for(win.id);
+    let (left, top, right, bottom) = crate::platform::work_area(physical_center(win, scale))?;
+    Some(iced::Rectangle {
+        x: left / scale,
+        y: top / scale,
+        width: (right - left) / scale,
+        height: (bottom - top) / scale,
+    })
+}
+
+fn physical_center(win: &Window, scale: f32) -> (f32, f32) {
+    (
+        (win.window_pos.x + win.window_size.width / 2.0) * scale,
+        (win.window_pos.y + win.window_size.height / 2.0) * scale,
+    )
 }
 
 /// How long a window must sit still before its state is probed for the
@@ -363,6 +392,17 @@ mod tests {
             Message::Resized(Size::new(1024.0, 768.0)),
         );
         assert_eq!(app.window.window_size, Size::new(1024.0, 768.0));
+    }
+
+    #[test]
+    fn held_modifiers_are_tracked() {
+        use iced::keyboard::Modifiers;
+        let mut app = empty_app();
+        for modifiers in [Modifiers::COMMAND, Modifiers::empty()] {
+            let changed = Message::ModifiersChanged(modifiers);
+            let _ = update(&mut app.window, &mut app.shared, changed);
+            assert_eq!(app.window.modifiers, modifiers);
+        }
     }
 
     #[test]

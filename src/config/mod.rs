@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use serde::{Deserialize, Serialize};
 
+mod byte_size;
 mod resource;
 mod startup;
 mod ui;
@@ -567,6 +568,7 @@ mod tests {
                     prefetch_scaler: PrefetchScaler::Cpu,
                     prefetch_parallelism: PrefetchParallelism::Fixed(3),
                     large_image_ram_budget: RamBudget::Bytes(2_000_000_000),
+                    thumbnail_memory_limit: byte_size::ByteSize(64_000_000),
                     unfocused: StateDecay {
                         still: DecayPipeline {
                             demote_vram_after: Some(Duration::from_secs(20)),

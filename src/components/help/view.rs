@@ -10,6 +10,11 @@ use crate::ui::{fit_labels, text, theme};
 /// Every shortcut as its keys and what they do.
 fn shortcuts() -> Vec<(String, String)> {
     let ctrl = |key: &str| format!("{}+{key}", fl!("key-ctrl"));
+    // Named exactly, since a Ctrl-click is a right-click on macOS.
+    let command = |key: &str| match cfg!(target_os = "macos") {
+        true => format!("Cmd+{key}"),
+        false => ctrl(key),
+    };
     let shift = |key: &str| format!("{}+{key}", fl!("key-shift"));
     vec![
         (fl!("key-arrows"), fl!("help-navigate")),
@@ -25,10 +30,19 @@ fn shortcuts() -> Vec<(String, String)> {
         (ctrl("C"), fl!("help-copy-image")),
         (ctrl(&shift("C")), fl!("help-copy-path")),
         (ctrl("O"), fl!("help-open")),
+        (ctrl("N"), fl!("help-open-new-window")),
         (format!("R / {}", shift("R")), fl!("help-rotate")),
         (fl!("key-delete"), fl!("help-delete")),
         ("F2".into(), fl!("help-rename")),
         (fl!("key-right-click"), fl!("help-context-menu")),
+        (
+            format!(
+                "{} / {}",
+                command(&fl!("key-click")),
+                fl!("key-middle-click")
+            ),
+            fl!("help-new-window"),
+        ),
         ("?".into(), fl!("help-help")),
         (fl!("key-esc"), fl!("help-escape")),
     ]
@@ -98,6 +112,7 @@ mod tests {
         assert!(ui.find("Keyboard shortcuts").is_ok());
         assert!(ui.find("General").is_ok());
         assert!(ui.find("First / last image").is_ok());
+        assert!(ui.find("Open in new window").is_ok());
     }
 
     #[cfg(feature = "video")]

@@ -33,6 +33,11 @@ pub enum Envelope {
     Win(iced::window::Id, Message),
     /// A window the app requested has finished opening.
     Opened(iced::window::Id),
+    /// A window opened from another one, which keeps the focus.
+    OpenedBeside {
+        id: iced::window::Id,
+        from: iced::window::Id,
+    },
     /// A window closed. Its state is dropped, and the process exits once the
     /// last one is gone.
     Closed(iced::window::Id),
@@ -118,6 +123,7 @@ pub fn is_modal_blocked(msg: &Message) -> bool {
                 | video_controls::Message::SeekBy(_)
                 | video_controls::Message::StepFrame(_)
         ) | Message::Toolbar(toolbar::Message::ToggleToolbar)
+            | Message::ContextMenu(context_menu::Message::OpenNewWindow)
             | Message::Modal(modal::Message::RequestDelete | modal::Message::RequestRename)
     )
 }
@@ -144,6 +150,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | open::Message::DirectoryChanged(_)
                 | open::Message::DirectoryRescanned(_, _)
                 | open::Message::ArchiveScanned(_, _)
+                | open::Message::ArchiveEntry(_, _)
                 | open::Message::FileDialogResult(_)
         ) | Message::Media(
             media::Message::Decoded { .. }
@@ -155,6 +162,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::DecodeFailed { .. }
                 | media::Message::AnimDecoded { .. }
                 | media::Message::ThumbLoaded { .. }
+                | media::Message::ThumbPrepared { .. }
                 | media::Message::FileSizeProbed(_, _)
                 | media::Message::Resorted(_)
                 | media::Message::SortCompleted { .. }
@@ -162,7 +170,7 @@ fn is_passive_message(msg: &Message) -> bool {
                 | media::Message::PromoteCurrent(_)
                 | media::Message::SpinnerTick
         ) | Message::Toast(toasts::Message::Dismiss(_))
-            | Message::Filmstrip(filmstrip::Message::Scrolled(_))
+            | Message::Filmstrip(filmstrip::Message::Scrolled(_) | filmstrip::Message::SettleCheck)
             | Message::VideoControls(
                 video_controls::Message::Tick | video_controls::Message::Extracted { .. }
             )
@@ -224,6 +232,9 @@ mod tests {
         ));
         assert!(is_modal_blocked(&toolbar::Message::ToggleToolbar.into()));
         assert!(is_modal_blocked(&modal::Message::RequestRename.into()));
+        assert!(is_modal_blocked(
+            &context_menu::Message::OpenNewWindow.into()
+        ));
         // Typing into the field and the passive video tick still flow.
         assert!(!is_modal_blocked(
             &modal::Message::RenameInput("photo.png".to_string()).into()
@@ -284,6 +295,7 @@ mod tests {
             Message::from(toasts::Message::Dismiss(1)),
             Message::from(video_controls::Message::Tick),
             Message::from(viewer::Message::CursorLeft),
+            Message::from(filmstrip::Message::SettleCheck),
             Message::from(open::Message::FileDialogResult(None)),
         ] {
             assert!(is_passive_message(&msg));
@@ -317,10 +329,10 @@ mod tests {
     #[test]
     fn context_menu_keeps_its_own_flow_and_passive_updates() {
         assert!(is_context_menu_message(
-            &context_menu::Message::CopyFilename.into()
+            &context_menu::Message::CopyFilePath.into()
         ));
         assert!(is_context_menu_message(
-            &context_menu::Message::OpenImageLocation.into()
+            &context_menu::Message::CopyImage.into()
         ));
         assert!(is_context_menu_message(&media::Message::SpinnerTick.into()));
         // Window-system events are background, not context-menu messages, but

@@ -34,7 +34,10 @@ fn main() -> anyhow::Result<()> {
     let explorer_source = platform::explorer_sort::foreground_window();
 
     // A file passed by the OS (file association, "Open with", or the shell).
-    let initial_path = std::env::args_os().nth(1).map(PathBuf::from);
+    let initial_path = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .map(ipc::launch_path);
 
     // Off Windows there is no driver probe, so the present mode is applied
     // up front, before any thread exists, keeping the env write sound.

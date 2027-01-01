@@ -5,6 +5,8 @@
 //! screen and fires a cancellable load. Whatever load finishes for the
 //! path under the cursor wins ("latest wins" by path equality).
 
+mod beside;
+mod copy_image;
 pub(crate) mod decay;
 pub(super) mod file_ops;
 pub(crate) mod media;
@@ -26,14 +28,16 @@ use crate::config::AppConfig;
 use crate::i18n::fl;
 use crate::media::pipeline::Pipeline;
 
+pub(crate) use copy_image::{CopyOrder, copy_image, write, write_text};
 pub(crate) use file_ops::{
-    change_file, copy_bitmap, copy_rgba_bitmap, file_op_target, fire_delete, purge_disk_thumb,
+    allow_file_op, change_file, copy_bitmap, copy_rgba_bitmap, fire_delete, purge_disk_thumb,
     rename_file, validate_rename,
 };
 pub(crate) use media_tasks::view_target;
 pub(crate) use media_tasks::{
-    fire_exif, fire_load, fire_prefetch, fire_thumbnailer, fire_tiles, run_jobs, run_jobs_at,
-    set_prefetch_scaler, settle_tiles, show_loaded, show_placeholder, try_start_shared_anim,
+    fire_exif, fire_load, fire_prefetch, fire_thumb, fire_thumbnailer, fire_tiles, refresh_thumbs,
+    run_jobs, run_jobs_at, set_prefetch_scaler, set_thumbnail_budget, settle_tiles, show_loaded,
+    show_placeholder, try_start_shared_anim,
 };
 pub(crate) use navigation::open_path;
 pub(crate) use navigation::{
@@ -71,7 +75,16 @@ pub fn update(app: &mut App, envelope: Envelope) -> Task<Envelope> {
 
 fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
     match envelope {
+        Envelope::Win(from, Message::Open(open::Message::NewWindow(target))) => {
+            beside::open(app, from, target)
+        }
         Envelope::Win(id, message) => {
+            #[cfg(feature = "disk-thumbs")]
+            if let Message::Settings(crate::app::SettingsMessage::DiskThumbsCleared) = &message {
+                for viewer in app.windows.values_mut().filter_map(Window::viewer_mut) {
+                    viewer.forget_prepared_thumbs();
+                }
+            }
             let Some(win) = app.windows.get_mut(&id) else {
                 // The window closed mid-flight, but a store completion still
                 // owns shared state: dropping it would leave the entry's
@@ -159,7 +172,9 @@ fn route(app: &mut App, envelope: Envelope) -> Task<Envelope> {
             app.shared.config.managed.window.maximized,
             app.shared.config.managed.window.fullscreen,
             super::theme(app, id).palette().background,
+            None,
         ),
+        Envelope::OpenedBeside { id, from } => beside::opened(app, id, from),
         Envelope::Closed(id) => {
             app.windows.remove(&id);
             app.shared.pipeline.drop_scope(id);
@@ -232,6 +247,10 @@ fn apply_config(app: &mut App, config: AppConfig) -> Task<Envelope> {
             let scroll = crate::components::filmstrip::show_at_cursor(win);
             tasks.push(Envelope::wrap(*id, scroll));
         }
+    }
+    let thumbnail_budget = app.shared.config.advanced.resource.thumbnail_budget();
+    if thumbnail_budget != app.shared.thumbs.budget() {
+        tasks.extend(set_thumbnail_budget(app, thumbnail_budget));
     }
     Task::batch(tasks)
 }
@@ -433,33 +452,40 @@ fn run_shared_jobs(app: &mut App, outcome: crate::media::store::StoreOutcome) ->
     Envelope::wrap(id, task)
 }
 
+/// Open an empty window with the geometry in `config`, and `set_up` its state.
+fn add_window(
+    app: &mut App,
+    config: &AppConfig,
+    set_up: impl FnOnce(&mut Window),
+) -> (iced::window::Id, Task<iced::window::Id>) {
+    let (id, opened) = iced::window::open(super::boot::window_settings(config));
+    let mut win = super::boot::new_window(id, config);
+    set_up(&mut win);
+    super::recalc_viewport(&mut win, &app.shared);
+    app.windows.insert(id, win);
+    (id, opened)
+}
+
 /// Open a new window for a forwarded launch at the last-saved size (the OS
 /// places it). A forward with no path opens an empty window.
 fn open_new_window(app: &mut App, path: Option<PathBuf>) -> Task<Envelope> {
-    let (id, opened) = iced::window::open(super::boot::window_settings(&app.shared.config));
-    let mut win = super::boot::new_window(id, &app.shared.config);
-    #[cfg(windows)]
-    {
-        win.explorer_source = crate::platform::explorer_sort::foreground_window();
-    }
-    super::recalc_viewport(&mut win, &app.shared);
-    let open = match path {
-        Some(path) => {
-            let opening_since = iced::time::Instant::now();
-            win.opening_since = Some(opening_since);
-            Envelope::wrap(
-                id,
-                open_path(
-                    path,
-                    &app.shared.config.standard.display,
-                    opening_since,
-                    app.shared.pipeline.disk(),
-                ),
-            )
+    let opening_since = path.is_some().then(iced::time::Instant::now);
+    let config = app.shared.config.clone();
+    let (id, opened) = add_window(app, &config, |win| {
+        #[cfg(windows)]
+        {
+            win.explorer_source = crate::platform::explorer_sort::foreground_window();
+        }
+        win.opening_since = opening_since;
+    });
+    let open = match path.zip(opening_since) {
+        Some((path, opening_since)) => {
+            let disk = app.shared.pipeline.disk();
+            let load = open_path(path, &config.standard.display, opening_since, disk);
+            Envelope::wrap(id, load)
         }
         None => Task::none(),
     };
-    app.windows.insert(id, win);
     // A forwarded window must come to the front: open it, then steal focus once
     // it exists, so a later launch never opens behind the current window.
     Task::batch([
@@ -507,7 +533,11 @@ fn dispatch(win: &mut Window, shared: &mut Shared, message: Message) -> Task<Mes
         win.open_menu = None;
     }
 
+    // The toolbar switch acts when it is pressed, and the menu stays open for it.
+    let switch_released = matches!(message, Message::Viewer(ViewerMessage::DragEnd))
+        && std::mem::take(&mut win.context_menu_switch_held);
     if win.context_menu_pos.is_some()
+        && !switch_released
         && !is_context_menu_message(&message)
         && !is_background_message(&message)
     {
@@ -981,6 +1011,22 @@ mod tests {
         config.standard.chrome.footer = !config.standard.chrome.footer;
         let _ = route(&mut app, Envelope::ConfigReloaded(Box::new(config)));
         assert_eq!(strip_offsets(&app, [first, second]), [5000.0; 2]);
+    }
+
+    #[cfg(feature = "disk-thumbs")]
+    #[test]
+    fn clearing_the_saved_thumbs_reaches_every_window() {
+        let (mut app, first, second) = two_windows_without_a_strip();
+        for win in app.windows.values_mut() {
+            let prepared = &mut win.viewer_mut().unwrap().prepared_thumbs;
+            prepared.insert("0000.png".into());
+        }
+        // The window that asked may be closed by now.
+        app.windows.remove(&first);
+        let cleared = crate::app::SettingsMessage::DiskThumbsCleared;
+        let _ = route(&mut app, Envelope::Win(first, Message::Settings(cleared)));
+        let viewer = app.windows[&second].viewer().unwrap();
+        assert!(viewer.prepared_thumbs.is_empty());
     }
 
     #[test]
